@@ -206,9 +206,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     ...plannedExpenses.filter(card => card.status === "PLANNED" && !card.observedMatch && !card.needsRealityConfirmation)
       .map(card => ({ id: card.id, label: card.title, date: card.plannedDate, amount: card.grossCost, note: "Carte prévue" })),
   ].toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
-  right.push({ id: "deadlines", title: current ? "Prochaines échéances" : "Échéances du mois", icon: "events", variant: "timeline", rows: [
+  right.push({ id: "deadlines", title: current ? "Prochaines échéances" : "Échéances du mois", icon: "events", variant: "timeline",
+    calendar: { month: targetMonth, cutoff: today, dates: moments.map(item => item.date) }, rows: [
     ...moments.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
-      dateLabel: day(item.date), note: item.note,
+      dateLabel: day(item.date), date: item.date, note: item.note,
       detail: <p>{item.note} · {day(item.date)} · {forecastMoney(item.amount)}</p> })),
     ...(moments.length > 3 ? [{ id: "all-dates", label: "Toutes les échéances", value: String(moments.length),
       detail: <ForecastLines rows={moments.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · " + item.note }))} /> }]
