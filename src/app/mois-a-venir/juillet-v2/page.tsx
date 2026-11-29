@@ -5,7 +5,7 @@ import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { julyPilotLabels } from "@/domain/phase2/planner/july-pilot";
 import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_HREF, JULY_COMPOSER_MONTH, JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
 import { getBootstrapSession } from "@/server/bootstrap/context";
-import { difference, total, type BudgetJourney } from "@/server/phase2/forecast-budget-presentation";
+import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
 import type { readJulyBudget } from "@/server/phase2/planner/july-budget";
 import type { RealizedCard } from "@/server/phase2/planner/realized-month";
@@ -59,10 +59,15 @@ export default async function JulyV2Page() {
 type JulyBudget = ReturnType<typeof readJulyBudget>;
 
 function julyJourney(budget: JulyBudget): BudgetJourney {
-  const costs = (essential: boolean) => total(...budget.rows.filter(row => row.essential === essential)
-    .map(row => difference(row.total.central, row.additional)));
+  const stageAmount = (row: JulyBudget["rows"][number]) => difference(row.total.central, row.additional);
+  const costs = (essential: boolean) => total(...budget.rows.filter(row => row.essential === essential).map(stageAmount));
+  const categoryAmount = (key: typeof essentialStageKeys[number]) => {
+    const row = budget.rows.find(item => item.key === key);
+    return row ? stageAmount(row) : null;
+  };
   return {
-    amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal, essential: costs(true),
+    amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal,
+      ...splitEssential(costs(true), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
       optional: costs(false), savings: "0.00", projects: total(...budget.rows.map(row => row.additional)), margin: budget.final.central },
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
     observed: budget.recordedExpenses, essentialToCover: difference(budget.strictMinimum, budget.recordedExpenses),
@@ -77,10 +82,13 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     note: forecastMoney(row.recorded) + " observés" + (row.reserved === "0.00" ? "" : " · " + forecastMoney(row.reserved) + " à vérifier"),
     detail: <VariableCard row={row} />,
   }));
+  const essentialRows = expenseRows(true);
+  const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
+    ?? <p>Estimation à confirmer pour ce mois.</p>;
   const left = budgetModule(journey, {
     resources: forecastMoney(budget.confirmedIncome) + " encaissés · " + forecastMoney(budget.plannedIncome) + " attendus",
     fixed: forecastMoney(budget.fixedConfirmed) + " déjà débités",
-    essential: "Courses, tabac et carburant",
+    essential: "Carburant et autres postes indispensables",
     optional: "Repas, sorties et autres postes",
     projects: "Part des cartes qui s’ajoute aux enveloppes",
     margin: "Marge sur les recettes hors transferts",
@@ -93,8 +101,10 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       [ "À payer", forecastMoney(budget.fixedPlanned) ], [ "À vérifier", forecastMoney(budget.fixedPending) ]]} />
       <ForecastLines rows={budget.fixedCalendar.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
         note: day(item.date) + " · " + julyPilotLabels[item.status] }))} /></>,
+    groceries: essentialDetail("groceries"),
+    "tobacco-vape": essentialDetail("tobacco-vape"),
     essential: <><p>Repères établis à partir de l’historique jusqu’en {monthLabel(budget.trainingThrough)}.</p>
-      <ForecastBreakdown rows={expenseRows(true)} />
+      <ForecastBreakdown rows={essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key))} />
       {budget.mobilityUsage && <p>Trajets de travail de Manon · {forecastMoney(budget.mobilityUsage.low)} à {forecastMoney(budget.mobilityUsage.high)} d’essence consommée. Les pleins figurent dans leur propre enveloppe.</p>}
     </>,
     savings: <p>Aucune réservation de cagnotte dans la simulation de juillet.</p>,

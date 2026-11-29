@@ -15,6 +15,7 @@ const clayIcons = {
   car: `${globalClay}/car.webp`,
   activity: `${composerCompact}/v22-art-extra-activity-intent.webp`,
   purchase: `${composerCompact}/v22-art-extra-purchase-intent.webp`,
+  tobacco: "/planned-visuals/commerce/categories/tobacco.webp",
   groceries: `${composerCompact}/v22-art-extra-groceries-intent.webp`,
   family: `${composerCompact}/v22-art-extra-family-visit.webp`,
   travel: `${composerCompact}/v22-art-extra-travel-intent.webp`,

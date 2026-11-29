@@ -169,24 +169,29 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
-const { presentBudgetJourney, budgetStagePositions } = require("../src/server/phase2/forecast-budget-presentation.ts");
+const { presentBudgetJourney, budgetStagePositions, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 const budget = presentBudgetJourney(sampleScenario, live.referencePlan);
 const stages = budgetStagePositions(budget.amounts);
+assert.equal(total(budget.amounts.groceries, budget.amounts["tobacco-vape"], budget.amounts.essential), sampleScenario.economicPlan.necessaryVariables.total.central);
+for (const key of ["groceries", "tobacco-vape"]) {
+  assert.equal(budget.amounts[key], sampleScenario.economicPlan.narrative.prediction.essential.find(category => category.key === key).baselineProvision.central);
+  assert.match(html, new RegExp('data-stage="' + key + '"'));
+}
 assert.equal(stages.find(stage => stage.id === "projects").span.end, Number(budget.amounts.margin));
 const partialStages = budgetStagePositions({ ...budget.amounts, resources: null, margin: null });
 assert.equal(partialStages[0].span, undefined);
 assert.equal(partialStages[1].span.end, -Number(budget.amounts.fixed));
 assert.equal(partialStages.at(-1).span, undefined);
 assert.match(html, /data-forecast-variant="journey"/);
-for (const title of ["Ressources du mois", "Charges fixes du mois", "Projection de fin de mois", "Dépenses du quotidien", "Activités et dépenses variables", "Cagnottes réservées", "Supplément des achats prévus"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes du mois", "Projection de fin de mois", "Autres dépenses du quotidien","Courses alimentaires","Tabac et vape", "Activités et dépenses variables", "Cagnottes réservées", "Supplément des achats prévus"]) assert(html.includes(title), title);
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
 assert.equal(partial.economicPlan,null);
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes du mois","Dépenses du quotidien","Activités et dépenses variables","Brouillon Composer","Ressources à confirmer"])
+for(const title of ["Ressources du mois","Charges fixes du mois","Autres dépenses du quotidien","Courses alimentaires","Tabac et vape","Activités et dépenses variables","Brouillon Composer","Ressources à confirmer"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
 const observedId=randomUUID();

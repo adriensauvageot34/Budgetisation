@@ -21,7 +21,7 @@ import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { budgetModule, day, ForecastBudgetSummary, ForecastComparison, ForecastScenarios, forecastMoney } from "./forecast-budget";
-import { difference, presentBudgetJourney } from "@/server/phase2/forecast-budget-presentation";
+import { difference, essentialStageKeys, presentBudgetJourney } from "@/server/phase2/forecast-budget-presentation";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -104,6 +104,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
   const essentialRows = categories(false), optionalRows = categories(true);
+  const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
+    ?? <p>Estimation à confirmer pour ce mois.</p>;
   const chargeRows: ForecastRow[] = groups.map(group => ({
     id: group.label, label: group.label, value: forecastMoney(group.total),
     detail: <ForecastLines rows={group.items.map(item => ({
@@ -130,7 +132,9 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const left = budgetModule(journey, {
     resources: "Revenus du mois et titres-restaurant",
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
-    essential: "Courses, carburant et autres postes du quotidien",
+    groceries: essentialRows.find(row => row.id === "groceries")?.note,
+    "tobacco-vape": essentialRows.find(row => row.id === "tobacco-vape")?.note,
+    essential: "Autres dépenses indispensables estimées",
     savings: "Argent mis de côté pour des projets",
     optional: "Habitudes et activités estimées",
     projects: plan && Number(plan.plannedExpenses.absorbedByBaseline.central) > 0
@@ -139,7 +143,9 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   }, {
     resources: <><ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
     fixed: <ForecastBreakdown rows={chargeRows} />,
-    essential: <ForecastBreakdown rows={essentialRows} />,
+    groceries: essentialDetail("groceries"),
+    "tobacco-vape": essentialDetail("tobacco-vape"),
+    essential: <ForecastBreakdown rows={essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key))} />,
     savings: <>
       {linkedSavingsPurchases.length > 0 && <ForecastBreakdown rows={linkedSavingsPurchases.map(item => ({
         id: item.goalId, label: item.label, value: savingsMoney(item.boughtCents) + " achetés",
@@ -227,7 +233,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
             places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding} observationCandidates={plan?.observationCandidates} /> },
     ],
   });
-  const forecastHighlights = !current ? [essentialRows, optionalRows].flatMap(rows => rows
+  const forecastHighlights = !current ? [essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key)), optionalRows].flatMap(rows => rows
     .filter(row => references.get(row.id)?.central != null)
     .sort((a, b) => Number(references.get(b.id)?.central) - Number(references.get(a.id)?.central)).slice(0, 1)) : [];
   if (forecastHighlights.length) right.push({
