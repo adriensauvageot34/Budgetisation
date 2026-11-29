@@ -102,6 +102,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     }
     const scenario = deriveMonthScenario({ ...forecast, forecastMemory: [] }, { ...inputs, openingBalance }, null, cutoff, expenses);
     return <ArchivedMonthForecast entry={entry} forecast={forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+      composerHref={julySimulation && plannerComposerEnabled() ? `/mois-a-venir/composer?month=${targetMonth}` : undefined}
       linkedSavingsPurchases={linkedSavingsPurchases} expenses={projectPlannedExpenseCards(expenses, cutoff, scenario.observationMatches)} />;
   }
   const [storedRead, expensesRead] = await Promise.all([

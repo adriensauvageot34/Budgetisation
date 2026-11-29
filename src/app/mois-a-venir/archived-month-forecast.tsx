@@ -9,12 +9,12 @@ import { MonthStory } from "./month-story";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
-export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases }: {
-  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases;
+export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref }: {
+  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string;
 }) {
   return <div data-planned-page className={`${material.page} ${styles.workspace}`}>
     <MonthNavigation targetMonth={entry.targetMonth} />
-    <MonthStory readOnly simulation={simulation} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
+    <MonthStory readOnly simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
       linkedSavingsPurchases={linkedSavingsPurchases} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       settings={scenario.inputs.decision} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>

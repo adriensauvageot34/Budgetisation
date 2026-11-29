@@ -65,6 +65,22 @@ function patchLocalSocket(model: ComposerUiModel, state: PlanSemanticStateV1, co
 }
 
 /** Draft decisions only. The Compiler/V2 server remains the sole financial authority. */
+export function stageForecastPurchase(model: ComposerUiModel, draft: PlanSemanticStateV1, identity: string, selectionId: string, label: string, amount: string) {
+  const created = stageLocalDecision(model, draft, { kind: "DROP", assetKey: "template:purchase",
+    target: { kind: "BOARD_ZONE" }, values: {}, identity, selectionId, purchaseBasket: true });
+  const basket = created?.contexts.find(context => context.contextOccurrenceId === identity);
+  if (!created || !basket) return null;
+  const named = stageLocalDecision(model, created, { kind: "EDIT_PURCHASE_BASKET", edit: {
+    contextOccurrenceId: identity, expectedContextDigest: plannerDigest(basket),
+    change: { kind: "SET_DETAILS", label, merchant: "", date: "", coverage: "AUTO" },
+  } });
+  const context = named?.contexts.find(item => item.contextOccurrenceId === identity);
+  return named && context ? stageLocalDecision(model, named, { kind: "EDIT_PURCHASE_BASKET", edit: {
+    contextOccurrenceId: identity, expectedContextDigest: plannerDigest(context),
+    change: { kind: "SAVE_ITEM", selectionId, label, price: amount, quantity: "1", unit: "UNIT" },
+  } }) : null;
+}
+
 export function stageLocalDecision(model: ComposerUiModel, raw: PlanSemanticStateV1, operation: ComposerOperation): PlanSemanticStateV1 | null {
   const next = stageDecision(model, raw, operation);
   if (next) validateRestaurantDetailsTransition(raw, next, operation.kind === "EDIT_RESTAURANT" ? operation.edit : undefined);

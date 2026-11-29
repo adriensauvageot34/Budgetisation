@@ -9,7 +9,7 @@ import { providers } from './fixtures/planner-mobility.mjs';
 const { handleComposerRequest } = require('@/server/phase2/planner/composer-service');
 const { createPlanApplyRepository } = require('@/server/phase2/planner/repository');
 const { preparePlanningMobility } = require('@/server/phase2/planner/prospective-mobility-pricing');
-const { stageLocalDecision, visualDraftModel } = require('@/app/mois-a-venir/composer/local-draft');
+const { stageForecastPurchase, stageLocalDecision, visualDraftModel } = require('@/app/mois-a-venir/composer/local-draft');
 const { ComposerPreviewScheduler } = require('@/app/mois-a-venir/composer/preview-scheduler');
 const { semanticStateDigest } = require('@/domain/phase2/planner/semantic-state');
 const { ComposerBoard } = require('@/app/mois-a-venir/composer/composer-board');
@@ -54,6 +54,20 @@ try {
   check('P03-SERVER-PARITY',()=>{assert.equal(authoritative.ok,true,authoritative.code);assert.equal(read.ok,true,read.code);
     assert.equal(authoritative.model.board.draft.semanticStateDigest,semanticStateDigest(states[2]));
     assert.equal(read.model.proof.expectedPreviewDigest,authoritative.model.proof.expectedPreviewDigest);});
+  const trial = stageForecastPurchase(model, model.semanticState, uuid(9011), uuid(9012), 'Vêtements', '80.25');
+  check('FORECAST-EXTRA-DRAFT', () => {
+    assert.ok(trial);
+    assert.deepEqual(trial.contexts.slice(0, -1), model.semanticState.contexts);
+    const basket = trial.contexts.at(-1);
+    assert.equal(basket.fields.label, 'Vêtements');
+    assert.deepEqual(basket.slotSelections.item.items[0].cost, { kind: 'MANUAL', unitAmount: '80.25' });
+  });
+  const trialPreview = await handleComposerRequest(deps, householdId, {kind:'READ', sequence:5, targetMonth:'2026-11', draft:trial});
+  check('FORECAST-EXTRA-PREVIEW', () => {
+    assert.equal(trialPreview.ok, true, trialPreview.code);
+    assert.equal(trialPreview.model.board.contexts.find(card => card.contextOccurrenceId === uuid(9011)).label, 'Vêtements');
+    assert.equal(trialPreview.model.board.draft.semanticStateDigest, semanticStateDigest(trial));
+  });
   const scheduler=new ComposerPreviewScheduler(), calls=[], updates=[], completed=[];let current=states[0],version='world-a';
   const pending=[];const transport=request=>{const d=deferred();pending.push({request,...d});calls.push(request);return d.promise;};
   const authority=()=>({draftDigest:semanticStateDigest(current),targetMonth:current.targetMonth,worldVersion:version});

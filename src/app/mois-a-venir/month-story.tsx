@@ -21,7 +21,7 @@ import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { budgetModule, day, ForecastBudgetSummary, ForecastComparison, ForecastScenarios, forecastMoney } from "./forecast-budget";
-import { difference, essentialStageKeys, presentBudgetJourney } from "@/server/phase2/forecast-budget-presentation";
+import { categoryForecastEvidence, difference, essentialStageKeys, forecastFixedEvidence, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -62,10 +62,11 @@ function statisticalRow(part: StatisticalComponent): ForecastRow {
   };
 }
 
-export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, readOnly = false, simulation, header, linkedSavingsPurchases = [], observedEntries = [] }: {
+export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, simulation, header, linkedSavingsPurchases = [], observedEntries = [] }: {
   scenario: MonthScenario; reference: MonthForecastSnapshot["referencePlan"]; targetMonth: string;
   settings?: MonthDecisionSettings; memory?: readonly ForecastCheckpoint[]; applied?: ReactNode;
   draft?: { composerHref: string; rootCount: number };
+  composerHref?: string;
   readOnly?: boolean; simulation?: boolean; header?: ReactNode; linkedSavingsPurchases?: LinkedSavingsPurchases; observedEntries?: readonly EconomicReferenceEntry[];
   plannedExpenses: readonly PlannedExpenseCard[]; persons: readonly { personId: string; displayName: string }[];
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
@@ -78,7 +79,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const { certainOutflows, resources, balance } = scenario.planningReference;
   const groups = [...certainOutflows.groups].sort((a, b) => groupOrder.indexOf(a.label) - groupOrder.indexOf(b.label));
   const decision = plan ? projectMonthDecision(plan, parseMonthDecisionSettings(rawSettings), targetMonth, today, plannedExpenses, memory) : null;
-  const journey = presentBudgetJourney(scenario, reference);
+  const journey = presentBudgetJourney(scenario, reference, plannedExpenses);
+  const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
   const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
   const categories = (optional: boolean): ForecastRow[] => prediction && decision
     ? (optional ? prediction.optional : prediction.essential).map(category => {
@@ -88,6 +90,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         && matchesForecastCategory(category.key, item))).sort((a, b) => b.date.localeCompare(a.date)) : [];
       return {
         id: category.key, label: category.label, value: forecastMoney(category.projectedMonth.central),
+        evidence: categoryForecastEvidence([category], plannedExpenses),
         note: current ? forecastMoney(category.observedEconomic) + " observés · " + forecastMoney(category.remainingForecastEconomic.central) + " encore estimés"
           : category.plannedEconomic !== "0.00" ? forecastMoney(category.plannedEconomic) + " sur des cartes prévues" : "Repère pour le mois entier",
         detail: <>
@@ -107,7 +110,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
   const chargeRows: ForecastRow[] = groups.map(group => ({
-    id: group.label, label: group.label, value: forecastMoney(group.total),
+    id: group.label, label: group.label, value: forecastMoney(group.total), evidence: forecastFixedEvidence(group.items),
     detail: <ForecastLines rows={group.items.map(item => ({
       id: item.key, label: item.label, value: forecastMoney(item.amount),
       note: day(item.date) + " · " + (item.state === "OBSERVED" ? "Observé en banque"
@@ -127,6 +130,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     note: [day(card.plannedDate), card.observedMatch ? "Observé" : card.status === "DECLARED_REALIZED" ? "Réalisé déclaré"
       : card.needsRealityConfirmation ? "À vérifier" : "Prévu",
       card.detail && (Number(card.detail.additionalImpact) === 0 ? "Couvert par l’enveloppe" : "+" + forecastMoney(card.detail.additionalImpact) + " sur le budget")].filter(Boolean).join(" · "),
+    detail: card.detail ? <ForecastFacts rows={[[ "Inclus dans l’estimation", forecastMoney(card.detail.includedBaseline) ],
+      [ "À prendre sur la marge", forecastMoney(card.detail.additionalImpact) ]]} /> : undefined,
   }));
 
   const left = budgetModule(journey, {
@@ -159,7 +164,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
         [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
         [ "Effet sur la marge", forecastMoney(difference("0.00", plan.plannedExpenses.netImpact.central)) ]]} />}
-      <ForecastLines rows={cardRows} />
+      <ForecastBreakdown rows={cardRows} />
       {draft && <p>Le brouillon Composer contient {draft.rootCount} carte{draft.rootCount === 1 ? "" : "s"}. <Link href={draft.composerHref}>Reprendre le brouillon</Link></p>}
     </>,
     margin: <ForecastScenarios journey={journey}>
@@ -253,7 +258,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   ] });
 
   return <ForecastDashboard key={targetMonth + today} columns={[[left], right]} plannedRow={readOnly ? undefined : applied ? "plan" : "planned"}
-    header={<ForecastBudgetSummary month={monthLabel(targetMonth)} cutoff={today} journey={journey} current={current} simulation={simulation}
+    header={<ForecastBudgetSummary month={monthLabel(targetMonth)} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} composerHref={composerHref}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
       actions={header} />} />;
 }

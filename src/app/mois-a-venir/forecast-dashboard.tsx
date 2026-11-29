@@ -2,6 +2,7 @@
 
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, Clock3 } from "lucide-react";
+import type { ForecastEvidence } from "@/server/phase2/forecast-budget-presentation";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
@@ -17,6 +18,7 @@ export type ForecastRow = {
   anchor?: string;
   date?: string | null;
   shortLabel?: string;
+  evidence?: ForecastEvidence;
   illustration?: ClayIconName;
   step?: { from: number; to: number; zero: number; continues: boolean; previous?: number; partial: boolean; tone: string; balance: string };
   detail?: ReactNode;
@@ -145,6 +147,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                           {row.illustration && <ClayIcon className={styles.stageIcon} name={row.illustration} size={56} />}
                           <span className={styles.stageName}>{open ? row.label : row.shortLabel ?? row.label}</span>
                           <strong>{row.value}</strong>
+                          {!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}
                           {row.detail && <ChevronDown size={15} aria-hidden />}
                         </span>
                       </>;
@@ -168,7 +171,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                 const trigger = <>
                   {row.dateLabel && <time className={styles.deadlineDate} dateTime={row.date ?? undefined}>{row.dateLabel}</time>}
                   {StatusIcon && <span className={styles.statusIcon} aria-hidden="true"><StatusIcon size={17} /></span>}
-                  <span>{row.label}{row.note && <small>{row.note}</small>}</span>
+                  <span>{row.label}{row.note && <small>{row.note}</small>}{row.evidence && <ForecastStatuses evidence={row.evidence} compact />}</span>
                   {row.value && <strong>{row.value}</strong>}
                   {row.detail && <ChevronDown aria-hidden size={14} />}
                 </>;
@@ -227,4 +230,27 @@ export function ForecastLines({ rows }: { rows: readonly { id: string; label: st
   return <ul className={styles.detailLines}>{rows.map(row => <li key={row.id}>
     <span>{row.label}{row.note && <small>{row.note}</small>}</span><strong>{row.value}</strong>
   </li>)}</ul>;
+}
+
+const forecastStatusLabels = {
+  paid: ["Déjà observé", "Observé"],
+  planned: ["Sur des cartes prévues", "Prévu"],
+  pending: ["À vérifier · réservé", "Réservé"],
+  due: ["Charges à payer", "À payer"],
+  estimated: ["Encore estimé", "Estimé"],
+} as const;
+const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
+
+export function ForecastStatuses({ evidence, compact = false, showZero = false }: { evidence: ForecastEvidence; compact?: boolean; showZero?: boolean }) {
+  const shown = (Object.keys(forecastStatusLabels) as (keyof ForecastEvidence)[]).filter(key => {
+    const amount = evidence[key];
+    return amount != null && (showZero || Number(amount) !== 0);
+  });
+  if (!shown.length) return null;
+  return <span className={styles.statusSet} data-status-compact={compact || undefined}>
+    {shown.map(key => <span key={key} data-forecast-status={key}>
+      <span title={forecastStatusLabels[key][0]}>{forecastStatusLabels[key][compact ? 1 : 0]}</span>
+      <b>{statusMoney.format(Number(evidence[key]))}</b>
+    </span>)}
+  </span>;
 }

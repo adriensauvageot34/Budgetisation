@@ -47,7 +47,7 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
       <MonthNavigation targetMonth={targetMonth} />
       <MonthStory scenario={scenario} reference={forecast.referencePlan} targetMonth={targetMonth} plannedExpenses={plannedExpenses} persons={persons} places={places} vehicle={vehicle} prices={prices} wallets={wallets} today={today}
         linkedSavingsPurchases={stored.linkedSavingsPurchases} settings={scenario.inputs.decision} memory={forecast.forecastMemory}
-        observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
+        observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} composerHref={composerHref} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
         header={<div className={styles.controls}>
           {entry && <MonthDataStatus entry={entry} compact />}
           {targetMonth === "2026-11" && <a href={novemberForecastSimulationHref} className={styles.headerLink}>Voir au 15 juillet</a>}

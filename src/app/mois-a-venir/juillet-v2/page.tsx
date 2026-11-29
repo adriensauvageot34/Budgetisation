@@ -5,7 +5,7 @@ import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { julyPilotLabels } from "@/domain/phase2/planner/july-pilot";
 import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_HREF, JULY_COMPOSER_MONTH, JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
 import { getBootstrapSession } from "@/server/bootstrap/context";
-import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney } from "@/server/phase2/forecast-budget-presentation";
+import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney, type ForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
 import type { readJulyBudget } from "@/server/phase2/planner/july-budget";
 import type { RealizedCard } from "@/server/phase2/planner/realized-month";
@@ -49,7 +49,8 @@ export default async function JulyV2Page() {
       </nav>
     </AppToolbarContent>
     {budget && board && pilot && journey ? <ForecastDashboard columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
-      header={<ForecastBudgetSummary month="Juillet 2026" cutoff={JULY_PILOT_DATE} journey={journey} current simulation
+      header={<ForecastBudgetSummary month="Juillet 2026" cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
+        composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF : undefined}
         warning={budget.hasSavedDraft ? "Cartes du brouillon Composer incluses" : undefined}
         actions={<Link href={novemberForecastSimulationHref} className={styles.headerLink}>Préparer novembre au 15 juillet</Link>} />} />
       : <p className={material.glassSecondary + " p-5"}>Les données de juillet ne sont pas disponibles pour cette simulation.</p>}
@@ -57,6 +58,24 @@ export default async function JulyV2Page() {
 }
 
 type JulyBudget = ReturnType<typeof readJulyBudget>;
+
+function julyEvidence(rows: JulyBudget["rows"]) {
+  const estimates = rows.filter(row => row.balance !== null);
+  return { paid: total(...rows.map(row => row.recorded)), planned: total(...rows.map(row => row.priced)),
+    pending: total(...rows.map(row => row.reserved)),
+    estimated: estimates.length ? total(...estimates.map(row => row.balance!.central)) : null };
+}
+
+function julyDecision(budget: JulyBudget, unpriced: number): ForecastDecision {
+  const variable = julyEvidence(budget.rows);
+  return {
+    essentialRemaining: total(budget.fixedPlanned, julyEvidence(budget.rows.filter(row => row.essential)).estimated),
+    commitments: { planned: variable.planned, pending: total(budget.fixedPending, variable.pending ?? null) },
+    savings: "0.00",
+    restaurantEstimate: budget.rows.find(row => row.key === "household-restaurants")?.balance?.central ?? null,
+    unpriced, bankEnd: null,
+  };
+}
 
 function julyJourney(budget: JulyBudget): BudgetJourney {
   const stageAmount = (row: JulyBudget["rows"][number]) => difference(row.total.central, row.additional);
@@ -70,8 +89,14 @@ function julyJourney(budget: JulyBudget): BudgetJourney {
       ...splitEssential(costs(true), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
       optional: costs(false), savings: "0.00", projects: total(...budget.rows.map(row => row.additional)), margin: budget.final.central },
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
-    observed: budget.recordedExpenses, essentialToCover: difference(budget.strictMinimum, budget.recordedExpenses),
-    projectedSpending: budget.totalExpenses.central,
+    observed: budget.recordedExpenses,
+    evidence: {
+      fixed: { paid: budget.fixedConfirmed, pending: budget.fixedPending, due: budget.fixedPlanned },
+      groceries: julyEvidence(budget.rows.filter(row => row.key === "groceries")),
+      "tobacco-vape": julyEvidence(budget.rows.filter(row => row.key === "tobacco-vape")),
+      essential: julyEvidence(budget.rows.filter(row => row.essential && !essentialStageKeys.some(key => key === row.key))),
+      optional: julyEvidence(budget.rows.filter(row => !row.essential)),
+    },
   };
 }
 
@@ -80,7 +105,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
     id: row.key, label: row.label, value: forecastMoney(row.total.central),
     note: forecastMoney(row.recorded) + " observés" + (row.reserved === "0.00" ? "" : " · " + forecastMoney(row.reserved) + " à vérifier"),
-    detail: <VariableCard row={row} />,
+    evidence: julyEvidence([row]), detail: <VariableCard row={row} />,
   }));
   const essentialRows = expenseRows(true);
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail

@@ -55,7 +55,8 @@ import { PlannerIcon } from "./planner-icons/planner-icon";
 import { money } from "./display";
 import { finishComparison, type ComparisonSnapshot } from "./comparison";
 import { AtomicPopover } from "./atomic-popover";
-import { stageLocalDecision, visualDraftModel, restaurantLocalRefusalMessage } from "./local-draft";
+import { forecastExtraLabels, type ForecastExtra } from "@/domain/phase2/forecast-extra";
+import { stageForecastPurchase, stageLocalDecision, visualDraftModel, restaurantLocalRefusalMessage } from "./local-draft";
 import { ComposerPreviewScheduler, composerInteractionReuseEnabled, type PreviewStatus } from "./preview-scheduler";
 import { composerPreviewHttp } from "./preview-http";
 import { editorChunks, type EditorChunkKind, type LoadedEditorChunks } from "./editor-chunks";
@@ -88,7 +89,7 @@ type Editor = { title: string; compact?: boolean; side?: boolean; fields: readon
   operation: (values: Record<string, string>) => ComposerOperation };
 type DraftConfirmation = { kind: "ABANDON" | "RESTART" | "RESTORE" | "LOAD_SERVER"; draftId?: string; version?: number };
 type PendingApply = { draft: PlanSemanticStateV1; command: PlannerApplyCommand; checkedAbsent?: boolean };
-export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard }: {
+export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard, forecastExtra }: {
   initialModel: ComposerUiModel; transport: ComposerTransport;
   initialDrafts?: ComposerDraftSnapshot | null; draftTransport?: DraftTransport | null; durableDraftHttp?: boolean;
   snapshotMetrics?: boolean; previewHttp?: boolean;
@@ -96,6 +97,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
   reconstruction?: RealizedBoard;
   julyPilot?: RealizedBoard;
   initialEditCard?: string;
+  forecastExtra?: ForecastExtra;
 }) {
   const displayedReconstruction = julyPilot ?? reconstruction;
   const julyStatuses = useMemo(() => {
@@ -198,6 +200,8 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
   const [selected, setSelected] = useState<string | null>(null), [message, setMessage] = useState("");
   const [focusedContext, setFocusedContext] = useState<string | null>(null);
   const [projectStarter, setProjectStarter] = useState<ProjectStarter | null>(null);
+  const [dismissedExtra, setDismissedExtra] = useState<ForecastExtra>();
+  const [extraError, setExtraError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [past, setPast] = useState<ComposerLocalFrame[]>(recovered?.past ?? []), [future, setFuture] = useState<ComposerLocalFrame[]>(recovered?.future ?? []);
   const [editor, setEditor] = useState<Editor | null>(null), [balanceOpen, setBalanceOpen] = useState(false), [suggestions, setSuggestions] = useState<PlanBalanceSuggestions | null>(null);
@@ -1297,6 +1301,36 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
     navigateDecision(id);
     editBoardContext(card);
   });
+  const offeredExtra = forecastExtra && (forecastExtra.kind !== dismissedExtra?.kind || forecastExtra.amount !== dismissedExtra.amount) ? forecastExtra : undefined;
+  function dismissForecastExtra() {
+    if (!offeredExtra) return;
+    setDismissedExtra(offeredExtra);
+    setExtraError(false);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("extra");
+    url.searchParams.delete("montant");
+    window.history.replaceState(null, "", url);
+  }
+
+  function acceptForecastExtra() {
+    if (!offeredExtra || busyRef.current || relationSessionRef.current || comparison || pendingApply) return;
+    if (!inlineEdits.registry.guard(acceptForecastExtra)) return;
+    const identity = crypto.randomUUID();
+    try {
+      const next = stageForecastPurchase(current.current, localDraft.current, identity, crypto.randomUUID(),
+        forecastExtraLabels[offeredExtra.kind], offeredExtra.amount);
+      if (next && stage({ kind: "READ" }, "push", next)) {
+        setFocusedContext(identity);
+        setReveal(previous => ({ targetRef: identity, sequence: (previous?.sequence ?? 0) + 1 }));
+        dismissForecastExtra();
+        return;
+      }
+    } catch {
+      // The untouched draft stays authoritative when a proposed card cannot be admitted.
+    }
+    setExtraError(true);
+  }
+
   const openedEditCard = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!initialEditCard || openedEditCard.current === initialEditCard) return;
@@ -1331,6 +1365,13 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
         canonicalRemainder={model.board.cockpit.plan.economicMonthEndRemainder} interactionImpact={interactionImpact} variant={!!comparison} details={openProjectionDetails}
         retry={previewStatus === "FAILED" && !busy ? retryPreview : undefined} /></div>}
       <div className={styles.toolbar}>
+        {offeredExtra && <div className={styles.forecastExtra} data-forecast-extra>
+          <span><strong>{forecastExtraLabels[offeredExtra.kind]}</strong> · {money(offeredExtra.amount)}</span>
+          <button className={styles.secondary} type="button" disabled={busy || !!comparison || !!pendingApply || relationSession}
+            onClick={acceptForecastExtra}>Ajouter au brouillon</button>
+          <button className={styles.textButton} type="button" onClick={dismissForecastExtra}>Ignorer</button>
+          {extraError && <span role="alert">Impossible d’ajouter cet achat au brouillon. Réessayez.</span>}
+        </div>}
         {resumableContext && <button type="button" className={styles.financialLink} disabled={busy} onClick={() => {
           setResumeContext(null); stableLibraryOpen(resumableContext.id);
         }}>{resumedCard && isComposerProject(resumedCard) ? "Ouvrir le projet" : "Reprendre l’intention"}</button>}
