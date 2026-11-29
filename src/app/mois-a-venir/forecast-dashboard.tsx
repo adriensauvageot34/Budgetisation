@@ -19,6 +19,7 @@ export type ForecastRow = {
   anchor?: string;
   date?: string | null;
   evidence?: ForecastEvidence;
+  evidenceTotal?: string | null;
   illustration?: ClayIconName;
   detail?: ReactNode;
 };
@@ -139,7 +140,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction }: 
                   {row.dateLabel && <time className={styles.deadlineDate} dateTime={row.date ?? undefined}>{row.dateLabel}</time>}
                   {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
                   {StatusIcon && <span className={styles.statusIcon} aria-hidden="true"><StatusIcon size={17} /></span>}
-                  <span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}</span>
+                  <span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact displayedTotal={row.evidenceTotal} />}</span>
                   {row.value && <strong>{row.value}</strong>}
                   {row.detail && <ChevronDown aria-hidden size={14} />}
                 </>;
@@ -209,7 +210,7 @@ const forecastStatusLabels = {
 } as const;
 const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
-export function ForecastStatuses({ evidence, compact = false, showZero = false }: { evidence: ForecastEvidence; compact?: boolean; showZero?: boolean }) {
+export function ForecastStatuses({ evidence, compact = false, showZero = false, displayedTotal }: { evidence: ForecastEvidence; compact?: boolean; showZero?: boolean; displayedTotal?: string | null }) {
   const shown = (Object.keys(forecastStatusLabels) as (keyof ForecastEvidence)[]).filter(key => {
     const amount = evidence[key];
     return amount != null && (showZero || Number(amount) !== 0);
@@ -218,7 +219,8 @@ export function ForecastStatuses({ evidence, compact = false, showZero = false }
   return <span className={styles.statusSet} data-status-compact={compact || undefined}>
     {shown.map(key => <span key={key} data-forecast-status={key}>
       <span title={forecastStatusLabels[key][0]}>{forecastStatusLabels[key][compact ? 1 : 0]}</span>
-      <b>{statusMoney.format(Number(evidence[key]))}</b>
+      {!(compact && shown.length === 1 && displayedTotal != null && Number(evidence[key]) === Number(displayedTotal))
+        && <b>{statusMoney.format(Number(evidence[key]))}</b>}
     </span>)}
   </span>;
 }

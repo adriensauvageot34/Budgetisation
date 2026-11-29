@@ -74,7 +74,8 @@ function julyDecision(budget: JulyBudget, unpriced: number): ForecastDecision {
   const variable = julyEvidence(budget.rows);
   return {
     essentialRemaining: total(budget.fixedPlanned, julyEvidence(budget.rows.filter(row => row.essential)).estimated),
-    commitments: { planned: variable.planned, pending: total(budget.fixedPending, variable.pending ?? null) },
+    commitments: { planned: variable.planned, pending: variable.pending },
+    reserved: total(budget.fixedPending, variable.pending ?? null),
     savings: "0.00",
     restaurantEstimate: budget.rows.find(row => row.key === "household-restaurants")?.balance?.central ?? null,
     unpriced, bankEnd: null,
@@ -117,10 +118,9 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const decision = julyDecision(budget, unpricedCards);
   const left = budgetModules(journey, decision, {
     resources: forecastMoney(budget.confirmedIncome) + " encaissés · " + forecastMoney(budget.plannedIncome) + " attendus",
-    fixed: forecastMoney(budget.fixedConfirmed) + " déjà débités",
     essential: "Carburant et autres postes indispensables",
     optional: "Repas, sorties et autres postes",
-    projects: "Part des cartes qui s’ajoute aux enveloppes",
+    projects: journey.amounts.projects && Number(journey.amounts.projects) !== 0 ? forecastMoney(journey.amounts.projects) + " en plus des enveloppes" : undefined,
     margin: "Marge sur les recettes hors transferts",
   }, {
     resources: <><ForecastFacts rows={[[ "Encaissé au 15", forecastMoney(budget.confirmedIncome) ],

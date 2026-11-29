@@ -181,6 +181,12 @@ const fixedStates = forecastFixedEvidence([
 ]);
 assert.deepEqual(fixedStates, { paid: "70.00", pending: "75.00", due: "45.00" });
 const decision = presentForecastDecision(sampleScenario, live.referencePlan, []);
+const fixedOnly = presentForecastDecision({ ...sampleScenario, planningReference: { ...sampleScenario.planningReference,
+  certainOutflows: { ...sampleScenario.planningReference.certainOutflows,
+    items: sampleScenario.planningReference.certainOutflows.items.map(item => ({ ...item, state: "OVERDUE_UNOBSERVED", amount: "2.99" })) },
+} }, live.referencePlan, []);
+assert.equal(fixedOnly.commitments.pending, "0.00", "Fixed debits stay out of Composer commitments");
+assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to verify");
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
 assert.match(html, /Déjà décidé/);
 assert.match(html, /Budget prévu en fin de mois/);

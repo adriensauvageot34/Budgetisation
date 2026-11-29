@@ -13,6 +13,7 @@ export type ForecastEvidence = { paid?: string | null; planned?: string | null; 
 export type ForecastDecision = {
   essentialRemaining: string | null;
   commitments: ForecastEvidence;
+  reserved: string | null;
   savings: string | null;
   restaurantEstimate: string | null;
   unpriced: number;
@@ -71,7 +72,8 @@ export function presentForecastDecision(scenario: MonthScenario, reference: Mont
   const remaining = prediction?.essentialRemaining.central ?? reference?.necessaryTotal.central ?? null;
   return {
     essentialRemaining: total(fixed.due ?? (plan ? "0.00" : null), remaining),
-    commitments: { planned: difference(planned, overdue), pending: total(overdue, declared, fixed.pending ?? null) },
+    commitments: { planned: difference(planned, overdue), pending: total(overdue, declared) },
+    reserved: total(overdue, declared, fixed.pending ?? null),
     savings: plan?.savingsAllocations.total ?? total(...scenario.inputs.declaredOutflows.map(item => item.amount)),
     restaurantEstimate: prediction
       ? prediction.optional.find(category => category.key === "household-restaurants")?.futureExpectedEconomic.central ?? null
