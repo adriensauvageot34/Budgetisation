@@ -16,6 +16,7 @@ import { composerCalendarHref, novemberForecastSimulationHref } from "../month-e
 import { JulyEditLink } from "../composer/july-edit-link";
 import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, ForecastTryPurchase, forecastMoney } from "../forecast-budget";
 import { ForecastBreakdown } from "../forecast-breakdown";
+import { ForecastPost, ForecastPostOperations } from "../forecast-post";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule } from "../forecast-dashboard";
 import { ForecastDateTrial } from "../forecast-decision";
 import { previewJulyMoves } from "./trial";
@@ -109,8 +110,8 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   unpricedCards: number, composerEnabled: boolean): [ForecastModule[], ForecastModule[]] {
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
     id: row.key, label: row.label, value: forecastMoney(row.total.central),
-    note: forecastMoney(row.recorded) + " observés" + (row.reserved === "0.00" ? "" : " · " + forecastMoney(row.reserved) + " à vérifier"),
-    evidence: julyEvidence([row]), detail: <VariableCard row={row} />,
+    evidence: julyEvidence([row]), evidenceTotal: row.total.central,
+    detail: <VariableCard row={row} planned={budget.planned.filter(item => item.category === row.key)} />,
   }));
   const essentialRows = expenseRows(true);
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
@@ -127,10 +128,14 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       [ "Encore attendu", forecastMoney(budget.plannedIncome) ], [ "Solde bancaire au 15", forecastMoney(cashAtCutoff) ]]} />
       <ForecastLines rows={budget.receipts.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
         note: [julyPilotLabels[item.status], item.category, day(item.date)].filter(Boolean).join(" · ") }))} /></>,
-    fixed: <><ForecastFacts rows={[[ "Déjà débité", forecastMoney(budget.fixedConfirmed) ],
-      [ "À payer", forecastMoney(budget.fixedPlanned) ], [ "À vérifier", forecastMoney(budget.fixedPending) ]]} />
-      <ForecastLines rows={budget.fixedCalendar.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
-        note: day(item.date) + " · " + julyPilotLabels[item.status] }))} /></>,
+    fixed: <ForecastPost amount={budget.fixedTotal} evidence={journey.evidence?.fixed ?? {}}
+      focus={["Charges encore à payer", budget.fixedPlanned]}
+      context={Number(budget.fixedPending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
+      <ForecastPostOperations title="Échéances du mois" rows={budget.fixedCalendar.map(item => ({
+        id: item.id, label: item.label, date: item.date, amount: item.amount,
+        status: item.status === "planned" ? "due" : item.status === "pending" ? "pending" : "paid",
+      }))} />
+    </ForecastPost>,
     groceries: essentialDetail("groceries"),
     "tobacco-vape": essentialDetail("tobacco-vape"),
     essential: <><p>Repères établis à partir de l’historique jusqu’en {monthLabel(budget.trainingThrough)}.</p>
@@ -188,7 +193,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",
       rows: variations.map(({ row, reference, gap }) => ({ id: row.key, label: row.label,
         value: (Number(gap) > 0 ? "+" : "") + forecastMoney(gap),
-        detail: <><ForecastComparison reference={reference} projected={row.total.central} /><VariableCard row={row} /></>,
+        detail: <><ForecastComparison reference={reference} projected={row.total.central} /><VariableCard row={row} planned={budget.planned.filter(item => item.category === row.key)} /></>,
       })) } satisfies ForecastModule] : []),
     { id: "deadlines", title: "Prochaines échéances", icon: "events", variant: "timeline",
       calendar: { month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, dates: dates.map(item => item.date) },
@@ -200,17 +205,23 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   ]];
 }
 
-function VariableCard({ row }: { row: JulyBudget["rows"][number] }) {
-  return <>
-    <ForecastFacts rows={[[ "Total prévu du poste", forecastMoney(row.total.central) ], [ "Observé au 15", forecastMoney(row.recorded) ],
-      [ "À vérifier · déjà réservé", forecastMoney(row.reserved) ], [ "Prévu dans Composer", forecastMoney(row.priced) ],
-      [ "Encore estimé", forecastMoney(row.balance?.central ?? null) ]]} />
-    {row.priced !== "0.00" && <p>{forecastMoney(row.covered)} couverts par l’enveloppe · {forecastMoney(row.additional)} en supplément.</p>}
-    {(row.recordedItems.length > 0 || row.pendingItems.length > 0) && <ForecastLines rows={[
-      ...row.recordedItems.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · Observé" })),
-      ...row.pendingItems.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · À vérifier" })),
-    ]} />}
-    {row.partialEstimate && <p>Repère calculé sur les mois avec des pleins observés.</p>}
-    {row.unpriced > 0 && <p>{row.unpriced} {row.unpriced === 1 ? "montant à chiffrer" : "montants à chiffrer"}</p>}
-  </>;
+function VariableCard({ row, planned }: {
+  row: JulyBudget["rows"][number];
+  planned: JulyBudget["planned"];
+}) {
+  const remaining = row.balance?.central ?? null;
+  const focus = remaining === "0.00" && Number(row.priced) > 0
+    ? ["Déjà prévu pour la suite", row.priced] as const : ["Encore estimé", remaining] as const;
+  return <ForecastPost amount={row.total.central} focus={focus} evidence={julyEvidence([row])} benchmark={row.habitualRange ?? undefined} context={<>
+    {row.priced !== "0.00" && <span>Sur les cartes · <strong>{forecastMoney(row.covered)}</strong> couverts par l’enveloppe
+      {row.additional !== "0.00" && <> · <strong>{forecastMoney(row.additional)}</strong> en plus</>}</span>}
+    {row.unpriced > 0 && <span>{row.unpriced} {row.unpriced === 1 ? "montant à chiffrer" : "montants à chiffrer"}</span>}
+    {row.partialEstimate && <span>Repère calculé sur les mois avec des pleins observés.</span>}
+  </>}>
+    <ForecastPostOperations title="Achats du poste" rows={[
+      ...planned.map(item => ({ ...item, status: "planned" as const })),
+      ...row.pendingItems.map(item => ({ ...item, status: "pending" as const })),
+      ...row.recordedItems.map(item => ({ ...item, status: "paid" as const })),
+    ]} />
+  </ForecastPost>;
 }

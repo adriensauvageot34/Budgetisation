@@ -12,7 +12,7 @@ export function ForecastBreakdown({ rows }: { rows: readonly ForecastRow[] }) {
   if (!rows.length) return <p>Aucun poste renseigné.</p>;
   return <ul className={styles.breakdown}>{rows.map(row => {
     const open = selected === row.id;
-    const label = <><span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}</span><strong>{row.value}</strong></>;
+    const label = <><span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact displayedTotal={row.evidenceTotal} />}</span><strong>{row.value}</strong></>;
     return <li key={row.id} data-breakdown-open={open || undefined}>
       {row.detail ? <button type="button" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => changeLayout(() => setSelected(current => current === row.id ? undefined : row.id))}>{label}<ChevronDown aria-hidden size={14} /></button>
