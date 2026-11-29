@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
-import { budgetStagePositions, difference, type BudgetJourney, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
+import { budgetStagePositions, difference, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { plannedDayLabel } from "./composer/display";
-import { ForecastFacts, type ForecastModule } from "./forecast-dashboard";
+import { ForecastFacts, ForecastStatuses, type ForecastModule } from "./forecast-dashboard";
+import { ForecastRoom } from "./forecast-room";
+import { previewForecastExtra } from "./forecast-extra-action";
 import styles from "./forecast-dashboard.module.css";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -40,7 +42,7 @@ export function budgetModule(journey: BudgetJourney, notes: Partial<Record<Forec
       const previous = positions[index - 1]?.span;
       return {
         id, label: stage.label, shortLabel: stage.short, illustration: stage.icon, anchor: stage.anchor, value: (stage.tone !== "income" && stage.tone !== "margin" && Number(amount) > 0 ? "−" : "") + forecastMoney(amount),
-        note: notes[id], detail: details[id],
+        note: notes[id], evidence: journey.evidence?.[id], detail: details[id],
         step: span && { from: at(span.start), to: at(span.end), zero: at(0), tone: stage.tone,
           continues: positions[index + 1]?.span !== undefined,
           previous: previous ? at(previous.end) : undefined,
@@ -49,15 +51,14 @@ export function budgetModule(journey: BudgetJourney, notes: Partial<Record<Forec
     }) };
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, current, simulation, warning, actions, children }: {
-  month: string; cutoff: string; journey: BudgetJourney; current: boolean; simulation?: boolean;
-  warning?: string; actions?: ReactNode; children?: ReactNode;
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, current, simulation, warning, actions, composerHref }: {
+  month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; current: boolean; simulation?: boolean;
+  warning?: string; actions?: ReactNode; composerHref?: string;
 }) {
   const range = journey.range;
-  const spending = Number(journey.projectedSpending);
-  const observed = Number(journey.observed);
-  const showProgress = current && !journey.spendingPartial && journey.observed !== null && spending > 0 && observed >= 0 && observed <= spending;
-  const observedShare = showProgress ? observed / spending : 0;
+  const unpriced = decision.unpriced ? decision.unpriced + (decision.unpriced === 1 ? " carte à chiffrer" : " cartes à chiffrer") : undefined;
+  const margin = journey.amounts.margin;
+  const committed = decision.commitments;
   return <header className={styles.budgetHeader}>
     <div className={styles.controls}>
       <div className={styles.intro}>
@@ -67,29 +68,31 @@ export function ForecastBudgetSummary({ month, cutoff, journey, current, simulat
       {actions}
     </div>
     <div className={styles.figures}>
-      <div className={styles.milestone} data-figure="margin">
-        <ClayIcon className={styles.figureIcon} name="overview" size={88} />
-        <span>Marge estimée en fin de mois</span>
-        <strong data-budget-amount="lead">{forecastMoney(journey.amounts.margin)}</strong>
-        {range && range.expensive !== range.quiet && <small>{forecastMoney(range.expensive)} à {forecastMoney(range.quiet)} <span>selon le scénario</span></small>}
-      </div>
       <div className={styles.milestone} data-figure="essential">
-        <ClayIcon className={styles.figureIcon} name="categories" size={84} />
-        <span>{current ? "L’essentiel à couvrir d’ici la fin du mois" : "L’essentiel à couvrir ce mois"}</span>
-        <strong>{forecastMoney(journey.essentialToCover)}</strong>
-        <small>{current ? "Charges et quotidien restant" : "Charges et quotidien indispensables"}</small>
+        <ClayIcon className={styles.figureIcon} name="housing" size={60} />
+        <h3>À assurer</h3>
+        <strong>{forecastMoney(decision.essentialRemaining)}</strong>
+        <small>{current ? "Charges et quotidien encore à couvrir" : "Charges et quotidien estimés"}</small>
+        {current && journey.observed !== null && <small>{forecastMoney(journey.observed)} déjà observés dans la projection</small>}
       </div>
-      <div className={styles.milestone} data-figure="spending">
-        {showProgress ? <div className={styles.observedRing} style={{ "--observed": observedShare * 100 + "%" } as CSSProperties}
-          aria-label={new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 0 }).format(observedShare) + " des dépenses projetées sont déjà observées"} role="img">
-          <span aria-hidden="true">{Math.round(observedShare * 100)} %</span>
-        </div> : <ClayIcon className={styles.figureIcon} name="expenses" size={82} />}
-        <span>{journey.spendingPartial ? "Dépenses déjà chiffrées" : "Dépenses prévues sur le mois"}</span>
-        <strong>{forecastMoney(journey.projectedSpending)}</strong>
-        {current && journey.observed !== null ? <small>Dont {forecastMoney(journey.observed)} déjà observés</small> : <small>{journey.spendingPartial ? "Estimation partielle du mois" : "Achats, charges et activités"}</small>}
+      <div className={styles.milestone} data-figure="engaged">
+        <ClayIcon className={styles.figureIcon} name="savings" size={60} />
+        <h3>Déjà engagé</h3>
+        <ForecastStatuses evidence={committed} showZero />
+        {decision.savings !== "0.00" && <small>Cagnottes réservées <b>{forecastMoney(decision.savings)}</b></small>}
+        {unpriced && <small>{unpriced}</small>}
+      </div>
+      <div className={styles.roomColumn}>
+        <ForecastRoom margin={margin} bankEnd={decision.bankEnd}
+          warning={margin === null ? "Des montants restent à confirmer" : unpriced ? "Estimation provisoire · " + unpriced : undefined}
+          range={range ? [range.expensive, range.quiet] : null} composerHref={composerHref}
+          previewAction={previewForecastExtra.bind(null, margin, decision.bankEnd)} />
+        {decision.restaurantEstimate !== null && <p className={styles.restaurantRepere}>
+          <ClayIcon name="activity" size={22} /><span>Restaurants et livraisons déjà estimés dans le budget</span>
+          <strong>{forecastMoney(decision.restaurantEstimate)}</strong>
+        </p>}
       </div>
     </div>
-    {children}
   </header>;
 }
 

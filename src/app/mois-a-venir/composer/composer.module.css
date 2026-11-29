@@ -2156,3 +2156,6 @@ button.contextReferenceChip:hover { background:#f0e6f8; border-color:#c8b3db; }
   color: #644586;
 }
 .reconstructionLink:is(a:hover, [aria-current="page"]) { background: #efe4f7; }
+
+.forecastExtra { display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; padding:4px 8px; border-radius:9px; background:#f0e8ff; color:#39245c; font-size:.76rem; }
+.forecastExtra [role="alert"] { color:#852a44; }

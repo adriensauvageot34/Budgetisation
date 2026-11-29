@@ -169,10 +169,27 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
-const { presentBudgetJourney, budgetStagePositions, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
+const { presentBudgetJourney, budgetStagePositions, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 const budget = presentBudgetJourney(sampleScenario, live.referencePlan);
 const stages = budgetStagePositions(budget.amounts);
+const fixedStates = forecastFixedEvidence([
+  { state: "OBSERVED", amount: "71.00", observedAmount: "70.00" },
+  { state: "OVERDUE_UNOBSERVED", amount: "75.00" },
+  { state: "EXPECTED", amount: "45.00" },
+  { state: "CANCELLED", amount: "20.00" },
+]);
+assert.deepEqual(fixedStates, { paid: "70.00", pending: "75.00", due: "45.00" });
+const decision = presentForecastDecision(sampleScenario, live.referencePlan, []);
+assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
+assert.match(html, /Déjà engagé/);
+assert.match(html, /Encore libre pour de nouveaux achats|À trouver pour équilibrer le mois/);
+const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
+assert.deepEqual(await previewForecastExtra("250.00", null, "080,25"), { margin: "169.75", bank: null });
+assert.deepEqual(await previewForecastExtra("50.00", "20.00", "80"), { margin: "-30.00", bank: "-60.00" });
+assert.deepEqual(await previewForecastExtra(null, null, "80"), { margin: null, bank: null });
+assert.deepEqual(await previewForecastExtra("250.00", "125.00", "0"), { margin: null, bank: null });
+assert.match(html, /Restaurants et livraisons déjà estimés dans le budget/);
 assert.equal(total(budget.amounts.groceries, budget.amounts["tobacco-vape"], budget.amounts.essential), sampleScenario.economicPlan.necessaryVariables.total.central);
 for (const key of ["groceries", "tobacco-vape"]) {
   assert.equal(budget.amounts[key], sampleScenario.economicPlan.narrative.prediction.essential.find(category => category.key === key).baselineProvision.central);
@@ -194,6 +211,7 @@ const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-ven
 for(const title of ["Ressources du mois","Charges fixes du mois","Autres dépenses du quotidien","Courses alimentaires","Tabac et vape","Activités et dépenses variables","Brouillon Composer","Ressources à confirmer"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
+assert.match(partialHtml,/Marge à confirmer/);
 const observedId=randomUUID();
 const confirmedProject={...habitual,status:"DECLARED_REALIZED",context:{realityLink:{kind:"OPERATION",id:observedId,linkMode:"USER_CONFIRMED"}}};
 const partialWithObservation=deriveMonthScenario({...live,predictionEvidence:{...evidence,currentEconomicEntries:[

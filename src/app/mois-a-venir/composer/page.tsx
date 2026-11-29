@@ -1,3 +1,4 @@
+import { readForecastExtra } from "@/domain/phase2/forecast-extra";
 import { notFound } from "next/navigation";
 import { createHash } from "node:crypto";
 import { withProductAuthentication } from "@/app/product-query";
@@ -89,6 +90,6 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
     ? reconstructedId(month, params.carte) : undefined;
   return <><ComposerEditor key={rootRelationAccess?.scopeKey ?? month} rootRelationAccess={rootRelationAccess} initialModel={model} transport={composerInteraction} initialDrafts={drafts} snapshotMetrics={!!observed.metrics} previewHttp={process.env.COMPOSER_PREVIEW_HTTP_ENABLED === "1"}
     durableDraftHttp={!!drafts} reconstruction={reconstruction ?? undefined} julyPilot={julyPilot}
-    initialEditCard={initialEditCard} />
+    initialEditCard={initialEditCard} forecastExtra={readForecastExtra(params.extra, params.montant)} />
     {observed.metrics && <span hidden data-snap-server={JSON.stringify(observed.metrics)} />}</>;
 }
