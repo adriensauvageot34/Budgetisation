@@ -1,6 +1,10 @@
+import type { LinkedSavingsPurchases } from "@/server/phase2/month-inputs";
+import { savingsMoney } from "@/domain/phase2/savings-goals";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
-import type { StatisticalComponent } from "@/server/phase2/month-reference";
+import { economicObservationIdentity, economicObservations } from "@/server/phase2/planned-observation-reconciliation";
+import { matchesForecastCategory } from "@/server/phase2/remaining-month-forecast";
+import type { EconomicReferenceEntry, StatisticalComponent } from "@/server/phase2/month-reference";
 import type { ReactNode } from "react";
 import { ResourceEditor } from "./resource-editor";
 import { PlannedExpensesControl } from "./planned-expenses-control";
@@ -15,7 +19,11 @@ import { MonthSavingsSection } from "./month-savings-section";
 import { BankStockCard } from "./bank-stock-card";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { plannedDayLabel } from "./composer/display";
+import { ForecastBreakdown } from "./forecast-breakdown";
+import { budgetModule, day, ForecastBudgetSummary, ForecastComparison, ForecastScenarios, forecastMoney } from "./forecast-budget";
+import { difference, presentBudgetJourney } from "@/server/phase2/forecast-budget-presentation";
+import { composerCalendarHref } from "./month-entry";
+import { monthLabel } from "./composer/display";
 import Link from "next/link";
 
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
@@ -43,7 +51,7 @@ const approximate = (value: string | number | null) => value === null ? money(nu
 function statisticalRow(part: StatisticalComponent): ForecastRow {
   const hasBounds = part.low !== null && part.high !== null;
   return { id: part.key, label: statisticalLabels[part.key] ?? "Autre dépense",
-    amount: part.central, value: approximate(part.central),
+    value: approximate(part.central),
     note: hasBounds ? "Fourchette estimée · " + money(part.low) + " à " + money(part.high) : undefined,
     detail: <>
       {hasBounds && <ForecastFacts rows={[["Fourchette basse", money(part.low)], ["Repère central", money(part.central)], ["Fourchette haute", money(part.high)]]} />}
@@ -54,107 +62,191 @@ function statisticalRow(part: StatisticalComponent): ForecastRow {
   };
 }
 
-export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, readOnly = false, header }: {
+export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, readOnly = false, simulation, header, linkedSavingsPurchases = [], observedEntries = [] }: {
   scenario: MonthScenario; reference: MonthForecastSnapshot["referencePlan"]; targetMonth: string;
   settings?: MonthDecisionSettings; memory?: readonly ForecastCheckpoint[]; applied?: ReactNode;
   draft?: { composerHref: string; rootCount: number };
-  readOnly?: boolean; header?: ReactNode;
+  readOnly?: boolean; simulation?: boolean; header?: ReactNode; linkedSavingsPurchases?: LinkedSavingsPurchases; observedEntries?: readonly EconomicReferenceEntry[];
   plannedExpenses: readonly PlannedExpenseCard[]; persons: readonly { personId: string; displayName: string }[];
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
   prices: readonly import("@/domain/phase2/planned-contract").PlannedPriceSuggestion[]; today: string;
   wallets: readonly import("@/domain/phase2/planned-contract").PlannedWalletOption[];
 }) {
   const plan = scenario.economicPlan;
+  const prediction = plan?.narrative.prediction;
+  const current = !readOnly && today.startsWith(targetMonth);
   const { certainOutflows, resources, balance } = scenario.planningReference;
   const groups = [...certainOutflows.groups].sort((a, b) => groupOrder.indexOf(a.label) - groupOrder.indexOf(b.label));
-  const narrative = plan?.narrative, prediction = readOnly ? null : narrative?.prediction;
   const decision = plan ? projectMonthDecision(plan, parseMonthDecisionSettings(rawSettings), targetMonth, today, plannedExpenses, memory) : null;
-  const cash = plan?.bankCash;
-  const cashRange = (range: { low: string | null; central: string | null; high: string | null }) =>
-    ({ lowConsumption: cash?.calibrated ? range.low : null, central: range.central, highConsumption: cash?.calibrated ? range.high : null });
-  const final = cash && narrative && decision ? cash.endOfMonth.central !== null ? cashRange(cash.endOfMonth) : narrative.final : null;
-  const later = cash && narrative ? cash.afterEssential.central !== null ? cashRange(cash.afterEssential) : narrative.remainderAfterEssential : null;
+  const journey = presentBudgetJourney(scenario, reference);
+  const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
   const categories = (optional: boolean): ForecastRow[] => prediction && decision
     ? (optional ? prediction.optional : prediction.essential).map(category => {
       const display = decision.visible.categoryDisplay[category.key]!;
-      return { id: category.key, label: category.label, amount: display.remaining.central,
-        value: approximate(display.remaining.central), note: "Reste estimé",
-        detail: <RemainingForecastCard category={category} display={display}
-          control={decision.categoryControls.find(candidate => candidate.key === category.key)}
-          importsMissing={prediction.currentImportsMissing} /> };
-    })
-    : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
+      const repere = references.get(category.key);
+      const payments = current ? economicObservations(observedEntries.filter(item => item.date.startsWith(targetMonth) && item.date <= today
+        && matchesForecastCategory(category.key, item))).sort((a, b) => b.date.localeCompare(a.date)) : [];
+      return {
+        id: category.key, label: category.label, value: forecastMoney(category.projectedMonth.central),
+        note: current ? forecastMoney(category.observedEconomic) + " observés · " + forecastMoney(category.remainingForecastEconomic.central) + " encore estimés"
+          : category.plannedEconomic !== "0.00" ? forecastMoney(category.plannedEconomic) + " sur des cartes prévues" : "Repère pour le mois entier",
+        detail: <>
+          {repere && <ForecastComparison reference={repere} projected={category.projectedMonth.central} />}
+          <RemainingForecastCard category={category} display={display}
+            control={readOnly ? undefined : decision.categoryControls.find(candidate => candidate.key === category.key)}
+            importsMissing={prediction.currentImportsMissing} />
+          {payments.length > 0 && <><h4>Derniers achats observés</h4><ForecastLines rows={payments.slice(0, 5).map(item => ({
+            id: economicObservationIdentity(item), label: item.merchant || item.subcategory || "Achat observé",
+            value: forecastMoney(item.amount), note: day(item.date),
+          }))} /></>}
+        </>,
+      };
+    }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
-  const left: ForecastModule[] = [
-    { id: "resources", anchor: applied ? undefined : "resources-title", title: "Nos ressources", icon: "overview",
-      value: plan ? money(plan.economicResources, true) : undefined,
-      note: !plan ? "Ressources du mois à compléter" : undefined,
-      rows: [
-        ...resources.map((resource): ForecastRow => ({ id: resource.key, label: resource.label, value: money(resource.amount, true),
-          note: resource.pocket === "MEAL_BENEFIT" ? "Titres-restaurant" : undefined,
-          detail: <ResourceEditor resource={resource} targetMonth={targetMonth} controls={false} readOnly={readOnly}
-            walletObservation={resource.key === "benefit:swile" ? scenario.benefitWallets.SWILE.latestObservation : resource.key === "benefit:edenred" ? scenario.benefitWallets.EDENRED.latestObservation : null} /> })),
-        { id: "bank", label: readOnly ? "Solde bancaire de départ" : "Disponible en banque", value: money(balance.status === "KNOWN" ? balance.amount : null, true),
-          detail: <><BankStockCard balance={balance} readOnly={readOnly} /><p>Les titres-restaurants ne sont pas un solde bancaire. Ils figurent dans les ressources du mois.</p></> },
-      ] },
-    { id: "charges", anchor: "outflows-title", title: "Charges fixes du mois", icon: "expenses", value: money(certainOutflows.items.length ? certainOutflows.total : null, true),
-      rows: [
-        ...groups.map((group): ForecastRow => ({ id: group.label, label: group.label, amount: group.total, value: money(group.total, true),
-          note: group.items.length > 1 ? group.items.length + " échéances" : undefined,
-          detail: <ForecastLines rows={group.items.map(item => ({
-            id: item.key, label: item.label, value: money(item.amount, true),
-            note: (item.date ? plannedDayLabel(item.date) + " · " : "") + (item.state === "OBSERVED" ? "Déjà débité" : item.state === "OVERDUE_UNOBSERVED" ? "Échéance passée · montant réservé" : item.state === "PENDING_OBSERVATION" ? "Débit attendu · montant réservé" : "À venir")
-              + " · " + (item.dateCertainty === "DECLARED" ? "Date déclarée" : item.dateCertainty === "HISTORICAL_ESTIMATE" ? "Date habituelle estimée" : "Date à confirmer"),
-          }))} /> })),
-      ] },
-  ];
+  const essentialRows = categories(false), optionalRows = categories(true);
+  const chargeRows: ForecastRow[] = groups.map(group => ({
+    id: group.label, label: group.label, value: forecastMoney(group.total),
+    detail: <ForecastLines rows={group.items.map(item => ({
+      id: item.key, label: item.label, value: forecastMoney(item.amount),
+      note: day(item.date) + " · " + (item.state === "OBSERVED" ? "Observé en banque"
+        : item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION" ? "Débit à vérifier · montant réservé"
+        : item.dateCertainty === "HISTORICAL_ESTIMATE" ? "Date estimée" : "Prévu"),
+    }))} />,
+  }));
+  const resourceRows: ForecastRow[] = resources.map(resource => ({
+    id: resource.key, label: resource.label, value: forecastMoney(resource.amount),
+    note: resource.pocket === "MEAL_BENEFIT" ? "Titres-restaurant" : undefined,
+    detail: <ResourceEditor resource={resource} targetMonth={targetMonth} controls={false} readOnly={readOnly}
+      walletObservation={resource.key === "benefit:swile" ? scenario.benefitWallets.SWILE.latestObservation
+        : resource.key === "benefit:edenred" ? scenario.benefitWallets.EDENRED.latestObservation : null} />,
+  }));
+  const cardRows = plannedExpenses.map(card => ({
+    id: card.id, label: card.title, value: forecastMoney(card.grossCost),
+    note: [day(card.plannedDate), card.observedMatch ? "Observé" : card.status === "DECLARED_REALIZED" ? "Réalisé déclaré"
+      : card.needsRealityConfirmation ? "À vérifier" : "Prévu",
+      card.detail && (Number(card.detail.additionalImpact) === 0 ? "Couvert par l’enveloppe" : "+" + forecastMoney(card.detail.additionalImpact) + " sur le budget")].filter(Boolean).join(" · "),
+  }));
 
-  const projects: ForecastModule | undefined = applied || !readOnly ? {
-    id: "projects", anchor: "planned-expense-title", title: applied ? "Mon Plan appliqué" : "Projets et dépenses prévues", icon: "events",
+  const left = budgetModule(journey, {
+    resources: "Revenus du mois et titres-restaurant",
+    fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
+    essential: "Courses, carburant et autres postes du quotidien",
+    savings: "Argent mis de côté pour des projets",
+    optional: "Habitudes et activités estimées",
+    projects: plan && Number(plan.plannedExpenses.absorbedByBaseline.central) > 0
+      ? forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) + " déjà couverts par les enveloppes" : undefined,
+    margin: "Ressources restantes après les dépenses et les réservations",
+  }, {
+    resources: <><ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
+    fixed: <ForecastBreakdown rows={chargeRows} />,
+    essential: <ForecastBreakdown rows={essentialRows} />,
+    savings: <>
+      {linkedSavingsPurchases.length > 0 && <ForecastBreakdown rows={linkedSavingsPurchases.map(item => ({
+        id: item.goalId, label: item.label, value: savingsMoney(item.boughtCents) + " achetés",
+        note: savingsMoney(item.reservedCents) + " encore réservés ce mois",
+        detail: <Link href={"/cagnottes?month=" + targetMonth + "&goal=" + item.goalId}>Voir les achats liés à cette cagnotte</Link>,
+      }))} />}
+      {plan ? <MonthSavingsSection savings={plan.savingsAllocations} targetMonth={targetMonth} controls={false} readOnly={readOnly} />
+      : <ForecastLines rows={scenario.inputs.declaredOutflows.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.dueDate ?? null) }))} />}</>,
+    optional: <ForecastBreakdown rows={optionalRows} />,
+    projects: <>
+      {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
+        [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
+        [ "Effet sur la marge", forecastMoney(difference("0.00", plan.plannedExpenses.netImpact.central)) ]]} />}
+      <ForecastLines rows={cardRows} />
+      {draft && <p>Le brouillon Composer contient {draft.rootCount} carte{draft.rootCount === 1 ? "" : "s"}. <Link href={draft.composerHref}>Reprendre le brouillon</Link></p>}
+    </>,
+    margin: <ForecastScenarios journey={journey}>
+      {plan ? <><p>{decision?.jointExplanation}</p>
+        <p>Solde bancaire estimé en fin de mois <strong>{forecastMoney(plan.bankCash.endOfMonth.central)}</strong></p>
+      </> : !readOnly ? <MonthControlLink section="update">Compléter les ressources</MonthControlLink>
+        : <p>Les montants manquants sont indiqués à l’étape « Ressources du mois ».</p>}
+    </ForecastScenarios>,
+  });
+
+  const deadlines = certainOutflows.items.filter(item => item.state !== "OBSERVED")
+    .filter(item => !current || !item.date || item.date >= today)
+    .toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
+  const pendingCards = plannedExpenses.filter(card => card.needsRealityConfirmation);
+  const pendingFixed = certainOutflows.items.filter(item => item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION");
+  const right: ForecastModule[] = [];
+  if (current && (pendingCards.length || pendingFixed.length)) {
+    right.push({ id: "verification", title: "À vérifier", icon: "events", variant: "attention", rows: [
+      { id: "pending", label: "Paiements et cartes à confirmer", value: String(pendingCards.length + pendingFixed.length),
+        note: "Prévisions déjà réservées selon les données disponibles",
+        detail: <ForecastLines rows={[
+          ...pendingFixed.map(item => ({ id: item.key, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · débit attendu" })),
+          ...cardRows.filter(row => pendingCards.some(card => card.id === row.id)),
+        ]} /> },
+    ] });
+  }
+
+  const changes = decision?.change;
+  const deviations = current && prediction ? [...prediction.essential, ...prediction.optional]
+    .filter(category => category.usualAtThisPoint !== null && Number(category.observedEconomic) !== 0)
+    .map(category => ({ category, gap: difference(category.observedEconomic, category.usualAtThisPoint) }))
+    .filter(item => Math.abs(Number(item.gap)) >= 15)
+    .sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2) : [];
+  if (current && (deviations.length || changes?.visibleDelta)) {
+    right.push({ id: "changes", title: "Ce qui a changé", icon: "categories", variant: "attention", rows: [
+      ...(changes?.visibleDelta ? [{ id: "variation", label: "Depuis la dernière estimation", value: (changes.visibleDelta > 0 ? "+" : "") + forecastMoney(changes.visibleDelta),
+        detail: <ForecastLines rows={changes.visibleChanges.filter(item => item.visible !== 0).map(item => ({
+          id: item.key, label: item.label, value: (item.visible > 0 ? "+" : "") + forecastMoney(item.visible), note: "Effet sur la marge",
+        }))} /> }] : []),
+      ...deviations.map(({ category, gap }) => ({
+        id: category.key, label: category.label, value: (Number(gap) > 0 ? "+" : "") + forecastMoney(gap), note: "Écart des achats observés au même stade",
+        detail: <ForecastFacts rows={[[ "Déjà observé", forecastMoney(category.observedEconomic) ],
+          [ "Habituel à cette date", forecastMoney(category.usualAtThisPoint) ], [ "Projeté sur le mois", forecastMoney(category.projectedMonth.central) ]]} />,
+      })),
+    ] });
+  }
+  const moments = [
+    ...deadlines.map(item => ({ id: item.key, label: item.label, date: item.date, amount: item.amount,
+      note: item.dateCertainty === "HISTORICAL_ESTIMATE" ? "Date estimée" : "Charge fixe" })),
+    ...plannedExpenses.filter(card => card.status === "PLANNED" && !card.observedMatch && !card.needsRealityConfirmation)
+      .map(card => ({ id: card.id, label: card.title, date: card.plannedDate, amount: card.grossCost, note: "Carte prévue" })),
+  ].toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
+  right.push({ id: "deadlines", title: current ? "Prochaines échéances" : "Échéances du mois", icon: "events", variant: "timeline", rows: [
+    ...moments.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
+      dateLabel: day(item.date), note: item.note,
+      detail: <p>{item.note} · {day(item.date)} · {forecastMoney(item.amount)}</p> })),
+    ...(moments.length > 3 ? [{ id: "all-dates", label: "Toutes les échéances", value: String(moments.length),
+      detail: <ForecastLines rows={moments.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · " + item.note }))} /> }]
+      : moments.length === 0 ? [{ id: "no-date", label: "Aucune échéance à venir renseignée" }] : []),
+  ] });
+
+  if (applied || !readOnly || cardRows.length) right.push({
+    id: "projects", anchor: "planned-expense-title", title: applied ? "Mon Plan appliqué" : "Engagements et cartes prévues", icon: "categories", variant: "attention",
     rows: [
-      ...(draft ? [{ id: "draft", label: "Brouillon Composer", value: draft.rootCount + (draft.rootCount === 1 ? " carte enregistrée" : " cartes enregistrées"),
-        detail: <><p>Appliquez le Plan depuis Composer pour intégrer les cartes à la projection.</p><Link href={draft.composerHref}>Reprendre le brouillon</Link></> }] : []),
-      applied ? { id: "plan", label: "Décisions et dépenses du Plan", detail: applied } : {
-        id: "planned", label: plannedExpenses.length ? "Cartes déjà prévues" : "Préparer une dépense",
-        value: plannedExpenses.length ? String(plannedExpenses.length) : undefined,
-        detail: <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons} places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding} observationCandidates={plan?.observationCandidates} />,
-      },
+      ...(draft ? [{ id: "draft", label: "Brouillon Composer", value: String(draft.rootCount), note: "À appliquer pour l’intégrer à la projection",
+        detail: <Link href={draft.composerHref}>Reprendre le brouillon dans Composer</Link> }] : []),
+      applied ? { id: "plan", label: "Décisions et dépenses du Plan", detail: applied }
+        : { id: "planned", label: cardRows.length ? "Cartes enregistrées" : "Préparer une dépense", value: cardRows.length ? String(cardRows.length) : undefined,
+          detail: readOnly ? <ForecastLines rows={cardRows} /> : <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
+            places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding} observationCandidates={plan?.observationCandidates} /> },
     ],
-  } : undefined;
+  });
+  const forecastHighlights = !current ? [essentialRows, optionalRows].flatMap(rows => rows
+    .filter(row => references.get(row.id)?.central != null)
+    .sort((a, b) => Number(references.get(b.id)?.central) - Number(references.get(a.id)?.central)).slice(0, 1)) : [];
+  if (forecastHighlights.length) right.push({
+    id: "reference", title: "Repères pour les dépenses variables", icon: "groceries", variant: "attention",
+    rows: forecastHighlights.map(row => {
+      const usual = references.get(row.id);
+      return { ...row, note: usual?.low != null && usual.high != null && usual.low !== usual.high
+        ? "Habituel · " + forecastMoney(usual.low) + " à " + forecastMoney(usual.high) : row.note };
+    }),
+  });
+  if (!current) right.push({ id: "known-plan", title: "À préciser", icon: "categories", variant: "attention", rows: [
+    ...(resources.some(resource => resource.amount === null) ? [{
+      id: "missing-income", label: "Ressources à compléter", value: String(resources.filter(resource => resource.amount === null).length),
+      detail: <ForecastLines rows={resourceRows.filter(row => row.value === forecastMoney(null)).map(row => ({ ...row, value: forecastMoney(null), detail: undefined }))} />,
+    }] : []),
+    { id: "calendar", label: "Dates du mois dans Calendrier", detail: <Link href={composerCalendarHref(targetMonth)} prefetch={false}>Ouvrir le calendrier du mois</Link> },
+  ] });
 
-  left.push({ id: "projection", anchor: applied ? undefined : "final-projection", title: "Projection de fin de mois", icon: "overview", value: approximate(final?.central ?? null),
-      note: final ? cash?.endOfMonth.central !== null ? "Solde bancaire estimé" : "Marge économique estimée" : "Ressources incomplètes",
-      rows: [
-        ...(plan ? [
-          { id: "after-charges", label: "Après nos charges certaines", value: money(plan.afterCertainOutflows, true),
-            detail: <p>Ressources économiques restantes après les charges certaines. Le solde bancaire figure dans Nos ressources.</p> },
-          { id: "savings", label: "Après nos cagnottes", value: money(plan.afterSavingsAllocations, true),
-            detail: <MonthSavingsSection savings={plan.savingsAllocations} targetMonth={targetMonth} controls={false} readOnly={readOnly} /> },
-        ] : []),
-        ...(later ? [{ id: "after-essentials", label: "Après l’essentiel du mois", value: approximate(later.central),
-          detail: <ForecastFacts rows={scenarioFacts(later)} /> }] : []),
-        { id: "scenarios", label: final ? "Scénarios de fin de mois" : "Projection à compléter",
-          note: final && final.lowConsumption !== null && final.highConsumption !== null
-            ? "Mois calme " + money(final.lowConsumption) + " · Mois plus coûteux " + money(final.highConsumption) : undefined,
-          detail: final ? <><ForecastFacts rows={scenarioFacts(final)} />
-            <p>{cash?.endOfMonth.central !== null ? "Projection bancaire fondée sur le solde actuel et les entrées et paiements restants." : decision?.jointExplanation}</p></>
-            : readOnly ? <p>La projection reste incomplète avec les ressources conservées pour ce mois.</p>
-              : <MonthControlLink section="update" className="font-bold underline">Compléter les ressources</MonthControlLink> },
-      ] });
-
-  const right: ForecastModule[] = [
-    { id: "essentials", anchor: "necessary-title", title: "Dépenses du quotidien", icon: "groceries",
-      value: approximate(prediction && decision ? decision.visible.essentialTotal : reference?.necessaryTotal.central ?? null),
-      note: !prediction && reference ? "Repères pour le mois entier" : undefined,
-      rows: categories(false) },
-    { id: "extras", anchor: "flexible-title", title: "Dépenses variables et extras", icon: "categories",
-      value: approximate(prediction && decision ? decision.visible.optionalTotal : reference?.flexibleTotal.central ?? null),
-      rows: categories(true) },
-    ...(projects ? [projects] : []),
-  ];
-  return <ForecastDashboard key={targetMonth} columns={[left, right]} header={header} plannedRow={projects ? (applied ? "plan" : "planned") : undefined} />;
-}
-
-function scenarioFacts(values: { lowConsumption: string | null; central: string | null; highConsumption: string | null }) {
-  return [["Mois calme", approximate(values.lowConsumption)], ["Habituel", approximate(values.central)], ["Mois plus coûteux", approximate(values.highConsumption)]] as const;
+  return <ForecastDashboard key={targetMonth + today} columns={[[left], right]} plannedRow={readOnly ? undefined : applied ? "plan" : "planned"}
+    header={<ForecastBudgetSummary month={monthLabel(targetMonth)} cutoff={today} journey={journey} current={current} simulation={simulation}
+      warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
+      actions={header} />} />;
 }

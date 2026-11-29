@@ -14,6 +14,8 @@ export function monthPlanningHref(month: string, view?: "bilan" | "previsions") 
   return `/mois-a-venir?month=${month}${view ? `&vue=${view}` : ""}`;
 }
 
+export const novemberForecastSimulationHref = monthPlanningHref("2026-11", "previsions") + "&simulation=juillet-2026";
+
 export function composerCalendarHref(month: string) {
   return `/mois-a-venir/composer/calendrier?month=${month}`;
 }

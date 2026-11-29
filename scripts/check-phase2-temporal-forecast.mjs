@@ -139,7 +139,7 @@ await test("UI-002",()=>assert.match(card("adrien-work-meals"),/en attente|En at
 await test("UI-003",()=>{assert.equal(reconcileFixedOccurrences(fixed,[],month,date,"2026-07-17")[0].state,"OVERDUE_UNOBSERVED");assert(fs.readFileSync("src/app/mois-a-venir/month-story.tsx","utf8").includes("montant réservé"));});
 await test("UI-004",()=>{assert.match(card("groceries"),/distincte d’un débit observé/);assert.doesNotMatch(card("groceries"),/présentée avec l’observé/);});
 await test("UI-005",()=>{assert.equal(plan.bankCash.currentRealBankBalance.status,"UNKNOWN");assert.notEqual(plan.narrative.final.central,null);});
-await test("UI-006",()=>assert(fs.readFileSync("src/app/mois-a-venir/month-story.tsx","utf8").includes("Les titres-restaurants ne sont pas un solde bancaire")));
+await test("UI-006",()=>assert(fs.readFileSync("src/app/mois-a-venir/month-story.tsx","utf8").includes("Solde bancaire estimé en fin de mois")));
 await test("UI-007-OBSERVED-PROJECT",()=>{
   const r=row(),p=expense("40.00",{familyKey:"food",subtypeKey:"restaurant",title:"Observed root",context:{realityLink:link(r)},updatedAt:"2026-07-20T12:00:00Z"});
   const matches=reconcilePlannedObservations([p],[r],matchesForecastCategory,{}).matches;

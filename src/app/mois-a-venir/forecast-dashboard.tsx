@@ -13,7 +13,9 @@ export type ForecastRow = {
   label: string;
   value?: string;
   note?: string;
-  amount?: string | number | null;
+  dateLabel?: string;
+  anchor?: string;
+  step?: { from: number; to: number; zero: number; connects: boolean; previous: boolean; partial: boolean; tone: string; balance: string };
   detail?: ReactNode;
 };
 
@@ -21,10 +23,12 @@ export type ForecastModule = {
   id: string;
   title: string;
   anchor?: string;
+  variant?: "journey" | "attention" | "timeline";
   icon: "expenses" | "events" | "overview" | "categories" | "groceries";
   value?: string;
   note?: string;
   rows: readonly ForecastRow[];
+  outlook?: ReactNode;
 };
 
 const motionType = "forecast-layout";
@@ -77,11 +81,10 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
       {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column>
         {modules.map(module => {
           const active = selection?.module === module.id;
-          const highest = Math.max(0, ...module.rows.map(row => Math.abs(Number(row.amount ?? 0))));
-          return <section key={module.id} className={styles.module} style={{ "--forecast-transition": "forecast-" + module.id } as CSSProperties} data-forecast-module={module.id} data-adaptive-region
+          return <section key={module.id} className={styles.module} data-forecast-variant={module.variant} style={{ "--forecast-transition": "forecast-" + module.id } as CSSProperties} data-forecast-module={module.id} data-adaptive-region
             id={module.anchor} data-adaptive-active={active || undefined} aria-labelledby={detailId + "-" + module.id}>
             <div className={styles.flow} data-adaptive-flow>
-              <DensityAtom name="heading" minimum={1} priority={75} className={styles.atom} motionClassName={styles.atomBody}>
+              <DensityAtom key="heading" name="heading" minimum={1} priority={75} className={styles.atom} motionClassName={styles.atomBody}>
                 <div className={styles.moduleHeading}>
                   <h2 className={styles.title} id={detailId + "-" + module.id}>
                     <ClayIcon name={module.icon} size={32} />
@@ -93,16 +96,22 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
               </DensityAtom>
               {module.rows.map((row, rowIndex) => {
                 const open = active && selection.row === row.id;
-                const percent = highest && row.amount != null ? Math.abs(Number(row.amount)) / highest : null;
+
                 const trigger = <>
+                  {row.dateLabel && <time className={styles.deadlineDate}>{row.dateLabel}</time>}
                   <span>{row.label}{row.note && <small>{row.note}</small>}</span>
                   {row.value && <strong>{row.value}</strong>}
                   {row.detail && <ChevronDown aria-hidden size={14} />}
-                  {percent !== null && <i aria-hidden="true"><b style={{ width: (percent * 100) + "%" }} /></i>}
+                  {module.variant === "journey" && <span className={styles.track} aria-hidden="true" data-tone={row.step?.tone}>
+                    {row.step && <><i style={{ left: row.step.zero + "%" }} /><b style={{ left: Math.min(row.step.from, row.step.to) + "%",
+                      width: Math.abs(row.step.to - row.step.from) + "%" }} />
+                      {row.step.connects && !open && <em style={{ left: row.step.to + "%" }} />}
+                      {row.step.previous && <em data-previous style={{ left: row.step.from + "%" }} />}</>}
+                  </span>}
                 </>;
                 return <DensityAtom key={row.id} name={row.id} minimum={1}
                   priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
-                  <div className={styles.line} data-row-open={open || undefined}>
+                  <div className={styles.line} id={row.anchor} data-row-open={open || undefined}>
                     {row.detail ? <button type="button" className={styles.row} aria-expanded={open} aria-controls={open ? detailId : undefined}
                       onClick={event => {
                         if (open) close();
@@ -116,11 +125,17 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                         <h3 tabIndex={-1} ref={detailTitle} id={detailId + "-title"}>{row.label}</h3>
                         <button type="button" aria-label="Fermer le détail" onClick={close}><X aria-hidden size={17} /></button>
                       </header>
-                      <div className={styles.detailBody} data-forecast-detail>{row.detail}</div>
+                      <div className={styles.detailBody} data-forecast-detail>
+                        {row.step && row.step.tone !== "income" && row.step.tone !== "margin" && <p className={styles.runningBalance}>{row.step.partial ? "Dépenses et réservations cumulées" : "Reste après ce poste"} <strong>{row.step.balance}</strong></p>}
+                        {row.detail}
+                      </div>
                     </section>}
                   </div>
                 </DensityAtom>;
               })}
+              {module.outlook && <DensityAtom key="outlook" name="outlook" minimum={1} priority={120} className={styles.atom} motionClassName={styles.atomBody}>
+                {module.outlook}
+              </DensityAtom>}
             </div>
           </section>;
         })}

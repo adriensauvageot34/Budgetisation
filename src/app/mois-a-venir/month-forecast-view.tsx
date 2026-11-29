@@ -19,8 +19,7 @@ import type { AppliedPlanControl } from "@/server/phase2/planner/applied-plan-re
 import { MonthDataStatus } from "./month-data-status";
 import { MonthNavigation } from "./month-navigation";
 import { isImportedRealizedMonth } from "@/domain/phase2/planner/realized-month-entry";
-import { composerCalendarHref, type MonthEntry } from "./month-entry";
-import { ForecastOverview } from "./forecast-overview";
+import { novemberForecastSimulationHref, type MonthEntry } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
@@ -38,11 +37,6 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
   const targetMonth = forecast.meta.targetMonth;
   const model = controlModel ?? projectMonthControlCenter({ forecast, inputs: stored.inputs, expenses: plannedExpenses, asOf: today });
   const composerHref = composerEnabled ? `/mois-a-venir/composer?month=${targetMonth}${isImportedRealizedMonth(targetMonth) ? "&view=edition" : ""}` : undefined;
-  const plan = scenario.economicPlan;
-  const bankEnd = plan?.bankCash.endOfMonth.central ?? null;
-  const deadline = scenario.planningReference.certainOutflows.items
-    .filter(item => item.state !== "OBSERVED" && item.date !== null && item.date >= today)
-    .toSorted((a, b) => a.date!.localeCompare(b.date!))[0];
   const applied = appliedProjection && appliedSemanticState ? <AppliedMonthView embedded projection={appliedProjection} semanticState={appliedSemanticState} controls={appliedControls ?? []} mobility={appliedMobility} places={places} persons={persons} plan={scenario.economicPlan}
     comparison={appliedComparison} revision={activeRevisionNumber ?? 0} evidenceStatus={appliedEvidenceStatus} historicalRemainder={historicalRemainder} today={today} composerHref={composerHref}
     external={{ targetMonth, expectedPlanRevisionId: activeRevisionId, expenses: plannedExpenses, persons, places, vehicle, prices, wallets,
@@ -52,21 +46,14 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
     <div data-planned-page data-effective-owner={activePlan ? "PLAN_V1" : "DIRECT_V2"} className={`${material.page} ${styles.workspace}`}>
       <MonthNavigation targetMonth={targetMonth} />
       <MonthStory scenario={scenario} reference={forecast.referencePlan} targetMonth={targetMonth} plannedExpenses={plannedExpenses} persons={persons} places={places} vehicle={vehicle} prices={prices} wallets={wallets} today={today}
-        settings={scenario.inputs.decision} memory={forecast.forecastMemory}
-        applied={applied} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
-        header={<>
-      <ForecastOverview amount={bankEnd ?? plan?.narrative.final.central ?? null}
-        heading={bankEnd !== null ? "Solde bancaire prévu en fin de mois" : undefined}
-        basis={bankEnd !== null ? "Projection du solde bancaire" : plan ? "Projection économique · situation bancaire à confirmer" : "Ressources à compléter"}
-        deadline={deadline ? { ...deadline, date: deadline.date!, estimated: deadline.dateCertainty === "HISTORICAL_ESTIMATE" } : undefined}
-        calendarHref={composerCalendarHref(targetMonth)}
-        decisions={model.actionableCount ? `${model.actionableCount} choix à examiner` : "Aucun arbitrage signalé"}
-        decisionAction={model.actionableCount > 0 ? <MonthControlLink section="choices" /> : undefined} />
-      <div className={styles.controls}>
-        {entry && <MonthDataStatus entry={entry} compact />}
-        <MonthSectionNav compact hasProjects={plannedExpenses.length > 0} actionableCount={model.actionableCount} appliedPlan={activePlan} builderAvailable={!!scenario.economicPlan} composerHref={composerHref} />
-      </div>
-      </>} />
+        linkedSavingsPurchases={stored.linkedSavingsPurchases} settings={scenario.inputs.decision} memory={forecast.forecastMemory}
+        observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
+        header={<div className={styles.controls}>
+          {entry && <MonthDataStatus entry={entry} compact />}
+          {targetMonth === "2026-11" && <a href={novemberForecastSimulationHref} className={styles.headerLink}>Voir au 15 juillet</a>}
+          {model.actionableCount > 0 && <MonthControlLink section="choices" className={styles.headerLink}>{model.actionableCount} choix à examiner</MonthControlLink>}
+          <MonthSectionNav compact hasProjects={plannedExpenses.length > 0} actionableCount={model.actionableCount} appliedPlan={activePlan} builderAvailable={!!scenario.economicPlan} composerHref={composerHref} />
+        </div>} />
     </div>
   </MonthControlCenter></PlannedExpenseInteractions>;
 }

@@ -139,7 +139,7 @@ export async function readSavingsGoal(client: SupabaseClient, householdId: strin
   return data ? { ...fromRow(data as GoalRow), purchaseAmounts: purchases, livretTransfers: transfers.get(goalId) ?? 0 } : null;
 }
 
-export async function readSavingsMonthEntries(client: SupabaseClient, householdId: string, month: string): Promise<SavingsMonthEntry[]> {
+export async function readSavingsMonthActivity(client: SupabaseClient, householdId: string, month: string, through?: string) {
   const [{ data, error }, purchases] = await Promise.all([
     client.from("phase2_savings_goal_month_entries").select("goal_id,label,project,id,target_month,cents,status,accounted")
       .eq("household_id", householdId).eq("target_month", month).order("label").order("id"),
@@ -147,7 +147,19 @@ export async function readSavingsMonthEntries(client: SupabaseClient, householdI
   ]);
   if (error) throw error;
   const rows = (data as MonthRow[]).map(({ goal_id, target_month, ...row }) => ({ ...row, goalId: goal_id, month: target_month }));
-  return savingsAllocationsAfterPurchases(rows, purchases, row => row.goalId);
+  const knownPurchases = through ? purchases.filter(purchase => purchase.date <= through) : purchases;
+  const entries = savingsAllocationsAfterPurchases(rows, knownPurchases, row => row.goalId);
+  const linked = Map.groupBy(knownPurchases, purchase => purchase.goalId);
+  const linkedPurchases = Array.from(linked, ([goalId, group]) => ({
+    goalId, label: rows.find(row => row.goalId === goalId)?.label ?? "Achats liés à l’objectif",
+    boughtCents: group.reduce((sum, purchase) => sum + purchase.cents, 0),
+    reservedCents: entries.filter(entry => entry.goalId === goalId && !entry.accounted).reduce((sum, entry) => sum + entry.cents, 0),
+  }));
+  return { entries, linkedPurchases };
+}
+
+export async function readSavingsMonthEntries(client: SupabaseClient, householdId: string, month: string): Promise<SavingsMonthEntry[]> {
+  return (await readSavingsMonthActivity(client, householdId, month)).entries;
 }
 
 export function projectSavingsReservations(entries: readonly SavingsMonthEntry[]): DeclaredSavingsInput[] {

@@ -367,6 +367,8 @@ assert.equal(withPartialImports.rows.find(row => row.key === "fuel").balance.cen
 assert.equal(withPartialImports.rows.find(row => row.key === "fuel").partialEstimate, true);
 assert.equal(julyGlass.fixedPlanned, "25.00");
 assert.equal(julyGlass.fixedConfirmed, "60.00");
+assert.equal(julyGlass.pending.find(line => line.label === "Repas").amount, "28.00");
+assert.equal(julyGlass.rows.find(row => row.key === "other").reserved, "28.00");
 const semanticState = reconstructJulyDraft(julySource);
 const workFixture = {
   id: "work-fixture", date: "2026-07-09", label: "Travail sur site", section: "events", art: { iconKey: "activity" },

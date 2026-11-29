@@ -57,7 +57,7 @@ function paymentCategory(payment: RealizedPayment, card: RealizedCard): BudgetLi
   return categories.find(({ key }) => matchesForecastCategory(key, evidence))?.key ?? "other";
 }
 
-function expenseLines(board: RealizedBoard, status: "confirmed" | "planned") {
+function expenseLines(board: RealizedBoard, status: "confirmed" | "pending" | "planned") {
   return board.cards.filter(card => card.pilotStatus === status).flatMap(card => card.payments
     .filter(payment => payment.flow === "expense").map(payment => ({
       id: payment.id, owner: card.id, label: payment.label, family: card.label, category: paymentCategory(payment, card),
@@ -111,6 +111,7 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
 
 export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null) {
   const confirmed = expenseLines(board, "confirmed");
+  const pending = expenseLines(board, "pending");
   const planned = draftExpenses(source, board, model);
   const reference = buildMonthReference(evidence.history, JULY_COMPOSER_MONTH, [], { allowPartial: true });
   // The 15th is complete in the simulation. The remaining window starts the next morning.
@@ -128,27 +129,37 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     ? { low: referenceQuantile(fuelSamples.map(Number), .25), central: referenceQuantile(fuelSamples.map(Number), .5),
       high: referenceQuantile(fuelSamples.map(Number), .75) } : null;
 
+  const references = new Map([...reference.necessary, ...reference.flexible].map(item => [item.key, item]));
   const rows = categories.map(definition => {
-    const recorded = sum(confirmed.filter(line => line.category === definition.key).map(line => line.amount));
+    const recordedItems = confirmed.filter(line => line.category === definition.key);
+    const pendingItems = pending.filter(line => line.category === definition.key);
+    const recorded = sum(recordedItems.map(line => line.amount));
+    const reserved = sum(pendingItems.map(line => line.amount));
     const intentions = planned.filter(line => line.category === definition.key);
     const priced = sum(intentions.map(line => line.amount));
     const habitual = sum(intentions.filter(line => !line.extra).map(line => line.amount));
     const estimate = intervals.get(definition.key)?.remainingForecastEconomic
       ?? (definition.key === "fuel" && fuelReference ? range(key => aboveZero(new Big(fuelReference[key]).minus(recorded))) : null);
     // The remaining habit excludes the confirmed transactions. The compatible part of Composer consumes this allowance.
-    const balance = estimate ? range(key => aboveZero(new Big(estimate[key]).minus(habitual))) : null;
-    const total = range(key => new Big(recorded).plus(priced).plus(balance?.[key] ?? "0"));
-    return { ...definition, recorded, priced, balance, total, plannedCount: new Set(intentions.map(line => line.owner)).size,
+    const remainingBeforeCards = estimate ? range(key => aboveZero(new Big(estimate[key]).minus(reserved))) : null;
+    const balance = remainingBeforeCards ? range(key => aboveZero(new Big(remainingBeforeCards[key]).minus(habitual))) : null;
+    const covered = remainingBeforeCards && balance ? new Big(remainingBeforeCards.central).minus(balance.central).toFixed(2) : "0.00";
+    const additional = new Big(priced).minus(covered).toFixed(2);
+    const total = range(key => new Big(recorded).plus(reserved).plus(priced).plus(balance?.[key] ?? "0"));
+    const habitualRange = definition.key === "fuel" ? fuelReference : references.get(definition.key);
+    return { ...definition, recorded, reserved, priced, covered, additional, balance, total, habitualRange, recordedItems, pendingItems, plannedCount: new Set(intentions.map(line => line.owner)).size,
       unpriced: intentions.filter(line => line.amount === null).length,
       partialEstimate: definition.key === "fuel" && !!fuelReference && certifiedFuelMonths.length < 3 };
   });
 
   const fixed = confirmed.filter(line => line.category === "fixed"), upcoming = planned.filter(line => line.category === "fixed");
   const fixedConfirmed = sum(fixed.map(item => item.amount)), fixedPlanned = sum(upcoming.map(item => item.amount));
-  const fixedTotal = sum([fixedConfirmed, fixedPlanned]);
+  const fixedToVerify = pending.filter(line => line.category === "fixed");
+  const fixedPending = sum(fixedToVerify.map(item => item.amount));
+  const fixedTotal = sum([fixedConfirmed, fixedPlanned, fixedPending]);
   const totalExpenses = range(key => new Big(fixedTotal).plus(sum(rows.map(row => row.total[key]))));
   const recordedExpenses = new Big(board.totals.expense.amount).abs().toFixed(2);
-  const strictMinimum = new Big(recordedExpenses).plus(fixedPlanned).plus(sum(rows.filter(row => row.essential)
+  const strictMinimum = new Big(recordedExpenses).plus(fixedPlanned).plus(fixedPending).plus(sum(rows.filter(row => row.essential)
     .map(row => new Big(row.total.low).minus(row.recorded).toFixed(2)))).toFixed(2);
   const receipts = board.cards.flatMap(card => card.pilotStatus === "confirmed" || card.pilotStatus === "planned" ? card.payments
     .filter(payment => payment.flow === "income" || payment.flow === "refund").map(payment => ({
@@ -161,6 +172,7 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   const final = range(key => new Big(projectedIncome).minus(totalExpenses[key]));
   const afterMinimum = new Big(projectedIncome).minus(strictMinimum).toFixed(2);
   const fixedCalendar = [...fixed.map(line => ({ ...line, status: "confirmed" as const })),
+    ...fixedToVerify.map(line => ({ ...line, status: "pending" as const })),
     ...upcoming.map(line => ({ ...line, status: "planned" as const }))].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   const mobility = intervals.get("manon-work-mobility");
   const datedProjects = new Map<string, BudgetLine[]>();
@@ -174,8 +186,8 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     category: lines[0]!.category, artwork: lines[0]!.artwork,
   }));
   return {
-    rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedTotal, fixedCalendar, plannedCalendar,
-    receipts, confirmedIncome, plannedIncome, final, planned,
+    rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCalendar,
+    receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
 }
