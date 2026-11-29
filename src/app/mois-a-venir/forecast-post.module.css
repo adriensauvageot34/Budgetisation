@@ -1,4 +1,6 @@
-.post, .activity {
+.post { container: forecast-post / inline-size; }
+
+.layout, .activity {
   display: grid;
   min-width: 0;
   gap: 7px;
@@ -194,4 +196,40 @@
 @media (max-width: 1150px) {
   .summary { padding: 8px 10px; }
   .composition { gap: 8px; }
+}
+
+@container forecast-post (min-width: 710px) {
+  .layout:has(> .activity) {
+    grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+    align-items: start;
+    gap: 5px 8px;
+  }
+
+  .layout:has(> .activity) > :nth-child(n + 3) { grid-column: 1 / -1; }
+
+  .layout:has(> .activity) > .summary {
+    align-self: stretch;
+    padding: 8px 10px;
+    gap: 5px 8px;
+  }
+
+  .layout:has(> .activity) .lead { flex: 1 1 104px; }
+  .layout:has(> .activity) .lead > strong { font-size: clamp(1.23rem, 1.85vw, 1.75rem); }
+  .layout:has(> .activity) .context { font-size: .67rem; }
+  .layout:has(> .activity) .composition { flex: 1 1 157px; gap: 6px; }
+  .layout:has(> .activity) .ring { width: 37px; }
+  .layout:has(> .activity) .parts { gap: 3px; font-size: .69rem; }
+  .layout:has(> .activity) .parts > div { gap: 3px 5px; }
+  .layout:has(> .activity) .parts svg { width: 12px; height: 12px; }
+  .layout:has(> .activity) .activity { gap: 3px; }
+  .layout:has(> .activity) .operations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .layout:has(> .activity) .operations li { gap: 4px; padding: 3px 5px; }
+  .layout:has(> .activity) .operations li > div { min-width: 0; }
+  .layout:has(> .activity) .operations li > div strong,
+  .layout:has(> .activity) .operations li small {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
