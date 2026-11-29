@@ -11,14 +11,14 @@ const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR
 export const forecastMoney = (amount: string | number | null) => amount === null ? "À confirmer" : euros.format(Number(amount));
 export const day = (date: string | null) => (date ? plannedDayLabel(date) : null) ?? "Date à confirmer";
 
-const stages: Record<ForecastStage, { label: string; short: string; icon: ClayIconName; anchor?: string; tone: "income" | "cost" | "reserve" | "margin" }> = {
+const stages: Record<ForecastStage, { label: string; short: string; icon: ClayIconName; anchor?: string; variable?: boolean; tone: "income" | "cost" | "reserve" | "margin" }> = {
   resources: { label: "Ressources du mois", short: "Ressources", icon: "expenses", anchor: "resources-title", tone: "income" },
   fixed: { label: "Charges fixes du mois", short: "Charges fixes", icon: "housing", anchor: "outflows-title", tone: "cost" },
-  groceries: { label: "Courses alimentaires", short: "Courses", icon: "groceries", tone: "cost" },
-  "tobacco-vape": { label: "Tabac et vape", short: "Tabac", icon: "tobacco", tone: "cost" },
-  essential: { label: "Autres dépenses du quotidien", short: "Autre quotidien", icon: "car", anchor: "necessary-title", tone: "cost" },
+  groceries: { label: "Courses alimentaires", short: "Courses", icon: "groceries", variable: true, tone: "cost" },
+  "tobacco-vape": { label: "Tabac et vape", short: "Tabac", icon: "tobacco", variable: true, tone: "cost" },
+  essential: { label: "Autres dépenses du quotidien", short: "Autre quotidien", icon: "car", anchor: "necessary-title", variable: true, tone: "cost" },
   savings: { label: "Cagnottes réservées", short: "Cagnottes", icon: "savings", tone: "reserve" },
-  optional: { label: "Activités et dépenses variables", short: "Activités", icon: "activity", anchor: "flexible-title", tone: "cost" },
+  optional: { label: "Activités et dépenses variables", short: "Activités", icon: "activity", anchor: "flexible-title", variable: true, tone: "cost" },
   projects: { label: "Supplément des achats prévus", short: "Achats en plus", icon: "purchase", tone: "cost" },
   margin: { label: "Projection de fin de mois", short: "Marge finale", icon: "overview", tone: "margin" },
 };
@@ -29,7 +29,7 @@ export function budgetModule(journey: BudgetJourney, notes: Partial<Record<Forec
   const bounds = positions.flatMap(term => term.span ? [term.span.start, term.span.end] : []);
   const min = Math.min(0, ...bounds), max = Math.max(0, ...bounds);
   const at = (amount: number) => max === min ? 0 : 100 * (amount - min) / (max - min);
-  return { id: "journey", title: "Parcours du budget", note: partial ? "Dépenses et réservations renseignées · marge à confirmer" : undefined, icon: "overview", variant: "journey",
+  return { id: "journey", title: "Parcours du budget", note: "Les suppléments des postes sont regroupés dans « Achats en plus ».", icon: "overview", variant: "journey",
     outlook: journey.range && journey.range.expensive !== journey.range.quiet ? <dl className={styles.scenarioMarks} aria-label="Marge selon le scénario">
       {([["Mois plus coûteux", journey.range.expensive], ["Habituel", journey.range.usual], ["Mois calme", journey.range.quiet]] as const)
         .map(([label, amount]) => <div key={label} data-negative={Number(amount) < 0 || undefined}>
@@ -42,6 +42,7 @@ export function budgetModule(journey: BudgetJourney, notes: Partial<Record<Forec
       const previous = positions[index - 1]?.span;
       return {
         id, label: stage.label, shortLabel: stage.short, illustration: stage.icon, anchor: stage.anchor, value: (stage.tone !== "income" && stage.tone !== "margin" && Number(amount) > 0 ? "−" : "") + forecastMoney(amount),
+        scope: stage.variable && Number(journey.evidence?.[id]?.planned) > 0 && Number(journey.amounts.projects) > 0 ? "Hors suppléments" : undefined,
         note: notes[id], evidence: journey.evidence?.[id], detail: details[id],
         step: span && { from: at(span.start), to: at(span.end), zero: at(0), tone: stage.tone,
           continues: positions[index + 1]?.span !== undefined,
@@ -84,7 +85,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, curren
       </div>
       <div className={styles.roomColumn}>
         <ForecastRoom margin={margin} bankEnd={decision.bankEnd}
-          warning={margin === null ? "Des montants restent à confirmer" : unpriced ? "Estimation provisoire · " + unpriced : undefined}
+          warning={margin === null ? "Des montants restent à confirmer" : unpriced ? "Estimation provisoire" : undefined}
           range={range ? [range.expensive, range.quiet] : null} composerHref={composerHref}
           previewAction={previewForecastExtra.bind(null, margin, decision.bankEnd)} />
         {decision.restaurantEstimate !== null && <p className={styles.restaurantRepere}>

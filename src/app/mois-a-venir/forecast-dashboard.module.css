@@ -263,3 +263,12 @@ button.stageControl:focus-visible .stageCaption { outline: 2px solid var(--accen
   .stage[data-stage-open] { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .stageCaption > svg { transition: none; } }
+
+.stageScope { color:var(--budget-muted); font-size:.64rem; line-height:1.15; }
+.stage[data-stage-open] .stageScope { white-space:nowrap; }
+@media (min-width:900px) and (max-height:840px) {
+  .dashboard:has([data-room-open]) .figures { align-items:start; }
+  .dashboard:has([data-room-open]) .atom .waterfall { --plot:clamp(38px,7dvh,60px); --caption-icon:30px; }
+  .dashboard:has([data-room-open]) .waterfall .statusSet,
+  .dashboard:has([data-room-open]) .stage:not([data-stage-open]) .stageScope { display:none; }
+}
