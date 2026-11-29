@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { difference, total, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { plannedDayLabel } from "./composer/display";
-import { ForecastStatuses, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
+import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
 import { ForecastDiagnosis } from "./forecast-decision";
 import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
@@ -33,7 +33,7 @@ export function budgetModules(journey: BudgetJourney, decision: ForecastDecision
     const amount = Object.hasOwn(displayed, id) ? displayed[id] ?? null
       : id === "projects" ? total(decision.commitments.planned ?? null, decision.commitments.pending ?? null) : journey.amounts[id];
     return { id, label, anchor, illustration: icon, value: id === "margin" ? undefined : forecastMoney(amount),
-      note: notes[id], evidence, evidenceTotal: amount, detail: details[id] && <>{evidence && <ForecastStatuses evidence={evidence} />}{details[id]}</> };
+      note: notes[id], evidence, evidenceTotal: amount, detail: details[id] };
   }
   return [
     { id: "essentials", title: "À assurer", icon: "expenses", variant: "plan", value: forecastMoney(decision.essentialRemaining),

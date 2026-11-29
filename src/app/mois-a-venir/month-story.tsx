@@ -11,7 +11,7 @@ import { PlannedExpensesControl } from "./planned-expenses-control";
 import type { PlannedExpenseCard } from "./planned-expenses-projection";
 import type { PlannedPlaceOption } from "@/domain/phase2/planned-places";
 import type { PlannedVehicleEstimate } from "@/server/phase2/planned-context";
-import { RemainingForecastCard } from "./month-narrative-cards";
+import { RemainingForecastMethod } from "./month-narrative-cards";
 import { parseMonthDecisionSettings, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { projectMonthDecision } from "@/server/phase2/month-decision-projection";
 import type { ForecastCheckpoint } from "@/server/phase2/forecast-memory";
@@ -20,8 +20,9 @@ import { BankStockCard } from "./bank-stock-card";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
 import { ForecastBreakdown } from "./forecast-breakdown";
-import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
-import { categoryForecastEvidence, difference, essentialStageKeys, forecastFixedEvidence, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
+import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
+import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
+import { categoryForecastEvidence, difference, essentialStageKeys, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -33,7 +34,6 @@ import { total } from "@/server/phase2/forecast-budget-presentation";
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const exactEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 const money = (value: string | number | null, exact = false) => value === null ? "À confirmer" : (exact ? exactEuros : wholeEuros).format(Number(value));
-const groupOrder = ["Maison", "Télécom", "Assurances", "Banque", "Abonnements", "Permis"];
 export const statisticalLabels: Readonly<Record<string, string>> = {
   groceries: "Courses", "tobacco-vape": "Tabac & vape", "manon-work-mobility": "Trajets travail · Manon",
   "adrien-work-meals": "Repas travail · Adrien", "manon-work-meals": "Repas travail · Manon",
@@ -54,15 +54,18 @@ const approximate = (value: string | number | null) => value === null ? money(nu
 
 function statisticalRow(part: StatisticalComponent): ForecastRow {
   const hasBounds = part.low !== null && part.high !== null;
+  const amount = part.central === null ? null : String(part.central);
   return { id: part.key, label: statisticalLabels[part.key] ?? "Autre dépense",
     value: approximate(part.central),
     note: hasBounds ? "Fourchette estimée · " + money(part.low) + " à " + money(part.high) : undefined,
-    detail: <>
-      {hasBounds && <ForecastFacts rows={[["Fourchette basse", money(part.low)], ["Repère central", money(part.central)], ["Fourchette haute", money(part.high)]]} />}
-      <p>{methodLabels[part.method] ?? "Estimation issue des références publiées."} {part.observationCount} observations.</p>
-      {part.note && noteLabels[part.key] && <p>{noteLabels[part.key]}</p>}
-      {part.provenance.length > 0 && <p>{part.provenance.join(" · ")}</p>}
-    </>,
+    evidence: { estimated: amount }, evidenceTotal: amount,
+    detail: <ForecastPost amount={amount} focus={["Encore estimé", amount]} evidence={{ estimated: amount }} benchmark={part}>
+      <ForecastBreakdown rows={[{ id: "estimate-method", label: "Comment l’estimation est calculée", detail: <>
+        <p>{methodLabels[part.method] ?? "Estimation issue des références publiées."} {part.observationCount} observations.</p>
+        {part.note && noteLabels[part.key] && <p>{noteLabels[part.key]}</p>}
+        {part.provenance.length > 0 && <p>{part.provenance.join(" · ")}</p>}
+      </> }]} />
+    </ForecastPost>,
   };
 }
 
@@ -81,7 +84,6 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const prediction = plan?.narrative.prediction;
   const current = !readOnly && today.startsWith(targetMonth);
   const { certainOutflows, resources, balance } = scenario.planningReference;
-  const groups = [...certainOutflows.groups].sort((a, b) => groupOrder.indexOf(a.label) - groupOrder.indexOf(b.label));
   const decision = plan ? projectMonthDecision(plan, parseMonthDecisionSettings(rawSettings), targetMonth, today, plannedExpenses, memory) : null;
   const journey = presentBudgetJourney(scenario, reference, plannedExpenses);
   const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
@@ -90,38 +92,39 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     ? (optional ? prediction.optional : prediction.essential).map(category => {
       const display = decision.visible.categoryDisplay[category.key]!;
       const repere = references.get(category.key);
+      const evidence = categoryForecastEvidence([category], plannedExpenses);
+      const remaining = category.remainingForecastEconomic.central;
+      const focus = Number(remaining) === 0 && Number(evidence.planned) > 0
+        ? ["Déjà prévu pour la suite", evidence.planned ?? null] as const : ["Encore estimé", remaining] as const;
       const payments = current ? economicObservations(observedEntries.filter(item => item.date.startsWith(targetMonth) && item.date <= today
         && matchesForecastCategory(category.key, item))).sort((a, b) => b.date.localeCompare(a.date)) : [];
       return {
         id: category.key, label: category.label, value: forecastMoney(category.projectedMonth.central),
-        evidence: categoryForecastEvidence([category], plannedExpenses),
-        note: current ? forecastMoney(category.observedEconomic) + " observés · " + forecastMoney(category.remainingForecastEconomic.central) + " encore estimés"
-          : category.plannedEconomic !== "0.00" ? forecastMoney(category.plannedEconomic) + " sur des cartes prévues" : "Repère pour le mois entier",
-        detail: <>
-          {repere && <ForecastComparison reference={repere} projected={category.projectedMonth.central} />}
-          <RemainingForecastCard category={category} display={display}
-            control={readOnly ? undefined : decision.categoryControls.find(candidate => candidate.key === category.key)}
-            importsMissing={prediction.currentImportsMissing} />
-          {payments.length > 0 && <><h4>Derniers achats observés</h4><ForecastLines rows={payments.slice(0, 5).map(item => ({
+        evidence, evidenceTotal: category.projectedMonth.central,
+        detail: <ForecastPost amount={category.projectedMonth.central} focus={focus} evidence={evidence} benchmark={repere}
+          context={prediction.currentImportsMissing ? "Imports partiels" : undefined}>
+          <ForecastPostOperations title="Achats observés" rows={payments.map(item => ({
             id: economicObservationIdentity(item), label: item.merchant || item.subcategory || "Achat observé",
-            value: forecastMoney(item.amount), note: day(item.date),
-          }))} /></>}
-        </>,
+            date: item.date, amount: item.amount, status: "paid",
+          }))} />
+          <ForecastBreakdown rows={[{ id: "estimate-method", label: "Comment l’estimation est calculée",
+            detail: <RemainingForecastMethod category={category} display={display}
+              control={readOnly ? undefined : decision.categoryControls.find(candidate => candidate.key === category.key)}
+              importsMissing={prediction.currentImportsMissing} /> }]} />
+        </ForecastPost>,
       };
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
   const essentialRows = categories(false), optionalRows = categories(true);
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
-  const chargeRows: ForecastRow[] = groups.map(group => ({
-    id: group.label, label: group.label, value: forecastMoney(group.total), evidence: forecastFixedEvidence(group.items),
-    detail: <ForecastLines rows={group.items.map(item => ({
-      id: item.key, label: item.label, value: forecastMoney(item.amount),
-      note: day(item.date) + " · " + (item.state === "OBSERVED" ? "Observé en banque"
-        : item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION" ? "Débit à vérifier · montant réservé"
-        : item.dateCertainty === "HISTORICAL_ESTIMATE" ? "Date estimée" : "Prévu"),
-    }))} />,
-  }));
+  const fixed = journey.evidence?.fixed ?? {};
+  const chargeOperations: ForecastPostOperation[] = certainOutflows.items.filter(item => item.state !== "CANCELLED").map(item => {
+    const status = item.state === "OBSERVED" ? "paid"
+      : item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION" ? "pending" : "due";
+    return { id: item.key, label: item.label, date: item.date, amount: status === "paid" ? item.observedAmount ?? item.amount : item.amount,
+      status, estimatedDate: status === "due" && item.dateCertainty === "HISTORICAL_ESTIMATE" };
+  });
   const resourceRows: ForecastRow[] = resources.map(resource => ({
     id: resource.key, label: resource.label, value: forecastMoney(resource.amount),
     note: resource.pocket === "MEAL_BENEFIT" ? "Titres-restaurant" : undefined,
@@ -160,7 +163,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     margin: "Ressources restantes après les dépenses et les réservations",
   }, {
     resources: <><ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
-    fixed: <ForecastBreakdown rows={chargeRows} />,
+    fixed: <ForecastPost amount={journey.amounts.fixed} evidence={fixed} focus={["Charges encore à payer", fixed.due ?? null]}
+      context={Number(fixed.pending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
+      <ForecastPostOperations title="Échéances du mois" rows={chargeOperations} />
+    </ForecastPost>,
     groceries: essentialDetail("groceries"),
     "tobacco-vape": essentialDetail("tobacco-vape"),
     essential: <ForecastBreakdown rows={essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key))} />,
