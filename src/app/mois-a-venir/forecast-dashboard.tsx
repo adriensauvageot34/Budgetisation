@@ -18,6 +18,7 @@ export type ForecastRow = {
   anchor?: string;
   date?: string | null;
   shortLabel?: string;
+  scope?: string;
   evidence?: ForecastEvidence;
   illustration?: ClayIconName;
   step?: { from: number; to: number; zero: number; continues: boolean; previous?: number; partial: boolean; tone: string; balance: string };
@@ -147,6 +148,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                           {row.illustration && <ClayIcon className={styles.stageIcon} name={row.illustration} size={56} />}
                           <span className={styles.stageName}>{open ? row.label : row.shortLabel ?? row.label}</span>
                           <strong>{row.value}</strong>
+                          {row.scope && <small className={styles.stageScope}>{row.scope}</small>}
                           {!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}
                           {row.detail && <ChevronDown size={15} aria-hidden />}
                         </span>
@@ -154,7 +156,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                       return <article key={row.id} id={row.anchor} className={styles.stage} data-stage={row.id} data-stage-open={open || undefined}
                         style={{ "--forecast-transition": "forecast-stage-" + row.id } as CSSProperties}>
                         {row.detail ? <button type="button" id={triggerId} className={styles.stageControl}
-                          aria-expanded={open} aria-controls={open ? detailId : undefined} aria-label={row.label + " " + (row.value ?? "")}
+                          aria-expanded={open} aria-controls={open ? detailId : undefined} aria-label={[row.label, row.value, row.scope].filter(Boolean).join(" ")}
                           onClick={event => toggle(module.id, row, event.currentTarget)}>{contents}</button>
                           : <div className={styles.stageControl}>{contents}</div>}
                         {open && renderDetail(row, triggerId)}
@@ -239,7 +241,7 @@ const forecastStatusLabels = {
   due: ["Charges à payer", "À payer"],
   estimated: ["Encore estimé", "Estimé"],
 } as const;
-const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
+const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 export function ForecastStatuses({ evidence, compact = false, showZero = false }: { evidence: ForecastEvidence; compact?: boolean; showZero?: boolean }) {
   const shown = (Object.keys(forecastStatusLabels) as (keyof ForecastEvidence)[]).filter(key => {

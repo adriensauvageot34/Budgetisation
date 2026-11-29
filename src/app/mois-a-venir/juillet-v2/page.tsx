@@ -184,7 +184,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
 
 function VariableCard({ row }: { row: JulyBudget["rows"][number] }) {
   return <>
-    <ForecastFacts rows={[[ "Observé au 15", forecastMoney(row.recorded) ],
+    <ForecastFacts rows={[[ "Total prévu du poste", forecastMoney(row.total.central) ], [ "Observé au 15", forecastMoney(row.recorded) ],
       [ "À vérifier · déjà réservé", forecastMoney(row.reserved) ], [ "Prévu dans Composer", forecastMoney(row.priced) ],
       [ "Encore estimé", forecastMoney(row.balance?.central ?? null) ]]} />
     {row.priced !== "0.00" && <p>{forecastMoney(row.covered)} couverts par l’enveloppe · {forecastMoney(row.additional)} en supplément.</p>}
