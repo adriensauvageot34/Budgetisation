@@ -12,7 +12,9 @@ export const day = (date: string | null) => (date ? plannedDayLabel(date) : null
 const stages: Record<ForecastStage, { label: string; short: string; icon: ClayIconName; anchor?: string; tone: "income" | "cost" | "reserve" | "margin" }> = {
   resources: { label: "Ressources du mois", short: "Ressources", icon: "expenses", anchor: "resources-title", tone: "income" },
   fixed: { label: "Charges fixes du mois", short: "Charges fixes", icon: "housing", anchor: "outflows-title", tone: "cost" },
-  essential: { label: "Dépenses du quotidien", short: "Quotidien", icon: "groceries", anchor: "necessary-title", tone: "cost" },
+  groceries: { label: "Courses alimentaires", short: "Courses", icon: "groceries", tone: "cost" },
+  "tobacco-vape": { label: "Tabac et vape", short: "Tabac", icon: "tobacco", tone: "cost" },
+  essential: { label: "Autres dépenses du quotidien", short: "Autre quotidien", icon: "car", anchor: "necessary-title", tone: "cost" },
   savings: { label: "Cagnottes réservées", short: "Cagnottes", icon: "savings", tone: "reserve" },
   optional: { label: "Activités et dépenses variables", short: "Activités", icon: "activity", anchor: "flexible-title", tone: "cost" },
   projects: { label: "Supplément des achats prévus", short: "Achats en plus", icon: "purchase", tone: "cost" },
@@ -32,13 +34,16 @@ export function budgetModule(journey: BudgetJourney, notes: Partial<Record<Forec
           <dt>{label}</dt><dd>{forecastMoney(amount)}</dd>
         </div>)}
     </dl> : undefined,
-    rows: positions.map(({ id, amount, span }, index) => {
+    rows: positions.map((position, index) => {
+      const { id, amount, span } = position;
       const stage = stages[id];
+      const previous = positions[index - 1]?.span;
       return {
         id, label: stage.label, shortLabel: stage.short, illustration: stage.icon, anchor: stage.anchor, value: (stage.tone !== "income" && stage.tone !== "margin" && Number(amount) > 0 ? "−" : "") + forecastMoney(amount),
         note: notes[id], detail: details[id],
         step: span && { from: at(span.start), to: at(span.end), zero: at(0), tone: stage.tone,
-          connects: index < positions.length - 1 && positions[index + 1]?.span !== undefined,
+          continues: positions[index + 1]?.span !== undefined,
+          previous: previous ? at(previous.end) : undefined,
           balance: forecastMoney(partial && stage.tone !== "income" ? Math.abs(span.end) : span.end), partial },
       };
     }) };
@@ -69,7 +74,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, current, simulat
         {range && range.expensive !== range.quiet && <small>{forecastMoney(range.expensive)} à {forecastMoney(range.quiet)} <span>selon le scénario</span></small>}
       </div>
       <div className={styles.milestone} data-figure="essential">
-        <ClayIcon className={styles.figureIcon} name="groceries" size={84} />
+        <ClayIcon className={styles.figureIcon} name="categories" size={84} />
         <span>{current ? "L’essentiel à couvrir d’ici la fin du mois" : "L’essentiel à couvrir ce mois"}</span>
         <strong>{forecastMoney(journey.essentialToCover)}</strong>
         <small>{current ? "Charges et quotidien restant" : "Charges et quotidien indispensables"}</small>

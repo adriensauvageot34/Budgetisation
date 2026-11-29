@@ -3,6 +3,7 @@ import type { MonthEconomicPlan } from "@/server/phase2/month-scenario";
 import { updateMonthInputs } from "./actions";
 import { MonthControlLink } from "./month-control-center";
 import { AnimatedMoney } from "./animated-money";
+import { ForecastBreakdown } from "./forecast-breakdown";
 import { SavingsReportSuggestions } from "@/app/cagnottes/schedule-controls";
 import material from "./month-material.module.css";
 
@@ -12,7 +13,7 @@ const money = (amount: string | null) => amount === null ? "À confirmer" : new 
 export function MonthSavingsSection({ savings, targetMonth, controls = true, readOnly = false }: {
   savings: Omit<MonthEconomicPlan["savingsAllocations"], "total" | "protectedTotal" | "adjustableTotal"> & { total: string | null; protectedTotal: string | null; adjustableTotal: string | null }; targetMonth: string; controls?: boolean; readOnly?: boolean;
 }) {
-  return <section aria-labelledby="savings-title" className={`${material.glassSecondary} p-6`}>
+  return <section aria-labelledby="savings-title" data-forecast-savings className={`${material.glassSecondary} p-6`}>
     <div className="flex items-center justify-between gap-4">
       <h2 id="savings-title" className="flex items-center gap-3 text-2xl font-black"><PiggyBank aria-hidden="true" size={24} />Ce qu’on met de côté</h2>
       <strong className={`${material.data} text-2xl`}><AnimatedMoney value={money(savings.total)} /></strong>
@@ -30,10 +31,10 @@ export function MonthSavingsSection({ savings, targetMonth, controls = true, rea
           <button className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-white/60" aria-label={`Supprimer la cagnotte ${item.label}`}>Supprimer</button>
         </form> : <MonthControlLink section="choices" focus={`savings:${item.id}`} className="text-xs font-bold underline">Gérer</MonthControlLink>)}
       </li>)}</ul>}
-    {!readOnly && savings.items.some(item => item.adjustability === "ADJUSTABLE") && <details className={`${material.disclosure} mt-4`}>
-      <summary className="cursor-pointer text-sm font-bold">Voir l’effet d’un report de cagnotte</summary>
-      <SavingsReportSuggestions key={targetMonth} month={targetMonth} />
-    </details>}
+    {!readOnly && savings.items.some(item => item.adjustability === "ADJUSTABLE") && <ForecastBreakdown rows={[{
+      id: "savings-report", label: "Effet d’un report de cagnotte",
+      detail: <SavingsReportSuggestions key={targetMonth} month={targetMonth} />,
+    }]} />}
     {!readOnly && (controls ? <details className={`${material.disclosure} mt-4`}>
       <summary className="cursor-pointer text-sm font-bold">Ajouter une cagnotte</summary>
       <form action={updateMonthInputs} className="mt-4 grid grid-cols-4 items-end gap-3">
