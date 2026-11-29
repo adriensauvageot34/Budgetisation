@@ -134,7 +134,7 @@ export function ForecastDateTrial({ id, label, month, cutoff, date, composerHref
         trial.submit([...trial.moves.filter(move => move.id !== id), { id, date: choice }]);
     }}>
       <label><span className="sr-only">Nouvelle date pour {label}</span><input type="date" min={first} max={last}
-        value={choice} onChange={event => setChoice(event.target.value)} required /></label>
+        value={choice} onInput={event => setChoice(event.currentTarget.value)} onChange={event => setChoice(event.currentTarget.value)} required /></label>
       <button type="submit" disabled={trial.busy || choice === (moved?.date ?? date)}>{trial.busy ? "Calcul en cours…" : "Comparer"}</button>
       {moved && <button type="button" disabled={trial.busy} onClick={() => trial.submit(trial.moves.filter(move => move.id !== id))}>Retirer de l’essai</button>}
     </form>

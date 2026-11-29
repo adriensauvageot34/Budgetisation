@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { difference, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
+import { difference, total, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { plannedDayLabel } from "./composer/display";
 import { ForecastStatuses, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
@@ -30,9 +30,10 @@ export function budgetModules(journey: BudgetJourney, decision: ForecastDecision
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
     const evidence = id === "projects" ? decision.commitments : journey.evidence?.[id];
-    const amount = Object.hasOwn(displayed, id) ? displayed[id] ?? null : id === "projects" ? decision.commitments.planned ?? null : journey.amounts[id];
+    const amount = Object.hasOwn(displayed, id) ? displayed[id] ?? null
+      : id === "projects" ? total(decision.commitments.planned ?? null, decision.commitments.pending ?? null) : journey.amounts[id];
     return { id, label, anchor, illustration: icon, value: id === "margin" ? undefined : forecastMoney(amount),
-      note: notes[id], evidence, detail: details[id] && <>{evidence && <ForecastStatuses evidence={evidence} />}{details[id]}</> };
+      note: notes[id], evidence, evidenceTotal: amount, detail: details[id] && <>{evidence && <ForecastStatuses evidence={evidence} />}{details[id]}</> };
   }
   return [
     { id: "essentials", title: "À assurer", icon: "expenses", variant: "plan", value: forecastMoney(decision.essentialRemaining),
@@ -59,7 +60,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
       {actions}
     </div>
     <ForecastDiagnosis margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null} cash={cash}
-      resourceNames={resources} unpriced={decision.unpriced} reserved={decision.commitments.pending ?? null}
+      resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />
   </header>;
 }
