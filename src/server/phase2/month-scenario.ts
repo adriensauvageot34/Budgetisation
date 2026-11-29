@@ -12,6 +12,7 @@ import { calibrateForecast } from "./forecast-memory";
 import { reconcilePlannedObservations, reconcileFixedOccurrences, coherentPlannedObservation, economicObservations, type FixedOccurrence } from "./planned-observation-reconciliation";
 import { matchesForecastCategory } from "./remaining-month-forecast";
 import { makeAsOfContext } from "./forecast-opportunities";
+import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { projectBankCashAsOf, resolveRealBankBalance, resolveIncomeOccurrences, type BankCashProjection } from "./bank-cash-projection";
 
 import { parseSavingsMetadata, type DeclaredSavingsInput, type SavingsAllocation } from "@/domain/phase2/savings-allocations";
@@ -169,6 +170,7 @@ type PlanOutflow = Readonly<{ key: string; label: string; amount: string; group:
   provenance: "SNAPSHOT" | "USER_DECLARED" | "MONTH_OVERRIDE"; kind: "FIXED" | "INSTALLMENT" }>;
 export type MonthEconomicPlan = Readonly<{ resources: readonly PlanResource[]; salaryCash: string; mealBenefits: string;
   bankCash: BankCashProjection;
+  datedCash?: ForecastCashPath;
   benefitWallets: BenefitWalletProjections;
   observationCandidates: Readonly<Record<string, readonly { kind: "OPERATION" | "PURCHASE_EVENT"; id: string; date: string; amount: string; label: string }[]>>;
   narrative: MonthNarrativeProjection;
@@ -396,17 +398,18 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
     remainderAfterEssential: { lowConsumption: euros(afterProjects.minus(essentialCost.low)),
       central: euros(afterProjects.minus(essentialCost.central)), highConsumption: euros(afterProjects.minus(essentialCost.high)) },
     final, coverage: prediction ? "REMAINING_MONTH" : "PUBLISHED_REFERENCE_SHIM" };
+  let datedCash: ForecastCashPath | undefined;
   const bankCash = projectBankCashAsOf({ context: asOf, savingsBudgetReservation: euros(savingsTotal),
     balance: planning.balance,
     income: resolveIncomeOccurrences(resources, evidence?.bankObservations ?? [], asOf), fixed: planning.fixedOccurrences,
     expenses: plannedExpenses, matchedExpenseIds: reconciliation.matches.map(m => m.plannedExpenseId),
     reconciliation: reconciliation.matches, observedPurchases: evidence?.currentEconomicEntries,
-    essential: prediction?.essential ?? [], optional: prediction?.optional ?? [], forecastAvailable: prediction !== null });
+    essential: prediction?.essential ?? [], optional: prediction?.optional ?? [], forecastAvailable: prediction !== null }, path => { datedCash = path; });
   const observations = economicObservations(evidence?.currentEconomicEntries.filter(r => r.date <= asOfDate) ?? []);
   const observationCandidates = Object.fromEntries(plannedExpenses.map(expense => [expense.id, observations.filter(row => coherentPlannedObservation(expense, row, matchesForecastCategory, evidence?.personNamesById ?? {}))
     .map(row => ({ kind: row.purchaseEventId ? "PURCHASE_EVENT" as const : "OPERATION" as const, id: row.purchaseEventId ?? row.operationId,
       date: row.date, amount: row.amount, label: row.merchant ?? row.subcategory }))]));
-  return { observationCandidates, bankCash, benefitWallets, narrative, resources, salaryCash: euros(salaryCash), mealBenefits: euros(mealBenefits), economicResources: euros(economicResources),
+  return { observationCandidates, bankCash, datedCash, benefitWallets, narrative, resources, salaryCash: euros(salaryCash), mealBenefits: euros(mealBenefits), economicResources: euros(economicResources),
     certainOutflows: planning.certainOutflows,
     savingsAllocations, afterCertainOutflows: euros(afterCertain), afterSavingsAllocations: euros(afterSavings), necessaryVariables: { items: reference.necessary, total: necessary },
     flexibleVariables: { items: reference.flexible, total: flexible },

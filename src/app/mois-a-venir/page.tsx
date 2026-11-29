@@ -1,9 +1,12 @@
+import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { canMoveForecastExpense } from "@/server/phase2/forecast-move";
 import { mobilitySummaries } from "@/server/phase2/planner/mobility-presentation";
 import { notFound, redirect } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
 import { addDays, parseLocalDate } from "@/core/time";
 import { MonthForecastView } from "./month-forecast-view";
 import { ArchivedMonthForecast } from "./archived-month-forecast";
+import { previewNovemberReplayMoves } from "./juillet-v2/trial";
 import { appliedPlanRevisionControls } from "@/server/phase2/planner/applied-plan-read";
 import { projectMonthControlCenter } from "@/server/phase2/month-control-center";
 import { monthControlSection, monthControlDestination, type MonthControlSectionInput } from "@/domain/phase2/month-control-contract";
@@ -14,7 +17,7 @@ import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, 
 import { monthEntry, showsArchivedForecast } from "./month-entry";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
-import { buildMonthReference } from "@/server/phase2/month-reference";
+import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
 import { deriveMonthScenario } from "@/server/phase2/month-scenario";
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { readPlannedContextOptions } from "@/server/phase2/planned-context";
@@ -87,23 +90,17 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     return <section className="card mx-auto max-w-3xl p-8"><h1 className="text-2xl font-black">Ce mois ne fait pas partie des prévisions</h1><p className="mt-3">Choisissez un mois après la période historique de référence.</p><a className="mt-4 inline-block font-bold underline" href="/mois-a-venir">Revenir au mois à venir</a></section>;
   }
   if (cutoff) {
-    const [{ inputs, linkedSavingsPurchases }, intentions] = await Promise.all([
+    const [stored, intentions] = await Promise.all([
       readMonthInputs(supabase, householdId, targetMonth, { through: cutoff }),
       readPlannedExpenses(supabase, householdId, targetMonth),
     ]);
-    const expenses = intentions.filter(expense => expense.status === "PLANNED" || expense.updatedAt.slice(0, 10) <= cutoff);
-    const openingBalance = inputs.openingBalance && inputs.openingBalance.asOfDate <= cutoff ? inputs.openingBalance : null;
-    // In the July simulation, estimate variable spending only with months known on July 15.
-    // Fixed commitments and prospective settings are the currently available scenario.
-    const history = forecast.predictionEvidence?.history;
-    if (julySimulation && history) {
-      const referencePlan = buildMonthReference(history, targetMonth, [], { allowPartial: true });
-      forecast = { ...forecast, referencePlan: { ...referencePlan, estimatedDays: forecast.referencePlan?.estimatedDays ?? {} } };
-    }
-    const scenario = deriveMonthScenario({ ...forecast, forecastMemory: [] }, { ...inputs, openingBalance }, null, cutoff, expenses);
-    return <ArchivedMonthForecast entry={entry} forecast={forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+    const archived = retrospectiveForecast(forecast, stored, intentions, cutoff, julySimulation);
+    const scenario = archived.evaluate();
+    const { linkedSavingsPurchases } = stored;
+    return <ArchivedMonthForecast entry={entry} forecast={archived.forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+      trialAction={julySimulation ? previewNovemberReplayMoves : undefined}
       composerHref={julySimulation && plannerComposerEnabled() ? `/mois-a-venir/composer?month=${targetMonth}` : undefined}
-      linkedSavingsPurchases={linkedSavingsPurchases} expenses={projectPlannedExpenseCards(expenses, cutoff, scenario.observationMatches)} />;
+      linkedSavingsPurchases={linkedSavingsPurchases} expenses={projectPlannedExpenseCards(archived.expenses, cutoff, scenario.observationMatches)} />;
   }
   const [storedRead, expensesRead] = await Promise.all([
     readMonthInputs(supabase, context.household.householdId, targetMonth, {}),
@@ -160,6 +157,11 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
       funding: projectExpenseFunding(card), placeLabel: placeLabel(card.context.place), participantLabels,
       childPlaceLabels: Object.values(card.context.childLocalPlaceRefs ?? {}).map(placeLabel).filter((label): label is string => !!label) } };
   });
+  const dateProposed = params["date-proposee"];
+  const report = cards.find(card => card.id === params.report && canMoveForecastExpense(card, today, !!card.observedMatch));
+  const initialInteraction = report && isForecastDate(dateProposed) && dateProposed >= today
+    && [targetMonth, nextForecastMonth(targetMonth)].includes(dateProposed.slice(0, 7))
+    ? { action: "REPORT" as const, id: report.id, plannedDate: dateProposed } : undefined;
   const control = monthControlSection(params.control) === null ? null : monthControlDestination(params.control as MonthControlSectionInput, typeof params.focus === "string" ? params.focus : null);
   const appliedControls = effective.revision ? appliedPlanRevisionControls(effective.revision) : undefined;
   const historicalEvidence = effective.revision?.projectionEvidence.projection;
@@ -175,7 +177,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     composerEnabled={composerEnabled} planOwnership={ownership} activePlan={effective.owner === "PLAN_V1"} activeRevisionId={effective.revision?.planRevisionId}
     draftRootCount={draft?.semanticState.contexts.filter(context => !context.parentContextOccurrenceId).length}
     initialSection={control?.section ?? null} initialFocus={control?.focus ?? null}
-    plannedExpenses={cards} today={today}
+    plannedExpenses={cards} today={today} initialInteraction={initialInteraction}
     persons={persons} places={options.places} vehicle={options.vehicle} prices={[...options.prices, ...(() => { const estimate = groceryBasketEstimate(forecast.predictionEvidence?.history.economicEntries ?? []); return estimate ? [estimate] : []; })()]} wallets={options.wallets}
     inputError={params.inputError === "1"} />;
 }

@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
-import { budgetStagePositions, difference, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
-import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
+import { difference, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
+import type { ClayIconName } from "@/components/layout/clay-icon";
 import { plannedDayLabel } from "./composer/display";
-import { ForecastFacts, ForecastStatuses, type ForecastModule } from "./forecast-dashboard";
+import { ForecastStatuses, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
+import { ForecastDiagnosis } from "./forecast-decision";
+import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
 import styles from "./forecast-dashboard.module.css";
@@ -11,55 +13,43 @@ const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR
 export const forecastMoney = (amount: string | number | null) => amount === null ? "À confirmer" : euros.format(Number(amount));
 export const day = (date: string | null) => (date ? plannedDayLabel(date) : null) ?? "Date à confirmer";
 
-const stages: Record<ForecastStage, { label: string; short: string; icon: ClayIconName; anchor?: string; variable?: boolean; tone: "income" | "cost" | "reserve" | "margin" }> = {
-  resources: { label: "Ressources du mois", short: "Ressources", icon: "expenses", anchor: "resources-title", tone: "income" },
-  fixed: { label: "Charges fixes du mois", short: "Charges fixes", icon: "housing", anchor: "outflows-title", tone: "cost" },
-  groceries: { label: "Courses alimentaires", short: "Courses", icon: "groceries", variable: true, tone: "cost" },
-  "tobacco-vape": { label: "Tabac et vape", short: "Tabac", icon: "tobacco", variable: true, tone: "cost" },
-  essential: { label: "Autres dépenses du quotidien", short: "Autre quotidien", icon: "car", anchor: "necessary-title", variable: true, tone: "cost" },
-  savings: { label: "Cagnottes réservées", short: "Cagnottes", icon: "savings", tone: "reserve" },
-  optional: { label: "Activités et dépenses variables", short: "Activités", icon: "activity", anchor: "flexible-title", variable: true, tone: "cost" },
-  projects: { label: "Supplément des achats prévus", short: "Achats en plus", icon: "purchase", tone: "cost" },
-  margin: { label: "Projection de fin de mois", short: "Marge finale", icon: "overview", tone: "margin" },
+const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; anchor?: string }> = {
+  resources: { label: "Ressources du mois", icon: "expenses", anchor: "resources-title" },
+  fixed: { label: "Charges fixes", icon: "housing", anchor: "outflows-title" },
+  groceries: { label: "Courses alimentaires", icon: "groceries" },
+  "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
+  essential: { label: "Autre quotidien indispensable", icon: "car", anchor: "necessary-title" },
+  savings: { label: "Cagnottes réservées", icon: "savings" },
+  optional: { label: "Activités et habitudes facultatives", icon: "activity", anchor: "flexible-title" },
+  projects: { label: "Achats et sorties prévus", icon: "purchase" },
+  margin: { label: "Tester un nouvel achat", icon: "overview" },
 };
 
-export function budgetModule(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>, details: Partial<Record<ForecastStage, ReactNode>>): ForecastModule {
-  const positions = budgetStagePositions(journey.amounts);
-  const partial = journey.amounts.resources === null || journey.amounts.margin === null;
-  const bounds = positions.flatMap(term => term.span ? [term.span.start, term.span.end] : []);
-  const min = Math.min(0, ...bounds), max = Math.max(0, ...bounds);
-  const at = (amount: number) => max === min ? 0 : 100 * (amount - min) / (max - min);
-  return { id: "journey", title: "Parcours du budget", note: "Les suppléments des postes sont regroupés dans « Achats en plus ».", icon: "overview", variant: "journey",
-    outlook: journey.range && journey.range.expensive !== journey.range.quiet ? <dl className={styles.scenarioMarks} aria-label="Marge selon le scénario">
-      {([["Mois plus coûteux", journey.range.expensive], ["Habituel", journey.range.usual], ["Mois calme", journey.range.quiet]] as const)
-        .map(([label, amount]) => <div key={label} data-negative={Number(amount) < 0 || undefined}>
-          <dt>{label}</dt><dd>{forecastMoney(amount)}</dd>
-        </div>)}
-    </dl> : undefined,
-    rows: positions.map((position, index) => {
-      const { id, amount, span } = position;
-      const stage = stages[id];
-      const previous = positions[index - 1]?.span;
-      return {
-        id, label: stage.label, shortLabel: stage.short, illustration: stage.icon, anchor: stage.anchor, value: (stage.tone !== "income" && stage.tone !== "margin" && Number(amount) > 0 ? "−" : "") + forecastMoney(amount),
-        scope: stage.variable && Number(journey.evidence?.[id]?.planned) > 0 && Number(journey.amounts.projects) > 0 ? "Hors suppléments" : undefined,
-        note: notes[id], evidence: journey.evidence?.[id], detail: details[id],
-        step: span && { from: at(span.start), to: at(span.end), zero: at(0), tone: stage.tone,
-          continues: positions[index + 1]?.span !== undefined,
-          previous: previous ? at(previous.end) : undefined,
-          balance: forecastMoney(partial && stage.tone !== "income" ? Math.abs(span.end) : span.end), partial },
-      };
-    }) };
+export function budgetModules(journey: BudgetJourney, decision: ForecastDecision, notes: Partial<Record<ForecastStage, string>>,
+  details: Partial<Record<ForecastStage, ReactNode>>, displayed: Partial<Record<ForecastStage, string | null>> = {}): ForecastModule[] {
+  function row(id: ForecastStage): ForecastRow {
+    const { label, icon, anchor } = stageLabels[id];
+    const evidence = id === "projects" ? decision.commitments : journey.evidence?.[id];
+    const amount = Object.hasOwn(displayed, id) ? displayed[id] ?? null : id === "projects" ? decision.commitments.planned ?? null : journey.amounts[id];
+    return { id, label, anchor, illustration: icon, value: id === "margin" ? undefined : forecastMoney(amount),
+      note: notes[id], evidence, detail: details[id] && <>{evidence && <ForecastStatuses evidence={evidence} />}{details[id]}</> };
+  }
+  return [
+    { id: "essentials", title: "À assurer", icon: "expenses", variant: "plan", value: forecastMoney(decision.essentialRemaining),
+      rows: ["fixed", "groceries", "tobacco-vape", "essential"].map(id => row(id as ForecastStage)) },
+    { id: "commitments", title: "Déjà décidé", icon: "events", variant: "plan",
+      rows: [row("projects"), row("savings")] },
+    { id: "flex", title: "Ce qui reste à décider", icon: "categories", variant: "plan", rows: [row("optional"), row("margin")] },
+    { id: "funding", title: "Ressources", icon: "overview", variant: "plan", rows: [row("resources")] },
+  ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, current, simulation, warning, actions, composerHref }: {
-  month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; current: boolean; simulation?: boolean;
-  warning?: string; actions?: ReactNode; composerHref?: string;
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], nextAction, current, simulation, warning, actions }: {
+  month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
+  resources?: readonly string[]; nextAction: { id: string; label: string }; current: boolean; simulation?: boolean;
+  warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
-  const unpriced = decision.unpriced ? decision.unpriced + (decision.unpriced === 1 ? " carte à chiffrer" : " cartes à chiffrer") : undefined;
-  const margin = journey.amounts.margin;
-  const committed = decision.commitments;
   return <header className={styles.budgetHeader}>
     <div className={styles.controls}>
       <div className={styles.intro}>
@@ -68,42 +58,17 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, curren
       </div>
       {actions}
     </div>
-    <div className={styles.figures}>
-      <div className={styles.milestone} data-figure="essential">
-        <ClayIcon className={styles.figureIcon} name="housing" size={60} />
-        <h3>À assurer</h3>
-        <strong>{forecastMoney(decision.essentialRemaining)}</strong>
-        <small>{current ? "Charges et quotidien encore à couvrir" : "Charges et quotidien estimés"}</small>
-        {current && journey.observed !== null && <small>{forecastMoney(journey.observed)} déjà observés dans la projection</small>}
-      </div>
-      <div className={styles.milestone} data-figure="engaged">
-        <ClayIcon className={styles.figureIcon} name="savings" size={60} />
-        <h3>Déjà engagé</h3>
-        <ForecastStatuses evidence={committed} showZero />
-        {decision.savings !== "0.00" && <small>Cagnottes réservées <b>{forecastMoney(decision.savings)}</b></small>}
-        {unpriced && <small>{unpriced}</small>}
-      </div>
-      <div className={styles.roomColumn}>
-        <ForecastRoom margin={margin} bankEnd={decision.bankEnd}
-          warning={margin === null ? "Des montants restent à confirmer" : unpriced ? "Estimation provisoire" : undefined}
-          range={range ? [range.expensive, range.quiet] : null} composerHref={composerHref}
-          previewAction={previewForecastExtra.bind(null, margin, decision.bankEnd)} />
-        {decision.restaurantEstimate !== null && <p className={styles.restaurantRepere}>
-          <ClayIcon name="activity" size={22} /><span>Restaurants et livraisons déjà estimés dans le budget</span>
-          <strong>{forecastMoney(decision.restaurantEstimate)}</strong>
-        </p>}
-      </div>
-    </div>
+    <ForecastDiagnosis margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null} cash={cash}
+      resourceNames={resources} unpriced={decision.unpriced} reserved={decision.commitments.pending ?? null}
+      restaurant={decision.restaurantEstimate} action={nextAction} />
   </header>;
 }
 
-export function ForecastScenarios({ journey, children }: { journey: BudgetJourney; children?: ReactNode }) {
+export function ForecastTryPurchase({ journey, decision, composerHref }: { journey: BudgetJourney; decision: ForecastDecision; composerHref?: string }) {
   const range = journey.range;
-  return <>
-    {range && <ForecastFacts rows={[[ "Mois plus coûteux", forecastMoney(range.expensive) ],
-      [ "Habituel", forecastMoney(range.usual) ], [ "Mois calme", forecastMoney(range.quiet) ]]} />}
-    {children}
-  </>;
+  return <ForecastRoom margin={journey.amounts.margin} bankEnd={decision.bankEnd}
+    range={range ? [range.expensive, range.quiet] : null} composerHref={composerHref}
+    previewAction={previewForecastExtra} />;
 }
 
 export function ForecastComparison({ reference, projected }: {

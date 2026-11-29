@@ -7,6 +7,7 @@ import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { usePlannedExpenseInteractions } from "./planned-expense-interactions";
+import { ForecastOpenRow, ForecastTrials, type ForecastTrialAction } from "./forecast-decision";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
@@ -17,11 +18,8 @@ export type ForecastRow = {
   dateLabel?: string;
   anchor?: string;
   date?: string | null;
-  shortLabel?: string;
-  scope?: string;
   evidence?: ForecastEvidence;
   illustration?: ClayIconName;
-  step?: { from: number; to: number; zero: number; continues: boolean; previous?: number; partial: boolean; tone: string; balance: string };
   detail?: ReactNode;
 };
 
@@ -29,7 +27,7 @@ export type ForecastModule = {
   id: string;
   title: string;
   anchor?: string;
-  variant?: "journey" | "attention" | "timeline";
+  variant?: "plan" | "attention" | "timeline";
   icon: "expenses" | "events" | "overview" | "categories" | "groceries";
   value?: string;
   note?: string;
@@ -42,10 +40,11 @@ const motionType = "forecast-layout";
 export const ForecastLayoutMotion = createContext<(update: () => void) => void>(update => update());
 const desktop = "(min-width: 900px) and (min-height: 570px)";
 
-export function ForecastDashboard({ columns, header, plannedRow }: {
+export function ForecastDashboard({ columns, header, plannedRow, trialAction }: {
   columns: readonly [readonly ForecastModule[], readonly ForecastModule[]];
   header?: ReactNode;
   plannedRow?: string;
+  trialAction?: ForecastTrialAction;
 }) {
   const [selection, setSelection] = useState<{ module: string; row: string }>();
   const { revision, changeLayout } = useLayoutMotion(motionType);
@@ -58,13 +57,14 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
 
   useEffect(() => {
     if (!pendingExpense || !plannedRow) return;
+    const moduleId = columns.flat().find(module => module.rows.some(row => row.id === plannedRow && row.detail))?.id;
+    if (!moduleId || selection?.module === moduleId && selection.row === plannedRow) return;
     const frame = requestAnimationFrame(() => {
-      if (selection?.module === "projects" && selection.row === plannedRow) return;
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      changeLayout(() => setSelection({ module: "projects", row: plannedRow }));
+      changeLayout(() => setSelection({ module: moduleId, row: plannedRow }));
     });
     return () => cancelAnimationFrame(frame);
-  }, [pendingExpense, plannedRow, selection, changeLayout]);
+  }, [pendingExpense, plannedRow, columns, selection, changeLayout]);
 
   useLayoutEffect(() => {
     if (selection) detailFocus.current?.focus({ preventScroll: true });
@@ -89,15 +89,19 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
       <div className={styles.detailBody} data-forecast-detail>
         {row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
-        {row.step && row.step.tone !== "income" && row.step.tone !== "margin" && <p className={styles.runningBalance}>
-          {row.step.partial ? "Dépenses et réservations cumulées" : "Reste après ce poste"} <strong>{row.step.balance}</strong>
-        </p>}
         {row.detail}
       </div>
     </section>;
   }
 
-  return <ForecastLayoutMotion.Provider value={changeLayout}><div className={styles.dashboard} data-forecast-workspace data-month-story onKeyDown={event => {
+  function openRow(id: string) {
+    const module = columns.flat().find(item => item.rows.some(row => row.id === id && row.detail));
+    if (!module) return;
+    returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    changeLayout(() => setSelection({ module: module.id, row: id }));
+  }
+
+  return <ForecastLayoutMotion.Provider value={changeLayout}><ForecastOpenRow.Provider value={openRow}><ForecastTrials action={trialAction}><div className={styles.dashboard} data-forecast-workspace data-month-story onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented && selection) {
       event.preventDefault();
       close();
@@ -125,46 +129,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
               {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={1} priority={125} className={styles.atom} motionClassName={styles.atomBody}>
                 <ForecastTimeline calendar={module.calendar} selectedDate={current?.date} />
               </DensityAtom>}
-              {module.variant === "journey" ? (
-                <DensityAtom key="chart" name="chart" minimum={1} priority={115} className={styles.atom} motionClassName={styles.atomBody}>
-                  <div className={styles.waterfall} data-waterfall data-stage-selected={current?.id} style={{
-                    "--zero-offset": 1 - (module.rows.find(row => row.step)?.step?.zero ?? 0) / 100,
-                    "--columns": module.rows.map(row => row === current ? "minmax(0, 5fr)" : "minmax(0, 1fr)").join(" "),
-                  } as CSSProperties}>
-                    <span className={styles.zeroLabel} aria-hidden="true">0 €</span>
-                    {module.rows.map(row => {
-                      const open = current === row;
-                      const triggerId = detailId + "-stage-" + row.id;
-                      const contents = <>
-                        <span className={styles.plot} aria-hidden="true">
-                          {row.step && <>
-                            <i style={{ bottom: Math.min(row.step.from, row.step.to) + "%",
-                              height: Math.abs(row.step.to - row.step.from) + "%" }} />
-                            {row.step.previous !== undefined && <em data-incoming style={{ bottom: row.step.previous + "%" }} />}
-                            {row.step.continues && <em style={{ bottom: row.step.to + "%" }} />}
-                          </>}
-                        </span>
-                        <span className={styles.stageCaption}>
-                          {row.illustration && <ClayIcon className={styles.stageIcon} name={row.illustration} size={56} />}
-                          <span className={styles.stageName}>{open ? row.label : row.shortLabel ?? row.label}</span>
-                          <strong>{row.value}</strong>
-                          {row.scope && <small className={styles.stageScope}>{row.scope}</small>}
-                          {!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}
-                          {row.detail && <ChevronDown size={15} aria-hidden />}
-                        </span>
-                      </>;
-                      return <article key={row.id} id={row.anchor} className={styles.stage} data-stage={row.id} data-stage-open={open || undefined}
-                        style={{ "--forecast-transition": "forecast-stage-" + row.id } as CSSProperties}>
-                        {row.detail ? <button type="button" id={triggerId} className={styles.stageControl}
-                          aria-expanded={open} aria-controls={open ? detailId : undefined} aria-label={[row.label, row.value, row.scope].filter(Boolean).join(" ")}
-                          onClick={event => toggle(module.id, row, event.currentTarget)}>{contents}</button>
-                          : <div className={styles.stageControl}>{contents}</div>}
-                        {open && renderDetail(row, triggerId)}
-                      </article>;
-                    })}
-                  </div>
-                </DensityAtom>
-              ) : module.rows.map((row, rowIndex) => {
+              {module.rows.map((row, rowIndex) => {
                 const triggerId = detailId + "-" + module.id + "-row-" + rowIndex;
                 const open = current === row;
                 const StatusIcon = module.id === "verification" && row.detail ? Clock3
@@ -172,14 +137,15 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
                   : module.id === "changes" && (row.value?.startsWith("-") || row.value?.startsWith("−")) ? ArrowDownRight : undefined;
                 const trigger = <>
                   {row.dateLabel && <time className={styles.deadlineDate} dateTime={row.date ?? undefined}>{row.dateLabel}</time>}
+                  {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
                   {StatusIcon && <span className={styles.statusIcon} aria-hidden="true"><StatusIcon size={17} /></span>}
-                  <span>{row.label}{row.note && <small>{row.note}</small>}{row.evidence && <ForecastStatuses evidence={row.evidence} compact />}</span>
+                  <span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact />}</span>
                   {row.value && <strong>{row.value}</strong>}
                   {row.detail && <ChevronDown aria-hidden size={14} />}
                 </>;
                 return <DensityAtom key={row.id} name={row.id} minimum={1}
                   priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
-                  <div className={styles.line} id={row.anchor} data-row-open={open || undefined} data-row-icon={StatusIcon ? "" : undefined}>
+                  <div className={styles.line} id={row.anchor} data-row-open={open || undefined} data-row-icon={StatusIcon || row.illustration ? "" : undefined}>
                     {row.detail ? <button type="button" id={triggerId} className={styles.row} aria-expanded={open} aria-controls={open ? detailId : undefined}
                       onClick={event => toggle(module.id, row, event.currentTarget)}>{trigger}</button> : <div className={styles.row}>{trigger}</div>}
                     {open && renderDetail(row, triggerId)}
@@ -194,7 +160,7 @@ export function ForecastDashboard({ columns, header, plannedRow }: {
         })}
       </div>)}
     </div>
-  </div></ForecastLayoutMotion.Provider>;
+  </div></ForecastTrials></ForecastOpenRow.Provider></ForecastLayoutMotion.Provider>;
 }
 
 function ForecastTimeline({ calendar, selectedDate }: { calendar: NonNullable<ForecastModule["calendar"]>; selectedDate?: string | null }) {

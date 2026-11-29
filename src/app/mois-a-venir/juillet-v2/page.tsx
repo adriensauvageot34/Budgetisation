@@ -7,16 +7,18 @@ import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_HREF, JULY_COMPOSER_MONTH, JULY_
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney, type ForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
-import type { readJulyBudget } from "@/server/phase2/planner/july-budget";
+import { julyForecastCash, type readJulyBudget } from "@/server/phase2/planner/july-budget";
 import type { RealizedCard } from "@/server/phase2/planner/realized-month";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 import { monthLabel } from "../composer/display";
 import { detailedRealizedCards } from "../composer/realized-card-view";
 import { composerCalendarHref, novemberForecastSimulationHref } from "../month-entry";
 import { JulyEditLink } from "../composer/july-edit-link";
-import { budgetModule, day, ForecastBudgetSummary, ForecastComparison, ForecastScenarios, forecastMoney } from "../forecast-budget";
+import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, ForecastTryPurchase, forecastMoney } from "../forecast-budget";
 import { ForecastBreakdown } from "../forecast-breakdown";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule } from "../forecast-dashboard";
+import { ForecastDateTrial } from "../forecast-decision";
+import { previewJulyMoves } from "./trial";
 import styles from "../forecast-dashboard.module.css";
 import material from "../month-material.module.css";
 import composerStyles from "../composer/composer.module.css";
@@ -48,9 +50,11 @@ export default async function JulyV2Page() {
         <span className={composerStyles.reconstructionLink} aria-current="page">Prévisions</span>
       </nav>
     </AppToolbarContent>
-    {budget && board && pilot && journey ? <ForecastDashboard columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
+    {budget && board && pilot && journey ? <ForecastDashboard trialAction={previewJulyMoves} columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
       header={<ForecastBudgetSummary month="Juillet 2026" cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
-        composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF : undefined}
+        cash={julyForecastCash(budget, pilot.cashAtCutoff)}
+        nextAction={pendingCards.length ? { id: "pending", label: "Vérifier les dépenses réservées" }
+          : { id: "projects", label: "Comparer les achats et sorties prévus" }}
         warning={budget.hasSavedDraft ? "Cartes du brouillon Composer incluses" : undefined}
         actions={<Link href={novemberForecastSimulationHref} className={styles.headerLink}>Préparer novembre au 15 juillet</Link>} />} />
       : <p className={material.glassSecondary + " p-5"}>Les données de juillet ne sont pas disponibles pour cette simulation.</p>}
@@ -110,7 +114,8 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const essentialRows = expenseRows(true);
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
-  const left = budgetModule(journey, {
+  const decision = julyDecision(budget, unpricedCards);
+  const left = budgetModules(journey, decision, {
     resources: forecastMoney(budget.confirmedIncome) + " encaissés · " + forecastMoney(budget.plannedIncome) + " attendus",
     fixed: forecastMoney(budget.fixedConfirmed) + " déjà débités",
     essential: "Carburant et autres postes indispensables",
@@ -136,12 +141,25 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     optional: <ForecastBreakdown rows={expenseRows(false)} />,
     projects: <><ForecastFacts rows={[[ "Couvert par les enveloppes", forecastMoney(total(...budget.rows.map(row => row.covered))) ],
       [ "Supplément sur le mois", forecastMoney(journey.amounts.projects) ]]} />
-      <ForecastLines rows={budget.planned.filter(item => item.category !== "fixed").map(item => ({
-        id: item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount), note: item.family + " · " + day(item.date),
-      }))} />
+      <ForecastBreakdown rows={budget.plannedCalendar.filter(item => item.category !== "fixed").map(item => {
+        const owner = item.id.slice(0, item.id.lastIndexOf(":"));
+        const lines = budget.planned.filter(line => line.owner === owner);
+        const canMove = item.amount !== null && new Set(lines.map(line => line.date)).size === 1
+          && lines.every(line => line.amount !== null && line.category !== "fixed");
+        return { id: item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount),
+          note: day(item.date) + " · Prévu",
+          detail: canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
+            cutoff="2026-07-16" date={item.date} composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner) : undefined} />
+            : <p>Vérifie le montant et les dates des lignes de cette carte dans Composer.</p> };
+      })} />
       {composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
-    margin: <ForecastScenarios journey={journey}><p>La projection part des recettes de juillet, hors transferts. Les paiements passés à vérifier occupent une place dans le budget tant qu’ils attendent leur confirmation.</p></ForecastScenarios>,
+    margin: <ForecastTryPurchase journey={journey} decision={decision} composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF : undefined} />,
+  }, {
+    groceries: budget.rows.find(row => row.key === "groceries")?.total.central ?? null,
+    "tobacco-vape": budget.rows.find(row => row.key === "tobacco-vape")?.total.central ?? null,
+    essential: total(...budget.rows.filter(row => row.essential && !essentialStageKeys.some(key => row.key === key)).map(row => row.total.central)),
+    optional: julyEvidence(budget.rows.filter(row => !row.essential)).estimated,
   });
 
   const evidenceRows = [
@@ -164,7 +182,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     ...budget.fixedCalendar.filter(item => item.status === "planned").map(item => ({ ...item, note: "Charge fixe" })),
     ...budget.plannedCalendar.map(item => ({ ...item, note: "Carte prévue" })),
   ].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
-  return [[left], [
+  return [left, [
     { id: "verification", title: "À vérifier", icon: "events", variant: "attention",
       rows: evidenceRows.length ? evidenceRows : [{ id: "clear", label: "Aucun paiement signalé" }] },
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",

@@ -1,4 +1,5 @@
 import "server-only";
+import type { ForecastMove } from "@/domain/phase2/forecast-trial";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { plannerDigest } from "@/domain/phase2/planner/json";
 import { JULY_COMPOSER_MONTH, JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
@@ -29,14 +30,14 @@ async function savedJulyComposer() {
     householdId, JULY_COMPOSER_MONTH, draft.semanticState);
 }
 
-export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient) {
+export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = []) {
   if (!context.household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const { householdId, timezone } = context.household;
   const useSavedDraft = plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
   const canonical = createCanonicalReadClient();
   const cache = createMonthSourceCache(supabase, context, JULY_COMPOSER_MONTH);
 
-  return cache.read(`july-planning:${JULY_PILOT_DATE}`, async () => {
+  const read = async () => {
     const [source, evidence, draft] = await Promise.all([
       readJulyRealizedBoard(context, cache),
       readMonthPredictionEvidence(canonical, householdId, JULY_COMPOSER_MONTH, true,
@@ -48,8 +49,12 @@ export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseC
       observation: evidence.manualBankBalanceObservation ?? null, today: JULY_PILOT_DATE,
       bank: evidence.bankObservations ?? [], intervals: evidence.bankCoverageIntervals,
     });
-    return { board, budget: readJulyBudget(source, board, evidence, draft), pilot: julyPilotForecast(board, balance?.amount ?? null) };
-  }, async () => {
+    const baseline = readJulyBudget(source, board, evidence, draft);
+    return { board, budget: moves.length ? readJulyBudget(source, board, evidence, draft, moves) : baseline,
+      baseline, pilot: julyPilotForecast(board, balance?.amount ?? null) };
+  };
+  if (moves.length) return read();
+  return cache.read(`july-planning:${JULY_PILOT_DATE}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),
       useSavedDraft ? supabase.rpc("composer_july_saved_revision_v1", { p_household: householdId }) : null,

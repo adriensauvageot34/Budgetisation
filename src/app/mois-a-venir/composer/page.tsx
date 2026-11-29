@@ -1,3 +1,4 @@
+import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { readForecastExtra } from "@/domain/phase2/forecast-extra";
 import { notFound } from "next/navigation";
 import { createHash } from "node:crypto";
@@ -86,10 +87,18 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
   }));
   const { model, drafts, rootRelationAccess, reconstruction } = observed.value;
   const julyPilot = reconstruction ? projectJulyPilot(reconstruction) : undefined;
-  const initialEditCard = typeof params.carte === "string" && reconstruction?.cards.some(card => card.id === params.carte && card.section !== "flows")
-    ? reconstructedId(month, params.carte) : undefined;
+  const cardId = typeof params.carte === "string" ? params.carte : undefined;
+  const reconstructedCard = cardId && reconstruction?.cards.find(card => card.id === cardId && card.section !== "flows");
+  const initialEditCard = cardId && reconstructedCard ? reconstructedId(month, cardId) : undefined;
+  const proposedDate = params["date-proposee"];
+  const proposedCard = cardId && model.board.contexts.find(card => card.contextOccurrenceId === (initialEditCard ?? cardId)
+    || card.externalIntentId === cardId);
+  const forecastReport = proposedCard && isForecastDate(proposedDate) && proposedDate >= month + "-01"
+    && [month, nextForecastMonth(month)].includes(proposedDate.slice(0, 7))
+    ? { id: proposedCard.contextOccurrenceId, label: proposedCard.label, date: proposedDate, externalId: proposedCard.externalIntentId }
+    : undefined;
   return <><ComposerEditor key={rootRelationAccess?.scopeKey ?? month} rootRelationAccess={rootRelationAccess} initialModel={model} transport={composerInteraction} initialDrafts={drafts} snapshotMetrics={!!observed.metrics} previewHttp={process.env.COMPOSER_PREVIEW_HTTP_ENABLED === "1"}
     durableDraftHttp={!!drafts} reconstruction={reconstruction ?? undefined} julyPilot={julyPilot}
-    initialEditCard={initialEditCard} forecastExtra={readForecastExtra(params.extra, params.montant)} />
+    initialEditCard={forecastReport ? undefined : initialEditCard} forecastReport={forecastReport} forecastExtra={readForecastExtra(params.extra, params.montant)} />
     {observed.metrics && <span hidden data-snap-server={JSON.stringify(observed.metrics)} />}</>;
 }
