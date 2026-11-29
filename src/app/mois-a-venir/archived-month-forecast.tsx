@@ -1,24 +1,26 @@
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
 import { MonthDataStatus } from "./month-data-status";
-import { monthPlanningHref, type MonthEntry } from "./month-entry";
+import { monthPlanningHref, novemberForecastSimulationHref, type MonthEntry } from "./month-entry";
 import { MonthNavigation } from "./month-navigation";
+import type { LinkedSavingsPurchases } from "@/server/phase2/month-inputs";
+import type { PlannedExpenseCard } from "./planned-expenses-projection";
 import { MonthStory } from "./month-story";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
-export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff }: {
-  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string;
+export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases }: {
+  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases;
 }) {
   return <div data-planned-page className={`${material.page} ${styles.workspace}`}>
     <MonthNavigation targetMonth={entry.targetMonth} />
-    <MonthStory readOnly scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
-      plannedExpenses={[]} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
+    <MonthStory readOnly simulation={simulation} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
+      linkedSavingsPurchases={linkedSavingsPurchases} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       settings={scenario.inputs.decision} header={<div className={styles.controls}>
-        <div className={styles.intro}>
-          <h2>Prévisions de référence</h2>
-          <MonthDataStatus entry={entry} compact />
-        </div>
+        {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
+          : <MonthDataStatus entry={entry} compact />}
+        {entry.targetMonth === "2026-11" && <a href={simulation ? monthPlanningHref(entry.targetMonth, "previsions") : novemberForecastSimulationHref}
+          className={styles.headerLink}>{simulation ? "Voir les prévisions courantes" : "Voir au 15 juillet"}</a>}
         <a href={monthPlanningHref(entry.targetMonth, "bilan")} className={styles.headerLink}>Voir le bilan du mois</a>
       </div>} />
   </div>;

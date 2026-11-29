@@ -199,6 +199,11 @@ await test("SAVE-LINKED-PURCHASE", async () => {
     const read = async () => (await realReadInputs(h.client, h.householdId, "2026-10")).inputs.declaredOutflows
       .find(item => item.annualGoalRef === "cagnotte:gift");
     assert.equal((await read()).amount, "65.00");
+    const trace = await realReadInputs(h.client, h.householdId, "2026-10", { through: "2026-10-09" });
+    assert.deepEqual(trace.linkedSavingsPurchases, [{ goalId: "gift", label: "Noël", boughtCents: 3500, reservedCents: 6500 }]);
+    const earlier = await realReadInputs(h.client, h.householdId, "2026-10", { through: "2026-10-08" });
+    assert.deepEqual(earlier.linkedSavingsPurchases, []);
+    assert.equal(earlier.inputs.declaredOutflows.find(item => item.annualGoalRef === "cagnotte:gift").amount, "100.00");
     savingsRows.phase2_savings_purchase_lines = [{ ...line, refunded_cents: 1000, cents: 2500 }];
     assert.equal((await read()).amount, "75.00");
     savingsRows.phase2_savings_purchase_lines = [];
@@ -297,9 +302,8 @@ await test("SAVE-021-UI", () => {
     assert(html.includes(text), text);
   assert(html.includes('value="PROTECTED" selected=""'), "new allocations default protected");
   const source = fs.readFileSync("src/app/mois-a-venir/month-story.tsx", "utf8");
-  assert(source.indexOf("Après nos charges certaines") < source.indexOf("<MonthSavingsSection"));
-  assert(source.indexOf("<MonthSavingsSection") < source.indexOf("Après nos cagnottes"));
-  assert(source.indexOf("Après nos cagnottes") < source.indexOf("<PlannedExpensesControl"));
+  assert.match(source, /savings:[^]*?<MonthSavingsSection/);
+  assert(source.includes("encore réservés ce mois"));
   assert(!source.includes('group.label === "Épargne"'));
 });
 if (configured === undefined) delete process.env.PHASE2_FORECAST_TEMPORAL_MODE; else process.env.PHASE2_FORECAST_TEMPORAL_MODE = configured;

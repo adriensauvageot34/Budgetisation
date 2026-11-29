@@ -10,10 +10,11 @@ import { monthControlSection, monthControlDestination, type MonthControlSectionI
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createMonthSourceCache } from "@/server/phase2/month-source-cache";
 import { createCanonicalReadClient } from "@/server/canonical/client";
-import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { monthEntry, showsArchivedForecast } from "./month-entry";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
+import { buildMonthReference } from "@/server/phase2/month-reference";
 import { deriveMonthScenario } from "@/server/phase2/month-scenario";
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { readPlannedContextOptions } from "@/server/phase2/planned-context";
@@ -62,7 +63,8 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const { supabase } = session;
   const { householdId, timezone } = context.household;
   const cache = createMonthSourceCache(supabase, context, targetMonth);
-  const archivedForecast = showsArchivedForecast(targetMonth, currentMonth, params.vue);
+  const julySimulation = targetMonth === "2026-11" && params.simulation === "juillet-2026" && params.vue === "previsions";
+  const archivedForecast = julySimulation || showsArchivedForecast(targetMonth, currentMonth, params.vue);
   async function readPastReview(referenceAvailable = true) {
     const [evidence, memory] = await Promise.all([
       readMonthPredictionEvidence(client, householdId, targetMonth, true, { asOfDate: today, timezone, cache }),
@@ -73,7 +75,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   if (targetMonth < currentMonth && !archivedForecast) return readPastReview();
 
   let forecast:Awaited<ReturnType<typeof readPlanningMonthForecast>>;
-  const cutoff = archivedForecast ? addDays(parseLocalDate(`${targetMonth}-01`), -1) : null;
+  const cutoff = julySimulation ? JULY_PILOT_DATE : archivedForecast ? addDays(parseLocalDate(`${targetMonth}-01`), -1) : null;
   const openingEvidence = readMonthPredictionEvidence(client, householdId, targetMonth, cutoff !== null,
     { asOfDate: cutoff ?? today, timezone, cache });
   void openingEvidence.catch(() => undefined);
@@ -85,13 +87,25 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     return <section className="card mx-auto max-w-3xl p-8"><h1 className="text-2xl font-black">Ce mois ne fait pas partie des prévisions</h1><p className="mt-3">Choisissez un mois après la période historique de référence.</p><a className="mt-4 inline-block font-bold underline" href="/mois-a-venir">Revenir au mois à venir</a></section>;
   }
   if (cutoff) {
-    const { inputs } = await readMonthInputs(supabase, householdId, targetMonth);
+    const [{ inputs, linkedSavingsPurchases }, intentions] = await Promise.all([
+      readMonthInputs(supabase, householdId, targetMonth, { through: cutoff }),
+      readPlannedExpenses(supabase, householdId, targetMonth),
+    ]);
+    const expenses = intentions.filter(expense => expense.status === "PLANNED" || expense.updatedAt.slice(0, 10) <= cutoff);
     const openingBalance = inputs.openingBalance && inputs.openingBalance.asOfDate <= cutoff ? inputs.openingBalance : null;
-    const scenario = deriveMonthScenario({ ...forecast, forecastMemory: [] }, { ...inputs, openingBalance }, null, cutoff);
-    return <ArchivedMonthForecast entry={entry} forecast={forecast} scenario={scenario} cutoff={cutoff} />;
+    // In the July simulation, estimate variable spending only with months known on July 15.
+    // Fixed commitments and prospective settings are the currently available scenario.
+    const history = forecast.predictionEvidence?.history;
+    if (julySimulation && history) {
+      const referencePlan = buildMonthReference(history, targetMonth, [], { allowPartial: true });
+      forecast = { ...forecast, referencePlan: { ...referencePlan, estimatedDays: forecast.referencePlan?.estimatedDays ?? {} } };
+    }
+    const scenario = deriveMonthScenario({ ...forecast, forecastMemory: [] }, { ...inputs, openingBalance }, null, cutoff, expenses);
+    return <ArchivedMonthForecast entry={entry} forecast={forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+      linkedSavingsPurchases={linkedSavingsPurchases} expenses={projectPlannedExpenseCards(expenses, cutoff, scenario.observationMatches)} />;
   }
   const [storedRead, expensesRead] = await Promise.all([
-    readMonthInputs(supabase, context.household.householdId, targetMonth),
+    readMonthInputs(supabase, context.household.householdId, targetMonth, {}),
     readPlannedExpenses(supabase, context.household.householdId, targetMonth),
   ]);
   const activePersons = context.persons.filter((person) => person.status === "active")

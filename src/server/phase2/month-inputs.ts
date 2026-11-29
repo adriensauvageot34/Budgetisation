@@ -4,19 +4,24 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { defaultMonthInputs, monthInputsSchema, type MonthInputs } from "./month-scenario";
 import { validateWalletMonth } from "@/domain/phase2/benefit-wallets";
 import { savingsGoalRef } from "@/domain/phase2/savings-goals";
-import { projectSavingsReservations, readSavingsMonthEntries } from "./savings-goals";
+import { projectSavingsReservations, readSavingsMonthEntries, readSavingsMonthActivity } from "./savings-goals";
 
-export type StoredMonthInputs = Readonly<{ inputs: MonthInputs; updatedAt: string | null; updatedBy: string | null }>;
+export type LinkedSavingsPurchases = Awaited<ReturnType<typeof readSavingsMonthActivity>>["linkedPurchases"];
 
-export async function readMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string): Promise<StoredMonthInputs> {
+export type StoredMonthInputs = Readonly<{ inputs: MonthInputs; updatedAt: string | null; updatedBy: string | null; linkedSavingsPurchases?: LinkedSavingsPurchases }>;
+
+export async function readMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string, savingsTrace?: { through?: string }): Promise<StoredMonthInputs> {
   const [{ data, error }, savings] = await Promise.all([
     client.from("phase2_month_inputs").select("payload,updated_at,updated_by")
       .eq("household_id", householdId).eq("target_month", `${targetMonth}-01`).maybeSingle(),
-    targetMonth >= "2026-08" ? readSavingsMonthEntries(client, householdId, targetMonth) : [],
+    targetMonth < "2026-08" ? { entries: [], linkedPurchases: undefined }
+      : savingsTrace ? readSavingsMonthActivity(client, householdId, targetMonth, savingsTrace.through)
+      : readSavingsMonthEntries(client, householdId, targetMonth).then(entries => ({ entries, linkedPurchases: undefined })),
   ]);
   if (error) throw error;
   const inputs = data === null ? defaultMonthInputs() : monthInputsSchema.parse(data.payload);
-  return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings)] },
+  return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries)] },
+    linkedSavingsPurchases: savings.linkedPurchases,
     updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
 }
 
