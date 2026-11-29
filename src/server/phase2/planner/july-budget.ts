@@ -62,7 +62,7 @@ function paymentCategory(payment: RealizedPayment, card: RealizedCard): BudgetLi
 function expenseLines(board: RealizedBoard, status: "confirmed" | "pending" | "planned") {
   return board.cards.filter(card => card.pilotStatus === status).flatMap(card => card.payments
     .filter(payment => payment.flow === "expense").map(payment => ({
-      id: payment.id, owner: card.id, label: payment.label, family: card.label, category: paymentCategory(payment, card),
+      id: payment.id, owner: card.pilotSourceId ?? card.id, label: payment.label, family: card.label, category: paymentCategory(payment, card),
       date: status === "confirmed" ? payment.date : payment.activityDate ?? payment.date,
       amount: new Big(payment.amount).abs().toFixed(2),
       artwork: payment.art ?? card.art, badge: payment.badge,

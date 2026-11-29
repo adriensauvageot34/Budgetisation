@@ -59,8 +59,11 @@ function CashReadout({ path }: { path: ForecastCashPath }) {
   const nextReceipt = lowIndex >= 0 && risk ? path.points.slice(lowIndex + 1).find(item => item.inflow) : null;
   return <div className={styles.cashReadout} data-risk={risk || undefined}>
     <span><CalendarDays size={15} aria-hidden />Compte bancaire</span>
-    <strong>{point ? risk ? money(point.amount) + " manqueraient le " + labelDate(point.date)
-      : "Point bas daté · " + money(point.amount) : "Trésorerie à confirmer"}</strong>
+    <strong>{path.opening !== null && Number(path.opening) < 0
+      ? money(path.opening) + " manquent dès le départ"
+      : point ? risk ? money(point.amount) + " manqueraient le " + labelDate(point.date)
+      : "Point bas daté · " + money(point.amount)
+      : path.opening !== null ? "Solde de départ · " + money(path.opening) : "Trésorerie à confirmer"}</strong>
     {lowDay && <div className={styles.cashMilestones} aria-label="Repères sur les mouvements datés">
       <span><time dateTime={lowDay.date}>{labelDate(lowDay.date)}</time>{risk && lowDay !== point ? "Premier manque" : lowDay.label}</span>
       {risk && lowDay !== point && point && <span><time dateTime={point.date}>{labelDate(point.date)}</time>Point bas</span>}

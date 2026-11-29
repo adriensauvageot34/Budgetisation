@@ -1,3 +1,4 @@
+import type { ForecastTrialAction } from "./forecast-decision";
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
 import { MonthDataStatus } from "./month-data-status";
@@ -9,12 +10,12 @@ import { MonthStory } from "./month-story";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
-export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref }: {
-  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string;
+export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref, trialAction }: {
+  entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string; trialAction?: ForecastTrialAction;
 }) {
   return <div data-planned-page className={`${material.page} ${styles.workspace}`}>
     <MonthNavigation targetMonth={entry.targetMonth} />
-    <MonthStory readOnly simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
+    <MonthStory readOnly replayTrial={trialAction} simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
       linkedSavingsPurchases={linkedSavingsPurchases} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       settings={scenario.inputs.decision} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
