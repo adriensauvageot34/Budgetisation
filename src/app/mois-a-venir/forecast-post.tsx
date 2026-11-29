@@ -45,7 +45,7 @@ export function ForecastPost({ amount, evidence, focus, benchmark, context, chil
     ? { min: Number(benchmark.low), max: Number(benchmark.high), center: Number(benchmark.central) } : null;
   const typical = range ? (range.center - range.min) / (range.max - range.min) * 100 : null;
 
-  return <div className={styles.post} data-forecast-post>
+  return <div className={styles.post} data-forecast-post><div className={styles.layout}>
     <div className={styles.summary}>
       <div className={styles.lead}>
         <span>{label}</span>
@@ -77,7 +77,7 @@ export function ForecastPost({ amount, evidence, focus, benchmark, context, chil
       </figure>}
     </div>
     {children}
-  </div>;
+  </div></div>;
 }
 
 export type ForecastPostOperation = {
@@ -104,7 +104,7 @@ export function ForecastPostOperations({ rows, title }: { rows: readonly Forecas
   const cards = (items: readonly ForecastPostOperation[]) => <ol className={styles.operations}>
     {items.map(item => <li key={item.id} data-post-status={item.status}>
       <span className={styles.operationDate}>{item.date ? <time dateTime={item.date}>{day(item.date)}</time> : "Sans date"}</span>
-      <div><strong>{item.label}</strong><small>{item.estimatedDate ? "Date estimée" : states[item.status].label}</small></div>
+      <div><strong title={item.label}>{item.label}</strong><small>{item.estimatedDate ? "Date estimée" : states[item.status].label}</small></div>
       <strong className={styles.operationValue}>{forecastMoney(item.amount)}</strong>
     </li>)}
   </ol>;
