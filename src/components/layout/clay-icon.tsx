@@ -6,12 +6,15 @@ const composerPresets = "/planned-visuals/composer/presets";
 
 const clayIcons = {
   overview: `${globalClay}/overview.webp`,
+  savings: `${composerCompact}/v22-art-extra-gift-intent.webp`,
+  housing: "/planned-visuals/calendar/clay/housing.webp",
   expenses: `${globalClay}/expenses.webp`,
   categories: `${globalClay}/categories.webp`,
   events: `${globalClay}/events.webp`,
   profiles: `${globalClay}/profiles.webp`,
   car: `${globalClay}/car.webp`,
   activity: `${composerCompact}/v22-art-extra-activity-intent.webp`,
+  purchase: `${composerCompact}/v22-art-extra-purchase-intent.webp`,
   groceries: `${composerCompact}/v22-art-extra-groceries-intent.webp`,
   family: `${composerCompact}/v22-art-extra-family-visit.webp`,
   travel: `${composerCompact}/v22-art-extra-travel-intent.webp`,

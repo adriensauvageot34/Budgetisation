@@ -138,7 +138,8 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
         detail: <><ForecastComparison reference={reference} projected={row.total.central} /><VariableCard row={row} /></>,
       })) } satisfies ForecastModule] : []),
     { id: "deadlines", title: "Prochaines échéances", icon: "events", variant: "timeline",
-      rows: dates.length ? [...dates.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), dateLabel: day(item.date), note: item.note,
+      calendar: { month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, dates: dates.map(item => item.date) },
+      rows: dates.length ? [...dates.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), dateLabel: day(item.date), date: item.date, note: item.note,
         detail: <p>{day(item.date)} · {item.note} · {forecastMoney(item.amount)}</p> })),
         ...(dates.length > 3 ? [{ id: "all-dates", label: "Toutes les échéances", value: String(dates.length),
           detail: <ForecastLines rows={dates.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · " + item.note }))} /> }] : [])]
