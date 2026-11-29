@@ -192,7 +192,7 @@ export function PlannedExpensesControl({ targetMonth, expectedPlanRevisionId, ex
       setError("Terminez ou fermez le brouillon ouvert avant de poursuivre cette action.");
     } else if (pending.action === "RESTORE") {
       void run(async () => { unwrap(await restorePlannedExpenseAction(targetMonth, { id: item.id, expectedUpdatedAt: item.updatedAt,expectedPlanRevisionId })); });
-    } else if (pending.action === "REPORT") { setReportId(item.id); setReportDate(item.plannedDate ?? ""); }
+    } else if (pending.action === "REPORT") { setReportId(item.id); setReportDate(pending.plannedDate ?? item.plannedDate ?? ""); }
     else if (pending.action === "DELETE") setDeleteId(item.id);
     else start(item, pending.action === "DECLARE" ? "DECLARE" : pending.action === "CORRECT" ? "CORRECT" : null);
     if (pending.action === "REPORT" || pending.action === "DELETE") window.setTimeout(() => {

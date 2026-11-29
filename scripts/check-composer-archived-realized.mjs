@@ -406,6 +406,15 @@ const coveredGroceries = stockedGlass.rows.find(row => row.key === "groceries");
 assert.equal(coveredGroceries.priced, "1.00");
 assert.equal(Number(coveredGroceries.balance.central), Math.max(Number(usualGroceries.balance.central) - 1, 0));
 assert.equal(Number(coveredGroceries.total.central), Math.max(Number(usualGroceries.total.central), 1));
+const groceryOwner = stockedGlass.planned.find(line => line.label === "Courses prévues").owner;
+const withinJuly = readJulyBudget(julyWithGroceries, projectJulyPilot(julyWithGroceries), julyEvidence, null,
+  [{ id: groceryOwner, date: "2026-07-23" }]);
+assert.deepEqual(withinJuly.final, stockedGlass.final);
+assert.equal(withinJuly.plannedCalendar.find(item => item.category === "groceries").date, "2026-07-23");
+const toAugust = readJulyBudget(julyWithGroceries, projectJulyPilot(julyWithGroceries), julyEvidence, null,
+  [{ id: groceryOwner, date: "2026-08-01" }]);
+assert.equal(toAugust.movedToNext, "1.00");
+assert.deepEqual(toAugust.final, julyGlass.final);
 const { observedCalendarItems } = require("@/app/mois-a-venir/composer/calendrier/calendar-data");
 const julyCalendar = observedCalendarItems(july, true);
 assert.equal(julyCalendar.find(item => item.label === "Électricité").composerStatus, "confirmed");

@@ -1,5 +1,7 @@
 import "server-only";
 import Big from "big.js";
+import type { ForecastMove } from "@/domain/phase2/forecast-trial";
+import { forecastCashPath } from "../forecast-cash-path";
 import { componentId } from "@/domain/phase2/planner/identity";
 import type { MonthComposerReadModel } from "@/domain/phase2/planner/composer-contract";
 import { presetForContext, presetIllustrationPath } from "@/domain/phase2/planner/composer-presets";
@@ -109,10 +111,26 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
   });
 }
 
-export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null) {
+export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null, moves: readonly ForecastMove[] = []) {
   const confirmed = expenseLines(board, "confirmed");
   const pending = expenseLines(board, "pending");
-  const planned = draftExpenses(source, board, model);
+  const original = draftExpenses(source, board, model);
+  const byOwner = new Map(moves.map(move => [move.id, move.date]));
+  for (const owner of byOwner.keys()) {
+    const lines = original.filter(line => line.owner === owner);
+    if (!lines.length || new Set(lines.map(line => line.date)).size > 1
+      || lines.some(line => line.category === "fixed" || line.amount === null))
+      throw new TypeError("FORECAST_MOVE_NOT_AVAILABLE");
+  }
+  const shifted = original.flatMap(line => {
+    const date = byOwner.get(line.owner);
+    return date && !date.startsWith(JULY_COMPOSER_MONTH) ? [line.amount] : [];
+  });
+  const planned = original.flatMap(line => {
+    const date = byOwner.get(line.owner);
+    if (!date) return [line];
+    return date.startsWith(JULY_COMPOSER_MONTH) ? [{ ...line, date }] : [];
+  });
   const reference = buildMonthReference(evidence.history, JULY_COMPOSER_MONTH, [], { allowPartial: true });
   // The 15th is complete in the simulation. The remaining window starts the next morning.
   const forecast = forecastRemainingMonth(reference, evidence, "2026-07-16", [], {}, {}, "AS_OF_TEMPORAL");
@@ -186,8 +204,25 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     category: lines[0]!.category, artwork: lines[0]!.artwork,
   }));
   return {
-    rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCalendar,
+    movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCalendar,
     receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
+}
+
+export function julyForecastCash(budget: ReturnType<typeof readJulyBudget>, opening: string | null) {
+  const missing = ["Dates de débit des dépenses variables à confirmer"];
+  if (opening === null) missing.unshift("Solde bancaire au 15 juillet à confirmer");
+  if (budget.fixedPending !== "0.00") missing.push("Débits passés à vérifier");
+  const movements = budget.fixedCalendar.flatMap(item => item.status === "planned" && item.date
+    ? [{ date: item.date, label: item.label, amount: new Big(item.amount ?? 0).abs().neg().toFixed(2) }] : []);
+  for (const receipt of budget.receipts) {
+    if (receipt.status !== "planned") continue;
+    if (!receipt.date || !receipt.category?.includes("Salaire")) {
+      missing.push("Dates ou financement des autres recettes à confirmer");
+      continue;
+    }
+    movements.push({ date: receipt.date, label: receipt.label, amount: new Big(receipt.amount ?? 0).abs().toFixed(2) });
+  }
+  return forecastCashPath(opening, movements, [...new Set(missing)], true);
 }

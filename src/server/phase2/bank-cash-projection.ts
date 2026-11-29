@@ -1,5 +1,7 @@
 import "server-only";
 import Big from "big.js";
+import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
+import { forecastCashPath, type ForecastCashMovement } from "./forecast-cash-path";
 import { continuousCoverage, type AsOfContext, type CoverageInterval } from "./forecast-opportunities";
 import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned-money";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
@@ -59,18 +61,39 @@ const subtract = (from: MoneyKnowledge, cost: FundingRange): FundingRange => Obj
 export function projectBankCashAsOf(input: { context: AsOfContext; balance: MoneyKnowledge; income: readonly IncomeOccurrence[];
   fixed: readonly FixedOccurrence[]; savingsBudgetReservation?: string; expenses: readonly PlannedExpenseScenarioEntry[]; matchedExpenseIds: readonly string[];
   reconciliation?: readonly PlannedObservationMatch[]; forecastAvailable?: boolean; observedPurchases?: readonly EconomicReferenceEntry[];
-  essential: readonly RemainingCategory[]; optional: readonly RemainingCategory[] }): BankCashProjection {
+  essential: readonly RemainingCategory[]; optional: readonly RemainingCategory[] }, reportPath?: (path: ForecastCashPath) => void): BankCashProjection {
   const limitations = new Set<string>();
   if (input.balance.status === "UNKNOWN") limitations.add(input.balance.reason);
   const uncertainIncome = input.income.some(i => i.state === "UNCERTAIN");
   const income = uncertainIncome ? unknown("INCOME_TIMING_OR_MATCH_UNCERTAIN") : known(input.income.filter(i => i.state === "EXPECTED").reduce((n, i) => n.plus(i.amount), new Big(0)), ["incomeOccurrences:EXPECTED"]);
   if (uncertainIncome) limitations.add("INCOME_TIMING_OR_MATCH_UNCERTAIN");
   const certain = known(input.fixed.filter(o => !["OBSERVED", "CANCELLED"].includes(o.state)).reduce((n, o) => n.plus(o.amount), new Big(0)), ["remainingFixedOccurrences"]);
+  const movements: ForecastCashMovement[] = [];
+  const missing = new Set<string>();
+  let estimatedDates = false;
+  const dateMovement = (date: string | null | undefined, amount: string, label: string, estimated: boolean) => {
+    if (!reportPath || new Big(amount).eq(0)) return;
+    if (!date || date < input.context.today || !date.startsWith(input.context.targetMonth)) { missing.add(label); return; }
+    estimatedDates ||= estimated;
+    movements.push({ date, amount, label });
+  };
+  for (const item of input.income) {
+    if (item.state === "EXPECTED") dateMovement(item.date, item.amount, "Rentrée d’argent", true);
+    if (item.state === "UNCERTAIN") missing.add("Rentrées d’argent à dater");
+  }
+  for (const item of input.fixed) {
+    if (item.state === "UPCOMING") dateMovement(item.date, new Big(item.amount).neg().toFixed(2), item.label, true);
+    else if (item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION") missing.add("Débits passés à confirmer");
+  }
   let planned = new Big(0), pending = new Big(0);
   for (const expense of input.expenses.filter(e => !input.matchedExpenseIds.includes(e.id))) for (const item of expense.costItems) {
     if (costItemCashTreatment(item) === "ECONOMIC_ONLY") continue;
     const bank = (item.fundingAllocations ?? [{ source: "BANK", amount: plannedLineGross(item) }]).filter(a => a.source === "BANK").reduce((n, a) => n.plus(a.amount), new Big(0));
-    if (expense.status === "DECLARED_REALIZED") pending = pending.plus(bank); else planned = planned.plus(bank);
+    if (expense.status === "DECLARED_REALIZED") pending = pending.plus(bank);
+    else {
+      planned = planned.plus(bank);
+      dateMovement(expense.plannedDate, bank.neg().toFixed(2), "Achat prévu", true);
+    }
   }
   const unbookedPurchases = economicObservations((input.observedPurchases ?? []).filter(r => r.date <= input.context.today
     && r.date.startsWith(input.context.targetMonth))).filter(r => r.purchaseEventId && r.bankPaymentObserved !== true);
@@ -100,6 +123,14 @@ export function projectBankCashAsOf(input: { context: AsOfContext; balance: Mone
     optional = input.forecastAvailable === false ? missingForecast : sumFunding(input.optional), afterEssential = subtract(available, essential);
   const end = Object.fromEntries((["low", "central", "high"] as const).map(k => [k, afterEssential[k] === null || optional[k] === null ? null : new Big(afterEssential[k]!).minus(optional[k]!).toFixed(2)])) as FundingRange;
   if (essential.central === null || optional.central === null) limitations.add("EXPECTED_BANK_FUNDING_UNKNOWN");
+  const opening = input.context.temporalMode === "CURRENT_MONTH" ? input.balance.amount : null;
+  if (opening === null) missing.add("Solde bancaire de départ à confirmer");
+  if (unpriced) missing.add("Achats à chiffrer");
+  if (pendingUnknown || pending.gt(0)) missing.add("Date de débits en attente");
+  if (hasSavings) missing.add("Transfert des cagnottes à confirmer");
+  if (essential.central === null || optional.central === null || Number(essential.central) > 0 || Number(optional.central) > 0)
+    missing.add("Dépenses estimées sans date de débit");
+  if (reportPath) reportPath(forecastCashPath(opening, movements, [...missing], estimatedDates));
   return { currentRealBankBalance: input.balance, futureKnownBankIncome: income, remainingCertainBankOutflows: certain,
     pendingBankOutflows, plannedBankCashRemaining, remainingEssentialBankCash: essential, remainingOptionalBankCash: optional,
     afterCertain, savingsBudgetReservation, afterSavings, plannedAvailable: available, afterEssential, endOfMonth: end, incomeOccurrences: input.income, calibrated: false, limitations: [...limitations].sort() };

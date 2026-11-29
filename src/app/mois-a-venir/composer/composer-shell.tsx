@@ -48,7 +48,7 @@ import { BudgetPreviewStatus, OpenMonthlyFinances } from "./intent-budget-impact
 import { ComposerFinancialInspector } from "./composer-financial-inspector";
 import { BalanceLayer } from "./balance-layer";
 import { ComposerResponseGate } from "./draft-controller";
-import { monthLabel } from "./display";
+import { monthLabel, plannedDayLabel } from "./display";
 import styles from "./composer.module.css";
 import { ComposerInteractionContext, preparedDrop, publishedDrop, presetDragSource, sameTarget,type ComposerDragSession } from "./interactions";
 import { PlannerIcon } from "./planner-icons/planner-icon";
@@ -89,7 +89,7 @@ type Editor = { title: string; compact?: boolean; side?: boolean; fields: readon
   operation: (values: Record<string, string>) => ComposerOperation };
 type DraftConfirmation = { kind: "ABANDON" | "RESTART" | "RESTORE" | "LOAD_SERVER"; draftId?: string; version?: number };
 type PendingApply = { draft: PlanSemanticStateV1; command: PlannerApplyCommand; checkedAbsent?: boolean };
-export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard, forecastExtra }: {
+export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard, forecastExtra, forecastReport }: {
   initialModel: ComposerUiModel; transport: ComposerTransport;
   initialDrafts?: ComposerDraftSnapshot | null; draftTransport?: DraftTransport | null; durableDraftHttp?: boolean;
   snapshotMetrics?: boolean; previewHttp?: boolean;
@@ -98,6 +98,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
   julyPilot?: RealizedBoard;
   initialEditCard?: string;
   forecastExtra?: ForecastExtra;
+  forecastReport?: { id: string; label: string; date: string; externalId: string | null };
 }) {
   const displayedReconstruction = julyPilot ?? reconstruction;
   const julyStatuses = useMemo(() => {
@@ -1331,6 +1332,23 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
     setExtraError(true);
   }
 
+  const [dismissedReport, setDismissedReport] = useState(false);
+  const reportCard = shown.board.contexts.find(card => card.contextOccurrenceId === forecastReport?.id);
+  const offeredReport = !dismissedReport && forecastReport;
+  const reportMonth = forecastReport?.date.slice(0, 7);
+  const targetMonth = model.semanticState.targetMonth;
+  const canStageReport = !!reportCard && !reportCard.readOnly && reportCard.capabilityRefs.includes("PATCH_CONTEXT")
+    && !reportCard.childContextOccurrenceIds.length && reportMonth === targetMonth
+    && model.editors.find(editor => editor.assetKey === "template:" + reportCard.templateKey)?.fields.some(field => field.key === "plannedDate");
+
+  function dismissForecastReport() {
+    setDismissedReport(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("date-proposee");
+    url.searchParams.delete("carte");
+    window.history.replaceState(null, "", url);
+  }
+
   const openedEditCard = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!initialEditCard || openedEditCard.current === initialEditCard) return;
@@ -1365,6 +1383,18 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
         canonicalRemainder={model.board.cockpit.plan.economicMonthEndRemainder} interactionImpact={interactionImpact} variant={!!comparison} details={openProjectionDetails}
         retry={previewStatus === "FAILED" && !busy ? retryPreview : undefined} /></div>}
       <div className={styles.toolbar}>
+        {offeredReport && <div className={styles.forecastExtra} data-forecast-report>
+          <span><strong>{offeredReport.label}</strong> · Report proposé au {plannedDayLabel(offeredReport.date)} {offeredReport.date.slice(0, 4)}</span>
+          {offeredReport.externalId ? <a className={styles.secondary}
+            href={"/mois-a-venir?" + new URLSearchParams({ month: targetMonth, report: offeredReport.externalId, "date-proposee": offeredReport.date })}>Vérifier et confirmer la date</a>
+            : canStageReport ? <button className={styles.secondary} type="button" disabled={busy || !!comparison || !!pendingApply || relationSession} onClick={() => {
+              if (stage({ kind: "EDIT_CONTEXT", contextOccurrenceId: offeredReport.id, values: { plannedDate: offeredReport.date } }))
+                dismissForecastReport();
+            }}>Reporter dans le brouillon</button>
+            : reportCard && <button className={styles.secondary} type="button" onClick={() => openInitialEditCard(offeredReport.id)}>Ouvrir la carte</button>}
+          {!offeredReport.externalId && reportMonth !== targetMonth && <span>Changement de mois à reprendre manuellement.</span>}
+          <button className={styles.textButton} type="button" onClick={dismissForecastReport}>Écarter la proposition</button>
+        </div>}
         {offeredExtra && <div className={styles.forecastExtra} data-forecast-extra>
           <span><strong>{forecastExtraLabels[offeredExtra.kind]}</strong> · {money(offeredExtra.amount)}</span>
           <button className={styles.secondary} type="button" disabled={busy || !!comparison || !!pendingApply || relationSession}

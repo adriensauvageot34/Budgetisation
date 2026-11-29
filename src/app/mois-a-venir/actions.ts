@@ -3,6 +3,10 @@ import { assertLegacyMonthInputsWrite } from "@/server/phase2/planner/cutover";
 import { createPlanRepository } from "@/server/phase2/planner/repository";
 import { assertRevisionEvidence } from "@/server/phase2/planner/revision-evidence";
 
+import { nextForecastMonth, type ForecastTrialResult } from "@/domain/phase2/forecast-trial";
+import { canMoveForecastExpense, monthCashPath, readForecastMoves } from "@/server/phase2/forecast-move";
+import { plannedLineGross } from "@/domain/phase2/planned-money";
+import { total } from "@/server/phase2/forecast-budget-presentation";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -231,6 +235,50 @@ async function decisionContext(targetMonth: string) {
   const effective=()=>simulation??=monthlyEffectiveSimulation(supabase,household.householdId,targetMonth,
     {forecast,monthInputs:stored.inputs,externalIntents:expenses,asOfDate:asOf});
   return { supabase, user, household, asOf, forecast, stored, expenses,effective };
+}
+
+/** Read-only comparison of dates on the same owners used by the forecast. */
+export async function previewForecastMoves(targetMonth: string, raw: unknown): Promise<ForecastTrialResult> {
+  const ctx = await decisionContext(targetMonth);
+  try {
+    const moves = readForecastMoves(raw, targetMonth, ctx.asOf);
+    const official = await ctx.effective();
+    const initial = official.evaluate();
+    const matched = new Set(initial.scenario.observationMatches.map(item => item.plannedExpenseId));
+    const replacements = moves.map(({ id, date }) => {
+      const row = official.expenses.find(item => item.id === id);
+      if (!row || !canMoveForecastExpense(row, ctx.asOf, matched.has(id))) throw new TypeError("FORECAST_MOVE_NOT_AVAILABLE");
+      official.assertIndependent(id);
+      return { ...row, targetMonth: date.slice(0, 7), plannedDate: date };
+    });
+    const ids = new Set(moves.map(move => move.id));
+    const variant = official.evaluate(official.inputs, [...official.expenses.filter(row => !ids.has(row.id)),
+      ...replacements.filter(row => row.targetMonth === targetMonth)]);
+    await official.assertCurrent();
+    const nextMonth = nextForecastMonth(targetMonth);
+    const shifted = replacements.filter(row => row.targetMonth === nextMonth);
+    const margin = (value: typeof initial) => value.economicKnown ? value.scenario.economicPlan?.narrative.final.central ?? null : null;
+    let next: Extract<ForecastTrialResult, {ok: true}>["next"] = null;
+    if (shifted.length) {
+      const moved = total(...shifted.flatMap(row => row.costItems.map(plannedLineGross)))!;
+      next = { month: nextMonth, moved, before: null, after: null };
+      try {
+        const receiving = await (await decisionContext(nextMonth)).effective();
+        const before = receiving.evaluate();
+        const after = receiving.evaluate(receiving.inputs, [...receiving.expenses, ...shifted]);
+        await receiving.assertCurrent();
+        next = { ...next, before: margin(before), after: margin(after) };
+      } catch (error) {
+        if (!(error instanceof TypeError) && !(error instanceof Error && error.message === "FORECAST_TARGET_MONTH_NOT_FUTURE")) throw error;
+        // The moved amount remains known when the other month's estimate cannot be derived.
+      }
+    }
+    return { ok: true, before: margin(initial), after: margin(variant),
+      cashBefore: monthCashPath(initial.scenario), cashAfter: monthCashPath(variant.scenario), next };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { ok: false, message: "Un achat ou le plan a changé. Vérifie sa date et son état dans Composer, puis relance l’essai." };
+  }
 }
 
 /** Explicit conservation only; consultation and simulation never write. */

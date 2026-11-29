@@ -1,3 +1,5 @@
+import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { canMoveForecastExpense } from "@/server/phase2/forecast-move";
 import { mobilitySummaries } from "@/server/phase2/planner/mobility-presentation";
 import { notFound, redirect } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
@@ -160,6 +162,11 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
       funding: projectExpenseFunding(card), placeLabel: placeLabel(card.context.place), participantLabels,
       childPlaceLabels: Object.values(card.context.childLocalPlaceRefs ?? {}).map(placeLabel).filter((label): label is string => !!label) } };
   });
+  const dateProposed = params["date-proposee"];
+  const report = cards.find(card => card.id === params.report && canMoveForecastExpense(card, today, !!card.observedMatch));
+  const initialInteraction = report && isForecastDate(dateProposed) && dateProposed >= today
+    && [targetMonth, nextForecastMonth(targetMonth)].includes(dateProposed.slice(0, 7))
+    ? { action: "REPORT" as const, id: report.id, plannedDate: dateProposed } : undefined;
   const control = monthControlSection(params.control) === null ? null : monthControlDestination(params.control as MonthControlSectionInput, typeof params.focus === "string" ? params.focus : null);
   const appliedControls = effective.revision ? appliedPlanRevisionControls(effective.revision) : undefined;
   const historicalEvidence = effective.revision?.projectionEvidence.projection;
@@ -175,7 +182,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     composerEnabled={composerEnabled} planOwnership={ownership} activePlan={effective.owner === "PLAN_V1"} activeRevisionId={effective.revision?.planRevisionId}
     draftRootCount={draft?.semanticState.contexts.filter(context => !context.parentContextOccurrenceId).length}
     initialSection={control?.section ?? null} initialFocus={control?.focus ?? null}
-    plannedExpenses={cards} today={today}
+    plannedExpenses={cards} today={today} initialInteraction={initialInteraction}
     persons={persons} places={options.places} vehicle={options.vehicle} prices={[...options.prices, ...(() => { const estimate = groceryBasketEstimate(forecast.predictionEvidence?.history.economicEntries ?? []); return estimate ? [estimate] : []; })()]} wallets={options.wallets}
     inputError={params.inputError === "1"} />;
 }

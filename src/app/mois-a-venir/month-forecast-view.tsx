@@ -7,7 +7,7 @@ import { MonthStory } from "./month-story";
 import type { PlannedExpenseCard } from "./planned-expenses-projection";
 import type { PlannedPlaceOption } from "@/domain/phase2/planned-places";
 import type { PlannedVehicleEstimate } from "@/server/phase2/planned-context";
-import { PlannedExpenseInteractions } from "./planned-expense-interactions";
+import { PlannedExpenseInteractions, type PlannedExpenseInteraction } from "./planned-expense-interactions";
 import { MonthSectionNav } from "./month-section-nav";
 import { MonthControlCenter, MonthControlLink } from "./month-control-center";
 import { AppliedMonthView } from "./applied-month-view";
@@ -27,13 +27,14 @@ type Props = { forecast: MonthForecastSnapshot; scenario: MonthScenario; stored:
   composerEnabled?: boolean; activePlan?: boolean; activeRevisionId?:string; planOwnership?: { categoryKeys: string[]; savingsIds: string[] };
   appliedProjection?: PlanProjectionV1; appliedSemanticState?: PlanSemanticStateV1; appliedControls?: readonly AppliedPlanControl[]; appliedMobility?: readonly ComposerMobilitySummary[]; activeRevisionNumber?: number;
   draftRootCount?: number;
+  initialInteraction?: PlannedExpenseInteraction;
   appliedEvidenceStatus?: "EXACT" | "CHANGED_AUTHORITIES" | "NOT_APPLICABLE"; historicalRemainder?: string | null; appliedComparison?: OfficialPlanComparisonV1;
   controlModel?: MonthControlCenterModel; initialSection?: MonthControlSection | null; initialFocus?: string | null;
   plannedExpenses: readonly PlannedExpenseCard[]; persons: readonly { personId: string; displayName: string }[];
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
     prices: readonly import("@/domain/phase2/planned-contract").PlannedPriceSuggestion[]; wallets: readonly import("@/domain/phase2/planned-contract").PlannedWalletOption[]; inputError: boolean; today: string };
 
-export function MonthForecastView({ forecast, scenario, stored, entry, plannedExpenses, persons, places, vehicle, prices, wallets, inputError, today, controlModel, initialSection, initialFocus, composerEnabled, activePlan, activeRevisionId, planOwnership, appliedProjection, appliedSemanticState, appliedControls, appliedMobility, activeRevisionNumber, appliedEvidenceStatus, historicalRemainder, appliedComparison, draftRootCount }: Props) {
+export function MonthForecastView({ forecast, scenario, stored, entry, plannedExpenses, persons, places, vehicle, prices, wallets, inputError, today, controlModel, initialSection, initialFocus, composerEnabled, activePlan, activeRevisionId, planOwnership, appliedProjection, appliedSemanticState, appliedControls, appliedMobility, activeRevisionNumber, appliedEvidenceStatus, historicalRemainder, appliedComparison, draftRootCount, initialInteraction }: Props) {
   const targetMonth = forecast.meta.targetMonth;
   const model = controlModel ?? projectMonthControlCenter({ forecast, inputs: stored.inputs, expenses: plannedExpenses, asOf: today });
   const composerHref = composerEnabled ? `/mois-a-venir/composer?month=${targetMonth}${isImportedRealizedMonth(targetMonth) ? "&view=edition" : ""}` : undefined;
@@ -41,7 +42,7 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
     comparison={appliedComparison} revision={activeRevisionNumber ?? 0} evidenceStatus={appliedEvidenceStatus} historicalRemainder={historicalRemainder} today={today} composerHref={composerHref}
     external={{ targetMonth, expectedPlanRevisionId: activeRevisionId, expenses: plannedExpenses, persons, places, vehicle, prices, wallets,
       funding: scenario.economicPlan?.plannedFunding, observationCandidates: scenario.economicPlan?.observationCandidates }} /> : undefined;
-  return <PlannedExpenseInteractions><MonthControlCenter key={targetMonth} model={model} initialSection={initialSection} initialFocus={initialFocus} inputError={inputError}
+  return <PlannedExpenseInteractions key={initialInteraction?.action === "REPORT" ? initialInteraction.id + initialInteraction.plannedDate : targetMonth} initial={initialInteraction}><MonthControlCenter key={targetMonth} model={model} initialSection={initialSection} initialFocus={initialFocus} inputError={inputError}
     composerHref={composerHref} planOwnership={planOwnership}>
     <div data-planned-page data-effective-owner={activePlan ? "PLAN_V1" : "DIRECT_V2"} className={`${material.page} ${styles.workspace}`}>
       <MonthNavigation targetMonth={targetMonth} />
