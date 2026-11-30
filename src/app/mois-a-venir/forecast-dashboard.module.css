@@ -203,9 +203,9 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
 .module[data-forecast-variant="plan"] .line { border-radius:8px; background:#fbf7fc; }
 .module[data-forecast-variant="plan"] .line[data-row-open] { background:#f2e6f9; }
 .module[data-forecast-variant="plan"] button.row > span { font-weight:730; }
-.module[data-forecast-variant="plan"] .row .statusSet { display:flex; flex-wrap:wrap; gap:3px 9px; padding-block-start:2px; }
-.module[data-forecast-variant="plan"] .row .statusSet b { white-space:nowrap; }
-.module[data-forecast-variant="plan"] .atom[data-density="1"] .row .statusSet { display:none; }
+.module[data-forecast-variant="plan"] :is(.row,.budgetRow) .statusSet { display:flex; flex-wrap:wrap; gap:3px 6px; padding-block-start:2px; }
+.module[data-forecast-variant="plan"] :is(.row,.budgetRow) .statusSet b { white-space:nowrap; }
+.module[data-forecast-variant="plan"] .atom[data-density="1"] :is(.row,.budgetRow) .statusSet { display:none; }
 .dateTrial { display:grid; gap:4px; padding:6px 0; }
 .dateTrial form { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
 .dateTrial input { background:#fffbff; border:1px solid #ddc5ef; border-radius:6px; padding:3px 5px; }
@@ -338,9 +338,9 @@ button.budgetRow:hover { background: #f2e6f9; }
   .budgetLabel svg { transition: none; }
 }
 
-.module[data-forecast-variant="plan"] .row .statusSet { margin-top:2px; }
-.module[data-forecast-variant="plan"] .row .statusSet > span { padding:1px 4px; border-radius:4px; background:color-mix(in srgb,var(--status-dot) 10%,transparent); }
-.module[data-forecast-variant="plan"] .row .statusSet > span::before { flex:none; }
+.module[data-forecast-variant="plan"] :is(.row,.budgetRow) .statusSet { margin-top:2px; }
+.module[data-forecast-variant="plan"] :is(.row,.budgetRow) .statusSet > span { padding:1px 4px; border-radius:4px; background:color-mix(in srgb,var(--status-dot) 10%,transparent); }
+.module[data-forecast-variant="plan"] :is(.row,.budgetRow) .statusSet > span::before { flex:none; }
 
 .timelineMarker { position:absolute; top:10px; z-index:3; translate:-50% -50%; width:14px; height:14px; border-radius:50%; }
 .timelineMarker[data-role="current"] { border:2px solid #654780; box-shadow:0 0 0 2px #fff8ff; }
