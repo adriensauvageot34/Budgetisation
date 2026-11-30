@@ -1,12 +1,14 @@
 import "server-only";
 import Big from "big.js";
+import type { ForecastBudgetStep, ForecastEdits } from "@/domain/phase2/forecast-trial";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import type { MonthEconomicPlan, MonthScenario } from "./month-scenario";
 import type { MonthReferencePlan } from "./month-reference";
 
 export const essentialStageKeys = ["groceries", "tobacco-vape"] as const;
-export const forecastStages = ["resources", "fixed", ...essentialStageKeys, "essential", "savings", "optional", "projects", "margin"] as const;
+const budgetSteps = ["resources", "fixed", ...essentialStageKeys, "essential", "optional", "projects", "savings"] as const;
+const forecastStages = [...budgetSteps, "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
 type Amounts = Record<ForecastStage, string | null>;
 export type ForecastEvidence = { paid?: string | null; planned?: string | null; pending?: string | null; due?: string | null; estimated?: string | null };
@@ -118,19 +120,20 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   };
 }
 
-/** Draw only balances supported by the underlying amounts. */
-export function budgetStagePositions(amounts: Amounts) {
-  const partial = amounts.resources === null || amounts.margin === null;
-  let remainder: string | null = "0.00";
-  return forecastStages.map(id => {
-    const amount = amounts[id];
-    if (partial && (id === "resources" || id === "margin")) return { id, amount, span: undefined };
-    // An unavailable subcategory has no mark. The remaining provision still accounts for the known aggregate.
-    if (amount === null && essentialStageKeys.some(key => key === id)) return { id, amount, span: undefined };
-    const endpoint = id === "resources" || id === "margin";
-    const start = endpoint ? "0.00" : remainder;
-    const end = endpoint ? amount : difference(remainder, amount);
-    if (!partial || end !== null) remainder = end;
-    return { id, amount, span: start === null || end === null ? undefined : { start: Number(start), end: Number(end) } };
+/** Read the same monthly provisions used in the projection, in spending order. */
+export function forecastBudgetReading(amounts: Amounts, edits: ForecastEdits = {}) {
+  const { projects, savings } = amounts;
+  const costs = { ...amounts, projects: total(projects, edits.purchase ?? "0.00"),
+    savings: total(savings, edits.savings ?? "0.00") };
+  let remaining = costs.resources;
+  return budgetSteps.map((id): ForecastBudgetStep & { id: typeof id } => {
+    const amount = costs[id];
+    // If a named subcategory is unavailable, its cost stays in the essential aggregate.
+    // The intermediate remainder is unknown until that aggregate has been deducted.
+    if (amount === null && essentialStageKeys.some(key => key === id))
+      return { id, amount, remaining: null };
+    if (id !== "resources") remaining = difference(remaining, amount);
+    const incompleteEssential = id === "tobacco-vape" && costs.groceries === null;
+    return { id, amount, remaining: incompleteEssential ? null : remaining };
   });
 }

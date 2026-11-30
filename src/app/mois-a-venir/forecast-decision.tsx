@@ -140,9 +140,8 @@ function OutcomeRange({ value, range }: { value: string; range: ForecastBudgetRa
   </figure>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, salary, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
+export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
-  salary?: { total: string | null; fixed: string | null; afterFixed: string | null };
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -152,7 +151,7 @@ export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remainin
   const value = result ? result.after : margin;
   const displayedCash = result?.cashAfter ?? cash;
   const displayedRange = result ? result.rangeAfter ?? null : range;
-  const window = result ? result.remainingAfter : remaining;
+  const window = remaining && (result ? result.remainingAfter : remaining);
   const displayedBankEnd = result ? displayedCash.missing.length ? null : displayedCash.points.at(-1)?.amount ?? displayedCash.opening : bankEnd;
   const last = new Date(Date.parse(nextForecastMonth(month) + "-01") - 86400000).toISOString().slice(0, 10);
   const shortfall = value !== null && Number(value) < 0;
@@ -169,20 +168,11 @@ export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remainin
     : unpriced > 0 ? "Des achats prévus restent à chiffrer."
     : displayedRange && Number(displayedRange[0]) <= 0 ? "Le scénario coûteux absorbe la marge."
     : "Vérifie l’effet du montant sur le mois.";
-  const fixedShare = Number(salary?.total) > 0 && salary?.fixed !== null ? Number(salary?.fixed) / Number(salary?.total) : null;
-  return <div className={styles.diagnosis} data-forecast-diagnosis data-window={!!(window || salary) || undefined}
+  return <div className={styles.diagnosis} data-forecast-diagnosis data-window={!!window || undefined}
     data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
     <div className={styles.diagnosisReadouts} aria-live="polite">
       <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
-      {salary ? <div className={styles.remainingReadout} data-forecast-salaries>
-        <span>Salaires du mois</span>
-        <strong>{salary.total === null ? "À confirmer" : money(salary.total)}</strong>
-        {fixedShare !== null && salary.fixed !== null && <div className={styles.salaryTrack} aria-hidden="true">
-          <i style={{ inlineSize: Math.min(100, fixedShare * 100) + "%" }} />
-        </div>}
-        {salary.fixed !== null && <small>Charges fixes · <b>{money(salary.fixed)}</b>{fixedShare === null ? "" : " · " + Math.round(fixedShare * 100) + " %"}</small>}
-        {salary.afterFixed !== null && <small>Après les charges fixes · <b>{euros.format(Number(salary.afterFixed))}</b></small>}
-      </div> : window && <div className={styles.remainingReadout} data-forecast-remaining>
+      {window && <div className={styles.remainingReadout} data-forecast-remaining>
         <span><CalendarDays size={15} aria-hidden />Au budget d’ici au <time dateTime={last}>{labelDate(last)}</time></span>
         <dl>
           <div data-flow="in"><dt><ArrowDownLeft size={13} aria-hidden />Entrées attendues</dt><dd>{signedEuros.format(Number(window.income))}</dd></div>

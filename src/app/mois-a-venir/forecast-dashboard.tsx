@@ -3,11 +3,12 @@
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarArrowUp, ChevronDown, CircleMinus, CirclePlus, Clock3 } from "lucide-react";
 import type { ForecastEvidence } from "@/server/phase2/forecast-budget-presentation";
+import type { ForecastBudgetStep } from "@/domain/phase2/forecast-trial";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { usePlannedExpenseInteractions } from "./planned-expense-interactions";
-import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, type ForecastTrialAction } from "./forecast-decision";
+import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, useForecastTrialResult, type ForecastTrialAction } from "./forecast-decision";
 import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-connections";
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastFocus } from "./forecast-links";
@@ -23,6 +24,7 @@ export type ForecastRow = {
   date?: string | null;
   evidence?: ForecastEvidence;
   evidenceTotal?: string | null;
+  budget?: ForecastBudgetStep;
   illustration?: ClayIconName;
   choice?: { group: keyof typeof choiceGroups; action: string; state?: "estimated" | "protected" | "unknown" | "available" };
   detail?: ReactNode;
@@ -33,7 +35,7 @@ export type ForecastModule = {
   title: string;
   anchor?: string;
   variant?: "plan" | "attention" | "timeline";
-  icon: "expenses" | "events" | "overview" | "categories" | "groceries";
+  icon: ClayIconName;
   value?: string;
   note?: string;
   rows: readonly ForecastRow[];
@@ -88,6 +90,19 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     if (selection) {
       const detail = detailFocus.current;
       (detail?.querySelector<HTMLInputElement>("[data-forecast-extra-input]") ?? detail)?.focus({ preventScroll: true });
+      const column = detail?.closest<HTMLElement>("[data-forecast-column]");
+      const line = detail?.parentElement;
+      if (column && line && matchMedia(desktop).matches) {
+        const frame = requestAnimationFrame(() => {
+          const viewport = column.getBoundingClientRect();
+          const card = line.getBoundingClientRect();
+          const above = card.top - viewport.top;
+          const below = card.bottom - viewport.bottom;
+          if (above < 0) column.scrollTop += above;
+          else if (below > 0) column.scrollTop += Math.min(above, below);
+        });
+        return () => cancelAnimationFrame(frame);
+      }
     } else if (returnTo.current) {
       returnTo.current.focus({ preventScroll: true });
       returnTo.current = null;
@@ -109,6 +124,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
       <div className={styles.detailBody} data-forecast-detail>
         {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
+        {row.budget && <ForecastBudgetTrialNote step={row.budget} />}
         <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
       </div>
     </section>;
@@ -129,7 +145,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     const StatusIcon = module.id === "verification" && row.detail ? Clock3
       : module.id === "changes" && row.value?.startsWith("+") ? ArrowUpRight
       : module.id === "changes" && (row.value?.startsWith("-") || row.value?.startsWith("−")) ? ArrowDownRight : undefined;
-    const trigger = row.choice ? <>
+    const trigger = row.budget ? <ForecastBudgetEntry row={row} step={row.budget} open={open} /> : row.choice ? <>
       <span className={styles.choiceLabel}>
         {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
         <span>{row.label}</span>
@@ -146,10 +162,10 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {row.value && <strong>{row.value}</strong>}
       {row.detail && <ChevronDown aria-hidden size={14} />}
     </>;
-    const triggerClass = row.choice ? styles.choiceTile : styles.row;
+    const triggerClass = row.budget ? styles.budgetRow : row.choice ? styles.choiceTile : styles.row;
     return <DensityAtom key={row.id} name={row.id} minimum={1}
       priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
-      <div className={styles.line} id={row.anchor} data-choice-state={row.choice?.state}
+      <div className={styles.line} id={row.anchor} data-choice-state={row.choice?.state} data-budget-step={row.budget?.id}
         data-row-open={open || undefined} data-row-icon={StatusIcon || row.illustration ? "" : undefined}>
         {row.detail ? <button type="button" id={triggerId} className={triggerClass} aria-expanded={open} aria-controls={open ? detailId : undefined}
           onClick={event => toggle(module.id, row, event.currentTarget)}>{trigger}</button> : <div className={triggerClass}>{trigger}</div>}
@@ -167,19 +183,20 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     {header && <div className={styles.header}>{header}</div>}
     <div className={styles.grid} data-modulation={columns[1].some(module => module.id === "modulation") || undefined}
       data-focus-side={selection && (columns[0].some(module => module.id === selection.module) ? "left" : "right")}>
-      {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column>
+      {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column data-budget-reading={index === 0 || undefined}>
         {modules.map(module => {
           const active = selection?.module === module.id;
           return <section key={module.id} className={styles.module} data-forecast-variant={module.variant} style={{ "--forecast-transition": "forecast-" + module.id } as CSSProperties} data-forecast-module={module.id} data-adaptive-region
             id={module.anchor} data-adaptive-active={active || undefined} aria-labelledby={detailId + "-" + module.id}>
             <div className={styles.flow} data-adaptive-flow>
               <DensityAtom key="heading" name="heading" minimum={1} priority={75} className={styles.atom} motionClassName={styles.atomBody}>
-                <div className={styles.moduleHeading}>
+                <div className={module.id === "funding" ? styles.readingHeading : styles.moduleHeading}>
                   <h2 className={styles.title} id={detailId + "-" + module.id}>
                     <ClayIcon name={module.icon} size={32} />
                     {module.title}
                   </h2>
                   {module.value && <strong className={styles.total}>{module.value}</strong>}
+                  {module.id === "funding" && <><span>Au budget</span><span>Reste après ce poste</span></>}
                 </div>
                 {module.note && <p className={styles.note}>{module.note}</p>}
               </DensityAtom>
@@ -206,6 +223,40 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       </div>)}
     </div>
   </div></ForecastConnectionData.Provider></ForecastDates.Provider></ForecastTrials></ForecastOpenRow.Provider></ForecastLayoutMotion.Provider>;
+}
+
+function ForecastBudgetEntry({ row, step, open }: { row: ForecastRow; step: ForecastBudgetStep; open: boolean }) {
+  const trial = useForecastTrialResult();
+  const projected = trial?.budgetAfter?.find(item => item.id === step.id) ?? step;
+  const source = step.id === "resources";
+  return <>
+    <span className={styles.budgetPost}>
+      {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
+      <span>
+        <span className={styles.budgetLabel}>{row.label}{row.detail && <ChevronDown size={12} aria-hidden />}</span>
+        {row.note && <small>{row.note}</small>}
+        {!open && row.evidence && projected.amount === step.amount &&
+          <ForecastStatuses evidence={row.evidence} compact labelsOnly />}
+      </span>
+    </span>
+    <strong className={styles.budgetCost}>
+      {projected.amount === null ? "À confirmer" : budgetMoney.format(source ? Number(projected.amount) : -Number(projected.amount) || 0)}
+    </strong>
+    <span className={styles.budgetLeft} data-shortfall={Number(projected.remaining) < 0 || undefined}>
+      {source ? <span>Départ</span> : <>
+        <span className="sr-only">Reste après ce poste </span>
+        <strong>{projected.remaining === null ? "—" : statusMoney.format(Number(projected.remaining))}</strong>
+        {projected.remaining === null && <span className="sr-only">À confirmer</span>}
+      </>}
+    </span>
+  </>;
+}
+
+function ForecastBudgetTrialNote({ step }: { step: ForecastBudgetStep }) {
+  const trial = useForecastTrialResult();
+  const projected = trial?.budgetAfter?.find(item => item.id === step.id);
+  return projected && projected.amount !== step.amount
+    ? <p className={styles.note}>Détail du poste avant l’essai</p> : null;
 }
 
 function ForecastTimeline({ calendar, selectedDate, proposedDate }: { calendar: NonNullable<ForecastModule["calendar"]>; selectedDate?: string | null; proposedDate?: string }) {
@@ -257,8 +308,11 @@ const forecastStatusLabels = {
   estimated: ["Encore estimé", "Estimé"],
 } as const;
 const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const budgetMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2, signDisplay: "exceptZero" });
 
-export function ForecastStatuses({ evidence, compact = false, showZero = false, displayedTotal }: { evidence: ForecastEvidence; compact?: boolean; showZero?: boolean; displayedTotal?: string | null }) {
+export function ForecastStatuses({ evidence, compact = false, showZero = false, displayedTotal, labelsOnly = false }: {
+  evidence: ForecastEvidence; compact?: boolean; showZero?: boolean; displayedTotal?: string | null; labelsOnly?: boolean;
+}) {
   const shown = (Object.keys(forecastStatusLabels) as (keyof ForecastEvidence)[]).filter(key => {
     const amount = evidence[key];
     return amount != null && (showZero || Number(amount) !== 0);
@@ -267,7 +321,7 @@ export function ForecastStatuses({ evidence, compact = false, showZero = false, 
   return <span className={styles.statusSet} data-status-compact={compact || undefined}>
     {shown.map(key => <span key={key} data-forecast-status={key}>
       <span title={forecastStatusLabels[key][0]}>{forecastStatusLabels[key][compact ? 1 : 0]}</span>
-      {!(compact && shown.length === 1 && displayedTotal != null && Number(evidence[key]) === Number(displayedTotal))
+      {!labelsOnly && !(compact && shown.length === 1 && displayedTotal != null && Number(evidence[key]) === Number(displayedTotal))
         && <b>{statusMoney.format(Number(evidence[key]))}</b>}
     </span>)}
   </span>;
