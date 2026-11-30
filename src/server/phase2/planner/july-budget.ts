@@ -1,6 +1,8 @@
 import "server-only";
 import Big from "big.js";
-import type { ForecastBudgetWindow, ForecastMove } from "@/domain/phase2/forecast-trial";
+import type { ForecastBudgetWindow, ForecastMove, ForecastReduction } from "@/domain/phase2/forecast-trial";
+import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
+import { forecastReductionFits } from "../forecast-adjustments";
 import { forecastCashPath } from "../forecast-cash-path";
 import { componentId } from "@/domain/phase2/planner/identity";
 import type { MonthComposerReadModel } from "@/domain/phase2/planner/composer-contract";
@@ -111,7 +113,7 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
   });
 }
 
-export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null, moves: readonly ForecastMove[] = []) {
+export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
   const confirmed = expenseLines(board, "confirmed");
   const pending = expenseLines(board, "pending");
   const original = draftExpenses(source, board, model);
@@ -160,8 +162,17 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
       ?? (definition.key === "fuel" && fuelReference ? range(key => aboveZero(new Big(fuelReference[key]).minus(recorded))) : null);
     // The remaining habit excludes the confirmed transactions. The compatible part of Composer consumes this allowance.
     const remainingBeforeCards = estimate ? range(key => aboveZero(new Big(estimate[key]).minus(reserved))) : null;
-    const balance = remainingBeforeCards ? range(key => aboveZero(new Big(remainingBeforeCards[key]).minus(habitual))) : null;
-    const covered = remainingBeforeCards && balance ? new Big(remainingBeforeCards.central).minus(balance.central).toFixed(2) : "0.00";
+    const prior = remainingBeforeCards ? range(key => aboveZero(new Big(remainingBeforeCards[key]).minus(habitual))) : null;
+    const reduction = reductions.find(row => row.key === definition.key);
+    if (reduction && (!prior || categoryDecisionCapabilities(definition.key)?.adjustability !== "ADJUSTABLE" || !forecastReductionFits(reduction, prior.central)))
+      throw new TypeError("FORECAST_REDUCTION_UNAVAILABLE");
+    const balance = prior && reduction ? range(key => {
+      const available = new Big(prior[key]);
+      const reduced = available.minus(reduction.amount);
+      const keep = new Big(reduction.keep ?? 0);
+      return available.lt(keep) ? available : reduced.lt(keep) ? keep : reduced;
+    }) : prior;
+    const covered = remainingBeforeCards && prior ? new Big(remainingBeforeCards.central).minus(prior.central).toFixed(2) : "0.00";
     const additional = new Big(priced).minus(covered).toFixed(2);
     const total = range(key => new Big(recorded).plus(reserved).plus(priced).plus(balance?.[key] ?? "0"));
     const habitualRange = definition.key === "fuel" ? fuelReference : references.get(definition.key);
@@ -169,6 +180,7 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
       unpriced: intentions.filter(line => line.amount === null).length,
       partialEstimate: definition.key === "fuel" && !!fuelReference && certifiedFuelMonths.length < 3 };
   });
+  if (reductions.some(reduction => !rows.some(row => row.key === reduction.key))) throw new TypeError("FORECAST_REDUCTION_UNAVAILABLE");
 
   const fixed = confirmed.filter(line => line.category === "fixed"), upcoming = planned.filter(line => line.category === "fixed");
   const fixedConfirmed = sum(fixed.map(item => item.amount)), fixedPlanned = sum(upcoming.map(item => item.amount));

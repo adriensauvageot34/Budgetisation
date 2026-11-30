@@ -23,6 +23,7 @@ import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contr
 import { deriveChoiceScenario, simulateMonthChoice, monthChoiceDigest } from "@/server/phase2/month-choices";
 import { monthlyEffectiveSimulation } from "@/server/phase2/planner/monthly-simulation-runtime";
 import { effectiveChoiceContext } from "@/server/phase2/planner/effective-simulation";
+import { afterForecastAddition, applyForecastReductions, readForecastEdits, withUndatedForecastEdits } from "@/server/phase2/forecast-adjustments";
 import { projectMonthControlWorkbench } from "@/server/phase2/month-control-center";
 import type { MonthChoice } from "@/domain/phase2/month-choice-contract";
 import { makeForecastCheckpoint, insertForecastCheckpoint } from "@/server/phase2/forecast-memory";
@@ -238,10 +239,11 @@ async function decisionContext(targetMonth: string) {
 }
 
 /** Read-only comparison of dates on the same owners used by the forecast. */
-export async function previewForecastMoves(targetMonth: string, raw: unknown): Promise<ForecastTrialResult> {
+export async function previewForecastMoves(targetMonth: string, raw: unknown, rawEdits?: unknown): Promise<ForecastTrialResult> {
   const ctx = await decisionContext(targetMonth);
   try {
-    const moves = readForecastMoves(raw, targetMonth, ctx.asOf);
+    const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, targetMonth, ctx.asOf);
+    const edits = readForecastEdits(rawEdits);
     const official = await ctx.effective();
     const initial = official.evaluate();
     const matched = new Set(initial.scenario.observationMatches.map(item => item.plannedExpenseId));
@@ -252,8 +254,14 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown): P
       return { ...row, targetMonth: date.slice(0, 7), plannedDate: date };
     });
     const ids = new Set(moves.map(move => move.id));
-    const variant = official.evaluate(official.inputs, [...official.expenses.filter(row => !ids.has(row.id)),
-      ...replacements.filter(row => row.targetMonth === targetMonth)]);
+    const expenses = [...official.expenses.filter(row => !ids.has(row.id)), ...replacements.filter(row => row.targetMonth === targetMonth)];
+    const choice = effectiveChoiceContext(official);
+    const inputs = applyForecastReductions({ ...choice, expenses, effective: choice.effective && { ...choice.effective, derive: inputs => {
+      const projection = official.evaluate(inputs, expenses);
+      if (!projection.economicKnown) throw new TypeError("PLANNED_EFFECTIVE_PROJECTION_UNKNOWN");
+      return projection.scenario;
+    } } }, edits.reductions ?? []);
+    const variant = official.evaluate(inputs, expenses);
     await official.assertCurrent();
     const nextMonth = nextForecastMonth(targetMonth);
     const shifted = replacements.filter(row => row.targetMonth === nextMonth);
@@ -274,12 +282,12 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown): P
       }
     }
     const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
-    return { ok: true, before: margin(initial), after: margin(variant),
-      rangeAfter: final ? [final.highConsumption, final.lowConsumption] : undefined,
-      cashBefore: monthCashPath(initial.scenario), cashAfter: monthCashPath(variant.scenario), next };
+    return { ok: true, before: margin(initial), after: afterForecastAddition(margin(variant), edits),
+      rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
+      cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits), next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    return { ok: false, message: "Un achat ou le plan a changé. Vérifie sa date et son état dans Composer, puis relance l’essai." };
+    return { ok: false, message: "Cet ajustement dépasse le reste estimé, ou le programme a changé. Vérifie les montants et les dates." };
   }
 }
 

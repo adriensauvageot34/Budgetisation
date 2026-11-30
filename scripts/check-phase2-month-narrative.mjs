@@ -240,14 +240,15 @@ assert.equal(partialStages[0].span, undefined);
 assert.equal(partialStages[1].span.end, -Number(budget.amounts.fixed));
 assert.equal(partialStages.at(-1).span, undefined);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Autre quotidien indispensable","Courses alimentaires","Tabac et vape", "Activités et habitudes facultatives", "Cagnottes réservées", "Achats et sorties prévus"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Autre quotidien indispensable", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "À couvrir", "À moduler", "Tester une réservation de cagnotte"]) assert(html.includes(title), title);
+assert(html.indexOf("Achats en plus") < html.indexOf("Budget prévu en fin de mois"));
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
 assert.equal(partial.economicPlan,null);
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes","Autre quotidien indispensable","Courses alimentaires","Tabac et vape","Activités et habitudes facultatives","Brouillon Composer","Ressources à confirmer"])
+for(const title of ["Ressources du mois","Charges fixes","Autre quotidien indispensable","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Ressources à confirmer"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
 assert.match(partialHtml,/Marge à confirmer/);
@@ -263,6 +264,23 @@ assert.equal(dated.firstShortfall.date, "2026-10-28");
 assert.equal(dated.points.at(-1).amount, "50.00");
 assert.equal(forecastCashPath("100", [{ date: debit.date, amount: "650", label: "Rentrée" }, debit], []).lowest.amount, "-600.00");
 assert.equal(forecastCashPath(null, [debit], ["Solde inconnu"]).lowest, null);
+const { afterForecastAddition, applyForecastReductions, forecastAdjustableRemainder, forecastReductionFits, readForecastEdits, withUndatedForecastEdits } = require("../src/server/phase2/forecast-adjustments.ts");
+const edits = readForecastEdits({ purchase: "80", savings: "40,50", reductions: [{ key: "groceries", amount: "20", keep: "40" }] });
+assert.equal(afterForecastAddition("200.00", edits), "79.50");
+assert.equal(afterForecastAddition(null, edits), null);
+assert.equal(forecastReductionFits(edits.reductions[0], "59.99"), false);
+assert.equal(forecastReductionFits(edits.reductions[0], "60.00"), true);
+assert.throws(() => readForecastEdits({ reductions: [{ key: "groceries", amount: "10" }] }), TypeError);
+assert.throws(() => readForecastEdits({ savings: "-1" }), TypeError);
+assert(withUndatedForecastEdits(dated, edits).missing.length > 0);
+assert.equal(forecastAdjustableRemainder({ pendingExpectedEconomic: { central: "12" }, remainingForecastEconomic: { central: "150" } }), null);
+const groceryForecast = sampleScenario.economicPlan.narrative.prediction.essential.find(category => category.key === "groceries");
+if (Number(forecastAdjustableRemainder(groceryForecast)) > 10) {
+  const changed = applyForecastReductions({ forecast: live, inputs, asOf: "2026-10-01", expenses: [] }, [
+    { key: "groceries", amount: "10", keep: "1" },
+  ]);
+  assert.equal(Number(changed.decision.assumptions.groceries.amount), Number(groceryForecast.remainingForecastEconomic.central) - 10);
+}
 const { julyBudgetWindow } = require("../src/server/phase2/planner/july-budget.ts");
 const { ForecastDiagnosis } = require("../src/app/mois-a-venir/forecast-decision.tsx");
 const window = julyBudgetWindow({

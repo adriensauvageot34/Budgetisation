@@ -1,5 +1,5 @@
 import "server-only";
-import type { ForecastMove } from "@/domain/phase2/forecast-trial";
+import type { ForecastMove, ForecastReduction } from "@/domain/phase2/forecast-trial";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { plannerDigest } from "@/domain/phase2/planner/json";
 import { JULY_COMPOSER_MONTH, JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
@@ -30,7 +30,7 @@ async function savedJulyComposer() {
     householdId, JULY_COMPOSER_MONTH, draft.semanticState);
 }
 
-export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = []) {
+export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
   if (!context.household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const { householdId, timezone } = context.household;
   const useSavedDraft = plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
@@ -50,10 +50,10 @@ export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseC
       bank: evidence.bankObservations ?? [], intervals: evidence.bankCoverageIntervals,
     });
     const baseline = readJulyBudget(source, board, evidence, draft);
-    return { board, budget: moves.length ? readJulyBudget(source, board, evidence, draft, moves) : baseline,
+    return { board, budget: moves.length || reductions.length ? readJulyBudget(source, board, evidence, draft, moves, reductions) : baseline,
       baseline, pilot: julyPilotForecast(board, balance?.amount ?? null) };
   };
-  if (moves.length) return read();
+  if (moves.length || reductions.length) return read();
   return cache.read(`july-planning:${JULY_PILOT_DATE}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),

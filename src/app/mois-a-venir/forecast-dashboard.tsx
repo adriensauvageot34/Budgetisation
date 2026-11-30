@@ -124,7 +124,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     }
   }}>
     {header && <div className={styles.header}>{header}</div>}
-    <div className={styles.grid} data-focus-side={selection && (columns[0].some(module => module.id === selection.module) ? "left" : "right")}>
+    <div className={styles.grid} data-modulation={columns[1].some(module => module.id === "modulation") || undefined}
+      data-focus-side={selection && (columns[0].some(module => module.id === selection.module) ? "left" : "right")}>
       {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column>
         {modules.map(module => {
           const active = selection?.module === module.id;

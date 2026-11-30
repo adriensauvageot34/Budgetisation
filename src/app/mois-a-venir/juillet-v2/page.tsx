@@ -17,10 +17,12 @@ import { monthLabel } from "../composer/display";
 import { detailedRealizedCards } from "../composer/realized-card-view";
 import { composerCalendarHref, novemberForecastSimulationHref, novemberForecastSimulationLabel } from "../month-entry";
 import { JulyEditLink } from "../composer/july-edit-link";
-import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, ForecastTryPurchase, forecastMoney } from "../forecast-budget";
+import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, forecastMoney } from "../forecast-budget";
+import { forecastModulation } from "../forecast-modulation";
 import { ForecastBreakdown } from "../forecast-breakdown";
 import { ForecastPost, ForecastPostOperations } from "../forecast-post";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule } from "../forecast-dashboard";
+import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
 import { ForecastDateTrial } from "../forecast-decision";
 import { previewJulyMoves } from "./trial";
 import styles from "../forecast-dashboard.module.css";
@@ -60,6 +62,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
       datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} remaining={julyBudgetWindow(budget)}
+        salaries={total(...budget.receipts.filter(item => item.category?.includes("Salaire")).map(item => item.amount))}
         nextAction={pendingCards.length ? { id: "pending", label: "Vérifier les dépenses réservées" }
           : { id: "projects", label: "Comparer les achats et sorties prévus" }}
         warning={budget.hasSavedDraft ? "Cartes du brouillon Composer incluses" : undefined}
@@ -130,6 +133,34 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
   const decision = julyDecision(budget, unpricedCards);
+  const plannedCards = budget.plannedCalendar.map(item => {
+    const owner = item.id.slice(0, item.id.lastIndexOf(":"));
+    const lines = budget.planned.filter(line => line.owner === owner);
+    const canMove = item.amount !== null && new Set(lines.map(line => line.date)).size === 1
+      && lines.every(line => line.amount !== null && line.category !== "fixed");
+    const origin = forecastFocusHref(JULY_COMPOSER_MONTH, { row: "projects", item: canMove ? owner : item.id });
+    const edit = composerEnabled ? returnToForecast(JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner), origin) : undefined;
+    const leisure = /\b(kayak|cinéma|bowling|spectacle|festival|concert|parc d.attractions)\b/iu.test(item.label);
+    const optional = canMove && lines.every(line => line.category === "household-restaurants" || line.category === "other" && leisure);
+    return { id: canMove ? owner : item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount),
+      date: item.date, category: item.category, optional,
+      note: day(item.date) + " · Prévu",
+      detail: <>
+        <ForecastTiming id={owner} date={item.date} dateKind="card" origin={origin} item={owner} />
+        {canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
+          cutoff="2026-07-16" date={item.date} composerHref={edit} /> : <p>Vérifie les montants et les dates de cette carte.</p>}
+        {edit && <Link href={edit} prefetch={false}>Ouvrir cette carte dans Édition</Link>}
+      </> };
+  });
+  const adjustable = (essential: boolean) => budget.rows.filter(row => row.essential === essential
+    && categoryDecisionCapabilities(row.key)?.adjustability === "ADJUSTABLE")
+    .map(row => ({ key: row.key, label: row.label, available: row.balance?.central ?? null }));
+  const modulation = forecastModulation({
+    daily: adjustable(true), optional: adjustable(false), activities: plannedCards.filter(card => card.optional),
+    optionalDetails: <ForecastBreakdown rows={expenseRows(false)} />,
+    groceryCard: plannedCards.find(card => card.category === "groceries")?.id,
+    purchaseHref: composerEnabled ? JULY_COMPOSER_EDIT_HREF : undefined,
+  });
   const left = budgetModules(journey, decision, {
     resources: forecastMoney(budget.confirmedIncome) + " encaissés · " + forecastMoney(budget.plannedIncome) + " attendus",
     essential: "Carburant et autres postes indispensables",
@@ -157,35 +188,17 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       {budget.mobilityUsage && <p>Trajets de travail de Manon · {forecastMoney(budget.mobilityUsage.low)} à {forecastMoney(budget.mobilityUsage.high)} d’essence consommée. Les pleins figurent dans leur propre enveloppe.</p>}
     </>,
     savings: <p>Aucune réservation de cagnotte dans la simulation de juillet.</p>,
-    optional: <ForecastBreakdown rows={expenseRows(false)} />,
     projects: <><ForecastFacts rows={[[ "Couvert par les enveloppes", forecastMoney(total(...budget.rows.map(row => row.covered))) ],
       [ "Supplément sur le mois", forecastMoney(journey.amounts.projects) ]]} />
-      <ForecastBreakdown useFocus rows={budget.plannedCalendar.filter(item => item.category !== "fixed").map(item => {
-        const owner = item.id.slice(0, item.id.lastIndexOf(":"));
-        const lines = budget.planned.filter(line => line.owner === owner);
-        const canMove = item.amount !== null && new Set(lines.map(line => line.date)).size === 1
-          && lines.every(line => line.amount !== null && line.category !== "fixed");
-        const origin = forecastFocusHref(JULY_COMPOSER_MONTH, { row: "projects", item: canMove ? owner : item.id });
-        const edit = composerEnabled ? returnToForecast(JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner), origin) : undefined;
-        return { id: canMove ? owner : item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount),
-          note: day(item.date) + " · Prévu",
-          detail: <>
-            <ForecastTiming id={owner} date={item.date} dateKind="card" origin={origin} item={owner} />
-            {canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
-              cutoff="2026-07-16" date={item.date} composerHref={edit} />
-              : <p>Vérifie les montants et les dates de cette carte.</p>}
-            {edit && <Link href={edit} prefetch={false}>Ouvrir cette carte dans Édition</Link>}
-          </> };
-      })} />
+      <ForecastBreakdown useFocus rows={plannedCards} />
       {composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
-    margin: <ForecastTryPurchase journey={journey} decision={decision} composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF : undefined} />,
   }, {
     groceries: budget.rows.find(row => row.key === "groceries")?.total.central ?? null,
     "tobacco-vape": budget.rows.find(row => row.key === "tobacco-vape")?.total.central ?? null,
     essential: total(...budget.rows.filter(row => row.essential && !essentialStageKeys.some(key => row.key === key)).map(row => row.total.central)),
     optional: julyEvidence(budget.rows.filter(row => !row.essential)).estimated,
-  });
+  }, true);
 
   const evidenceRows = [
     ...(pendingCards.length ? [{ id: "pending", label: "Cartes passées à vérifier", value: String(pendingCards.length),
@@ -205,6 +218,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   }).sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2);
   const dates = julyDates(budget);
   return [left, [
+    modulation,
     { id: "verification", title: "À vérifier", icon: "events", variant: "attention",
       rows: evidenceRows.length ? evidenceRows : [{ id: "clear", label: "Aucun paiement signalé" }] },
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",
