@@ -220,7 +220,8 @@ assert.equal(fixedOnly.commitments.pending, "0.00", "Fixed debits stay out of Co
 assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to verify");
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
 assert.match(html, /Autres dépenses et réservations/);
-assert.match(html, /Budget prévu en fin de mois/);
+assert.match(html, /data-forecast-toolbar/);
+assert.match(html, /Fin de mois/);
 assert.match(html, /data-forecast-account/);
 assert.match(html, /Reste après ce poste/);
 const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
@@ -246,13 +247,13 @@ assert.equal(experiment.find(stage => stage.id === "optional").remaining, stages
 assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
 assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Voiture", "Dépenses liées au travail", "Dépenses plaisir", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Dépenses plaisir", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
 const emptyResiduals = stages.filter(stage => ["essential", "optional"].includes(stage.id) && stage.amount === "0.00").map(stage => stage.id);
 assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.filter(stage => !emptyResiduals.includes(stage.id)).map(stage => stage.id));
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
 assert(html.indexOf('data-forecast-module="modulation"') < html.indexOf('data-forecast-module="deadlines"'));
 assert.match(html, /data-choice-group="reduce".*data-choice-group="move".*data-choice-group="add"/);
-assert(html.indexOf("Achats en plus") < html.indexOf("Budget prévu en fin de mois"));
+assert(html.indexOf("Achats en plus") < html.indexOf("Fin de mois"));
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
 assert.equal(partial.economicPlan,null);
@@ -353,7 +354,7 @@ assert.ok(workMealEstimates.size>1,"Workday-dependent monthly estimates vary acr
 const archive=renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(ArchivedMonthForecast,{
   entry:monthEntry("2026-11-23","2026-10",[]),forecast:live,scenario:partial,cutoff:"2026-09-30",
 })));
-assert.match(archive,/Budget prévu en fin de mois/);
+assert.match(archive,/Fin de mois/);
 assert.match(archive,/month=2026-10&amp;vue=bilan/);
 assert.match(archive,/data-forecast-workspace/);
 assert.match(archive,/data-forecast-module="essentials"/);

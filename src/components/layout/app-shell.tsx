@@ -94,7 +94,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="flex size-8 items-center justify-center rounded-lg bg-[var(--color-primary)] text-white">
               <Landmark size={17} aria-hidden />
             </span>
-            <span className="sr-only font-bold sm:not-sr-only">Budgetisation</span>
+            <span className={`sr-only font-bold sm:not-sr-only ${styles.appName}`}>Budgetisation</span>
+            <span className={styles.forecastName}>Prévisions</span>
             <ChevronDown size={13} aria-hidden />
           </summary>
           <nav className={styles.logoDropdown} aria-label="Centre de contrôle">

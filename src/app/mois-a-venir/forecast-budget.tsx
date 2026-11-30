@@ -3,7 +3,8 @@ import { difference, forecastBudgetReading, type BudgetJourney, type ForecastDec
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { ForecastDiagnosis } from "./forecast-decision";
+import { ForecastDiagnosis, ForecastHeaderPopover } from "./forecast-decision";
+import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
@@ -64,19 +65,22 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
-  return <header className={styles.budgetHeader}>
-    <div className={styles.controls}>
-      <div className={styles.intro}>
-        <h2>Prévisions <span>{monthLabel(month)}</span></h2>
-        <p>{simulation ? "Simulation au" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>{warning && <> · {warning}</>}</p>
-      </div>
-      {actions}
-    </div>
-    <ForecastDiagnosis month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
+  return <AppToolbarContent className={styles.budgetHeader}>
+    <section className={styles.headerMetrics} data-forecast-toolbar aria-label="Synthèse des prévisions">
+    <h2 className="sr-only">Prévisions <span>{monthLabel(month)}</span></h2>
+    <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />
-  </header>;
+    {actions && <ForecastHeaderPopover label="Options du mois">
+      <div className={styles.headerOptions}>
+        <small>{simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>
+          {warning && !simulation && <> · {warning}</>}</small>
+        {actions}
+      </div>
+    </ForecastHeaderPopover>}
+    </section>
+  </AppToolbarContent>;
 }
 
 export function ForecastTryPurchase({ journey, decision, composerHref }: { journey: BudgetJourney; decision: ForecastDecision; composerHref?: string }) {

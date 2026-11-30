@@ -90,19 +90,6 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     if (selection) {
       const detail = detailFocus.current;
       (detail?.querySelector<HTMLInputElement>("[data-forecast-extra-input]") ?? detail)?.focus({ preventScroll: true });
-      const column = detail?.closest<HTMLElement>("[data-forecast-column]");
-      const line = detail?.parentElement;
-      if (column && line && matchMedia(desktop).matches) {
-        const frame = requestAnimationFrame(() => {
-          const viewport = column.getBoundingClientRect();
-          const card = line.getBoundingClientRect();
-          const above = card.top - viewport.top;
-          const below = card.bottom - viewport.bottom;
-          if (above < 0) column.scrollTop += above;
-          else if (below > 0) column.scrollTop += Math.min(above, below);
-        });
-        return () => cancelAnimationFrame(frame);
-      }
     } else if (returnTo.current) {
       returnTo.current.focus({ preventScroll: true });
       returnTo.current = null;
@@ -163,8 +150,9 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {row.detail && <ChevronDown aria-hidden size={14} />}
     </>;
     const triggerClass = row.budget ? styles.budgetRow : row.choice ? styles.choiceTile : styles.row;
-    return <DensityAtom key={row.id} name={row.id} minimum={1}
-      priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
+    const preview = !open && module.variant === "timeline" && !!row.dateLabel && module.rows.some(item => item.id === "all-dates");
+    return <DensityAtom key={row.id} name={row.id} minimum={preview ? 0 : 1}
+      priority={open ? 220 : preview ? 40 - rowIndex : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
       <div className={styles.line} id={row.anchor} data-choice-state={row.choice?.state} data-budget-step={row.budget?.id}
         data-row-open={open || undefined} data-row-icon={StatusIcon || row.illustration ? "" : undefined}>
         {row.detail ? <button type="button" id={triggerId} className={triggerClass} aria-expanded={open} aria-controls={open ? detailId : undefined}
@@ -180,7 +168,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       close();
     }
   }}>
-    {header && <div className={styles.header}>{header}</div>}
+    {header}
     <div className={styles.grid} data-modulation={columns[1].some(module => module.id === "modulation") || undefined}
       data-focus-side={selection && (columns[0].some(module => module.id === selection.module) ? "left" : "right")}>
       {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column data-budget-reading={index === 0 || undefined}>
@@ -200,7 +188,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
                 </div>
                 {module.note && <p className={styles.note}>{module.note}</p>}
               </DensityAtom>
-              {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={1} priority={125} className={styles.atom} motionClassName={styles.atomBody}>
+              {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={0} priority={115} className={styles.atom} motionClassName={styles.atomBody}>
                 <ForecastTimeline calendar={module.calendar} selectedDate={contextDate?.date ?? selectedRowDate} proposedDate={contextDate?.proposed} />
               </DensityAtom>}
               {module.rows.map((row, rowIndex) => !row.choice && renderRow(module, row, rowIndex))}
