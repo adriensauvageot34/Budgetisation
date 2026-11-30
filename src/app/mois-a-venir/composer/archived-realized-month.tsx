@@ -9,8 +9,8 @@ import { realizedBoardOverview } from "./realized-overview";
 import { RealizedFinancialTotals } from "./realized-financial-totals";
 import styles from "./composer.module.css";
 
-export function ArchivedRealizedMonth({ board, initialCardId, savingsTarget }: {
-  board: RealizedBoard; initialCardId?: string; savingsTarget?: { id: string; label: string };
+export function ArchivedRealizedMonth({ board, initialCardId, savingsTarget, returnHref }: {
+  board: RealizedBoard; initialCardId?: string; returnHref?: string; savingsTarget?: { id: string; label: string };
 }) {
   const july = board.month === JULY_COMPOSER_MONTH;
   const imported = isImportedRealizedMonth(board.month);
@@ -29,6 +29,6 @@ export function ArchivedRealizedMonth({ board, initialCardId, savingsTarget }: {
       </nav>
     </AppToolbarContent>
     <RealizedComposerMonth key={`${board.month}:${initialCardId ?? savingsTarget?.id ?? ""}`} {...realizedBoardOverview(board, initialCardId)}
-      initialCardId={initialCardId} savingsTarget={savingsTarget} />
+      initialCardId={initialCardId} savingsTarget={savingsTarget} returnHref={returnHref} />
   </div>;
 }

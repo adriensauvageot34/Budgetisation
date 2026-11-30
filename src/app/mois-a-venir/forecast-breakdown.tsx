@@ -3,10 +3,12 @@
 import { useContext, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { ForecastLayoutMotion, ForecastStatuses, type ForecastRow } from "./forecast-dashboard";
+import { ForecastPreviewDate } from "./forecast-decision";
 import styles from "./forecast-dashboard.module.css";
 
-export function ForecastBreakdown({ rows }: { rows: readonly ForecastRow[] }) {
-  const [selected, setSelected] = useState<string>();
+export function ForecastBreakdown({ rows, useFocus = false }: { rows: readonly ForecastRow[]; useFocus?: boolean }) {
+  const desired = useContext(ForecastPreviewDate);
+  const [selected, setSelected] = useState<string | undefined>(useFocus ? desired : undefined);
   const id = useId();
   const changeLayout = useContext(ForecastLayoutMotion);
   if (!rows.length) return <p>Aucun poste renseigné.</p>;

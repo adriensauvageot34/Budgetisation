@@ -1,3 +1,5 @@
+import type { ForecastFocus } from "./forecast-links";
+import type { ForecastSavingsPayment } from "@/server/phase2/savings-goals";
 import type { ForecastTrialAction } from "./forecast-decision";
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
@@ -10,13 +12,14 @@ import { MonthStory } from "./month-story";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
-export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref, trialAction }: {
+export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref, trialAction, savingsPayments, initialFocus, trialScope }: {
+  savingsPayments?: readonly ForecastSavingsPayment[]; initialFocus?: ForecastFocus; trialScope?: string;
   entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string; trialAction?: ForecastTrialAction;
 }) {
   return <div data-planned-page className={`${material.page} ${styles.workspace}`}>
     <MonthNavigation targetMonth={entry.targetMonth} />
     <MonthStory readOnly replayTrial={trialAction} simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
-      linkedSavingsPurchases={linkedSavingsPurchases} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
+      linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={savingsPayments} initialFocus={initialFocus} trialScope={trialScope} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       settings={scenario.inputs.decision} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
           : <MonthDataStatus entry={entry} compact />}

@@ -57,11 +57,13 @@ function CalendarAtom({ name, priority, minimum = 0, className, children }: {
   </DensityAtom>;
 }
 
-export function ComposerCalendar({ calendar, month, today, initialDay }: { calendar: Model; month: string; today: string; initialDay?: string }) {
+export function ComposerCalendar({ calendar, month, today, initialDay, initialItem, proposedDate }: {
+  calendar: Model; month: string; today: string; initialDay?: string; initialItem?: string; proposedDate?: string;
+}) {
   const [preview, setPreview] = useState<{ day: Day; left: number; top: number } | null>(null);
   const [selected, setSelected] = useState<Selection | null>(() => {
-    const day = calendar.weeks.flatMap(week => week.days).find(day => day.date === initialDay && day.date.startsWith(month) && day.items.length);
-    return day ? { day } : null;
+    const day = calendar.weeks.flatMap(week => week.days).find(day => day.date === initialDay && day.date.startsWith(month));
+    return day ? { day, item: day.items.find(item => item.key === initialItem) } : null;
   });
   const { changeLayout, revision } = useLayoutMotion("calendar-layout");
   const grid = useAdaptiveColumn(revision, "[data-calendar-detail-body]", "calendar-layout", desktopCalendar);
@@ -177,19 +179,20 @@ export function ComposerCalendar({ calendar, month, today, initialDay }: { calen
     const heading = <span className={styles.dayHeading}>
       <span><small className={styles.dayWeekday} aria-hidden>{weekday}</small>{active ? label : dayNumber}</span>
       {total && <strong>{total}</strong>}
+      {day.date === proposedDate && <small className={styles.forecastProposed}>Date proposée</small>}
     </span>;
     return <article key={day.date} className={styles.day} data-outside={!inMonth || undefined}
-      data-filled={itemCount > 0 || undefined} data-today={currentDay || undefined} data-composer-day={day.date}
+      data-filled={itemCount > 0 || undefined} data-today={currentDay || undefined} data-forecast-proposed={day.date === proposedDate || undefined} data-composer-day={day.date}
       style={{ "--calendar-day-transition": `calendar-day-${day.date}` } as CSSProperties}
       data-active-day={active || undefined} data-ribbon-day={itemCount > 0 && dailyItems.length === 0 || undefined}
       onPointerEnter={event => {
         if (event.pointerType === "mouse" && inMonth) previewDay(day, event.currentTarget);
       }} onPointerLeave={() => setPreview(null)}>
-      {inMonth && itemCount ? <>
+      {inMonth && (itemCount > 0 || active || day.date === proposedDate) ? <>
         <button type="button" className={styles.dayButton} aria-expanded={active} aria-controls={active ? detailId : undefined}
           onFocus={event => previewDay(day, event.currentTarget)} onBlur={() => setPreview(null)}
           onClick={event => open(day, event.currentTarget)}
-          aria-label={`${label} · ${itemCount} ${itemCount === 1 ? "élément" : "éléments"}${total ? ` · ${total}` : ""}`}
+          aria-label={`${label} · ${itemCount} ${itemCount === 1 ? "élément" : "éléments"}${total ? ` · ${total}` : ""}${day.date === proposedDate ? " · Date proposée" : ""}`}
           aria-current={currentDay ? "date" : undefined}>
           {heading}
           {participants.length > 0 && <span className={styles.participants} aria-label={participants.join(", ")}>

@@ -9,8 +9,8 @@ import { RealizedComposerMonth } from "./realized-month";
 import { realizedBoardOverview } from "./realized-overview";
 import styles from "./composer.module.css";
 
-export function JulyPilotMonth({ board, initialStatus, initialCardId, editableSourceIds }: {
-  board: RealizedBoard; initialStatus?: JulyPilotStatus; initialCardId?: string; editableSourceIds: readonly string[];
+export function JulyPilotMonth({ board, initialStatus, initialCardId, editableSourceIds, returnHref }: {
+  board: RealizedBoard; initialStatus?: JulyPilotStatus; initialCardId?: string; editableSourceIds: readonly string[]; returnHref?: string;
 }) {
   return <div className={styles.workspace} data-composer data-reconstruction-mode="realized">
     <h1 className="sr-only">Cartes · juillet 2026</h1>
@@ -23,6 +23,6 @@ export function JulyPilotMonth({ board, initialStatus, initialCardId, editableSo
       </nav>
     </AppToolbarContent>
     <RealizedComposerMonth key={`${initialStatus ?? ""}:${initialCardId ?? ""}`} {...realizedBoardOverview(board, initialCardId)} pilot
-      initialStatus={initialStatus} initialCardId={initialCardId} editableSourceIds={editableSourceIds} />
+      initialStatus={initialStatus} initialCardId={initialCardId} editableSourceIds={editableSourceIds} returnHref={returnHref} />
   </div>;
 }

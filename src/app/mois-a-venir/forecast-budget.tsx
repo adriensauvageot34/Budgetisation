@@ -47,7 +47,7 @@ export function budgetModules(journey: BudgetJourney, decision: ForecastDecision
 
 export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], nextAction, current, simulation, warning, actions }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
-  resources?: readonly string[]; nextAction: { id: string; label: string }; current: boolean; simulation?: boolean;
+  resources?: readonly string[]; nextAction: { id: string; label: string; item?: string }; current: boolean; simulation?: boolean;
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;

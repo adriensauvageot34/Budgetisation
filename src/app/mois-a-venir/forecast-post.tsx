@@ -87,6 +87,7 @@ export type ForecastPostOperation = {
   amount: string | null;
   status: Exclude<Status, "estimated">;
   estimatedDate?: boolean;
+  href?: string;
 };
 
 const operationPriority = { due: 0, pending: 1, planned: 2, paid: 3 } as const;
@@ -103,7 +104,9 @@ export function ForecastPostOperations({ rows, title }: { rows: readonly Forecas
   const rest = [...active.slice(activeCount), ...recent.slice(observedCount)];
   const cards = (items: readonly ForecastPostOperation[]) => <ol className={styles.operations}>
     {items.map(item => <li key={item.id} data-post-status={item.status}>
-      <span className={styles.operationDate}>{item.date ? <time dateTime={item.date}>{day(item.date)}</time> : "Sans date"}</span>
+      <span className={styles.operationDate}>{item.date ? item.href
+        ? <a href={item.href} aria-label={"Voir " + item.label + " dans Calendrier"}><time dateTime={item.date}>{day(item.date)}</time></a>
+        : <time dateTime={item.date}>{day(item.date)}</time> : "Sans date"}</span>
       <div><strong title={item.label}>{item.label}</strong><small>{item.estimatedDate ? "Date estimée" : states[item.status].label}</small></div>
       <strong className={styles.operationValue}>{forecastMoney(item.amount)}</strong>
     </li>)}

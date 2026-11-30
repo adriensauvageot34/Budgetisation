@@ -1,3 +1,4 @@
+import { readForecastReturn } from "@/app/mois-a-venir/forecast-links";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -109,7 +110,12 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const destinations = goals.filter(goal => !goal.abandoned && !goal.purchasedComplete)
     .map(goal => ({ id: goal.goalId, label: [savingsProjects[goal.project], goal.season, goal.label].filter(Boolean).join(" · ") }));
   const initialProject = selectedGoal?.project ?? savingsProjectKeys.find(project => params.project === project);
-  const reportId = typeof params.report === "string" ? params.report : undefined;
+  const reportId = selectedGoal?.allocations.find(row => row.id === params.report)?.id;
+  const returnHref = readForecastReturn(params.retour);
+  const reportMonth = params["nouveau-mois"];
+  const amountText = params["montant-centimes"];
+  const proposal = reportId && returnHref && typeof reportMonth === "string" && months.includes(reportMonth)
+    && typeof amountText === "string" && /^\d{1,8}$/u.test(amountText) ? { month: reportMonth, cents: Number(amountText) } : undefined;
   const household = context.household;
 
   const projects = groups.map(({ project, goals: projectGoals, season, seasons }) => {
@@ -138,7 +144,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         </div>}
         {cards.length ? <Suspense fallback={<p className={styles.muted} role="status">Chargement des postes…</p>}>
           <SavingsProjectGoals session={session} household={household} revision={context.revision} people={context.persons} cards={cards} projectGoals={projectGoals}
-            months={months} month={month} today={today} destinations={destinations} selectedId={selectedGoal?.goalId} reportId={reportId} />
+            months={months} month={month} today={today} destinations={destinations} selectedId={selectedGoal?.goalId} reportId={reportId} proposal={proposal} />
         </Suspense> : <p className={styles.muted}>Aucun poste pour ce filtre.</p>}
       </> : null,
     };
@@ -147,6 +153,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   return <div className={styles.workspace}>
     <header className={styles.hero}>
       <h1>Cagnottes</h1>
+      {returnHref && <Link className={styles.textLink} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>}
       <details className={styles.newGoal}>
         <summary className={styles.primary}><Plus size={17} aria-hidden /> Nouvelle cagnotte</summary>
         <GoalForm month={month} year={requestedSeason ?? year} />
@@ -199,10 +206,10 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   </div>;
 }
 
-async function SavingsProjectGoals({ session, household, revision, people, cards, projectGoals, months, month, today, destinations, selectedId, reportId }: {
+async function SavingsProjectGoals({ session, household, revision, people, cards, projectGoals, months, month, today, destinations, selectedId, reportId, proposal }: {
   session: BootstrapSession; household: BootstrapHousehold; revision: BootstrapHouseholdRevision | null; people: readonly BootstrapPerson[];
   cards: SavingsGoal[]; projectGoals: SavingsGoal[]; months: readonly string[]; month?: string; today: string;
-  destinations: { id: string; label: string }[]; selectedId?: string; reportId?: string;
+  destinations: { id: string; label: string }[]; selectedId?: string; reportId?: string; proposal?: { month: string; cents: number };
 }) {
   let purchases;
   try {
@@ -215,7 +222,7 @@ async function SavingsProjectGoals({ session, household, revision, people, cards
   const paymentBadges = readSavingsPurchaseBadges(session, household.householdId, purchases.map(item => item.operationId));
   const renderCard = (goal: SavingsGoal) => <GoalCard key={goal.goalId} goal={{ ...goal, purchases: byGoal[goal.goalId] ?? [] }}
     months={months} month={month} today={today} destinations={destinations} selected={selectedId === goal.goalId}
-    reportId={reportId} recipients={recipients} paymentBadges={paymentBadges} />;
+    reportId={reportId} proposal={proposal} recipients={recipients} paymentBadges={paymentBadges} />;
   if (cards[0]?.project !== "travel") return <div className={styles.cards}>{cards.map(renderCard)}</div>;
   return <div className={styles.topics}>{savingsTravelTopicKeys.map(topic => {
     const topicCards = cards.filter(goal => (goal.travelTopic ?? "other") === topic);
@@ -244,8 +251,8 @@ async function MonthBalance({ month, reserved }: { month: string; reserved: numb
 
 const monthChoices = (months: readonly string[]) => months.map(value => ({ value, label: monthLabel(value) }));
 
-function GoalCard({ goal, months, month, today, selected, reportId, destinations, recipients, paymentBadges }: {
-  goal: SavingsGoal; months: readonly string[]; month?: string; today: string; selected: boolean; reportId?: string;
+function GoalCard({ goal, months, month, today, selected, reportId, proposal, destinations, recipients, paymentBadges }: {
+  goal: SavingsGoal; months: readonly string[]; month?: string; today: string; selected: boolean; reportId?: string; proposal?: { month: string; cents: number };
   destinations: { id: string; label: string }[];
   recipients: ReadonlyMap<string, string>; paymentBadges: Promise<ReadonlyMap<string, string[]>>;
 }) {
@@ -320,7 +327,7 @@ function GoalCard({ goal, months, month, today, selected, reportId, destinations
       </p>}
       {allocations.length > 0 && <div className={styles.allocations}>{allocations.map(row =>
         goal.abandoned ? <p key={row.id} className={styles.footnote}>{monthLabel(row.month)} · {row.status === "saved" ? "Versement au livret" : savingsStatuses[row.status]} · {savingsMoney(row.cents)}</p>
-          : <Allocation key={row.id} goal={goal} row={row} months={payableMonths} currentMonth={month} showReport={reportId === row.id} />)}</div>}
+          : <Allocation key={row.id} goal={goal} row={row} months={payableMonths} currentMonth={month} showReport={reportId === row.id} proposal={reportId === row.id ? proposal : undefined} />)}</div>}
       {!goal.abandoned && action !== "Chiffrer" && <details className={styles.details}><summary>Modifier l’objectif <ChevronDown size={15} aria-hidden /></summary>
         <GoalForm goal={goal} month={month} year={Number(today.slice(0, 4))} /></details>}
       <GoalLifecycle goal={goal} month={month} destinations={destinations.filter(item => item.id !== goal.goalId)} />
@@ -410,8 +417,8 @@ function allocationsAfterCutoff(goal: SavingsGoal, cutoff: string | null | undef
     .reduce((sum, row) => sum + row.cents, 0);
 }
 
-function Allocation({ goal, row, months, currentMonth, showReport }: {
-  goal: SavingsGoal; row: SavingsGoalAllocation; months: readonly string[]; currentMonth?: string; showReport: boolean;
+function Allocation({ goal, row, months, currentMonth, showReport, proposal }: {
+  goal: SavingsGoal; row: SavingsGoalAllocation; months: readonly string[]; currentMonth?: string; showReport: boolean; proposal?: { month: string; cents: number };
 }) {
   const otherMonths = months.filter(month => month > row.month);
   const StatusIcon = statusIcons[row.status];
@@ -427,7 +434,7 @@ function Allocation({ goal, row, months, currentMonth, showReport }: {
       <button className={styles.quiet} name="operation" value="status">Enregistrer l’état</button>
     </form>
     {row.status === "planned" && otherMonths.length > 0 && <SavingsPartialMove key={goal.revision} goalId={goal.goalId}
-      revision={goal.revision} allocationId={row.id} months={monthChoices(otherMonths)} cents={row.cents} />}
+      revision={goal.revision} allocationId={row.id} months={monthChoices(otherMonths)} cents={row.cents} proposal={proposal} />}
     {row.status === "planned" && !otherMonths.length && <p className={styles.muted}>Aucun mois de report avant la date de financement.</p>}
     <div className={styles.allocationFooter}><Link className={styles.textLink} prefetch={false} href={composerHref(row.month)}>Voir dans Composer <ArrowUpRight size={14} aria-hidden /></Link>
       {row.status === "planned" && <form action={changeSavingsAllocation}>

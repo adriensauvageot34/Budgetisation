@@ -34,6 +34,7 @@ export async function readSavingsPurchaseItems(client: SupabaseClient, household
 
 type PurchaseFilter = { goalIds: readonly string[] } | { month: string };
 type PurchaseAmountRow = { goal_id: string; payment_date: string; cents: number; livret_cents: number };
+export type ForecastSavingsPayment = SavingsPurchaseAmount & { operationId: string; label: string };
 type PurchaseRow = PurchaseAmountRow & ItemRow & { operation_id: string; payment_label: string };
 
 async function readPurchaseRows<Row>(client: SupabaseClient, householdId: string, selection: string, filter?: PurchaseFilter) {
@@ -143,11 +144,18 @@ export async function readSavingsMonthActivity(client: SupabaseClient, household
   const [{ data, error }, purchases] = await Promise.all([
     client.from("phase2_savings_goal_month_entries").select("goal_id,label,project,id,target_month,cents,status,accounted")
       .eq("household_id", householdId).eq("target_month", month).order("label").order("id"),
-    readSavingsPurchaseAmounts(client, householdId, { month }),
+    readPurchaseRows<Pick<PurchaseRow, "goal_id" | "payment_date" | "cents" | "livret_cents" | "operation_id" | "payment_label">>(
+      client, householdId, "goal_id,payment_date,cents,livret_cents,operation_id,payment_label", { month }),
   ]);
   if (error) throw error;
   const rows = (data as MonthRow[]).map(({ goal_id, target_month, ...row }) => ({ ...row, goalId: goal_id, month: target_month }));
-  const knownPurchases = through ? purchases.filter(purchase => purchase.date <= through) : purchases;
+  const knownPurchases: ForecastSavingsPayment[] = purchases.filter(purchase => !through || purchase.payment_date <= through)
+    .map(row => ({ goalId: row.goal_id, date: row.payment_date, cents: row.cents, livretCents: row.livret_cents,
+      operationId: row.operation_id, label: row.payment_label }));
+  const payments = Array.from(Map.groupBy(knownPurchases.filter(payment => payment.operationId),
+    payment => payment.goalId + ":" + payment.operationId).values(), group => ({
+    ...group[0]!, cents: group.reduce((sum, row) => sum + row.cents, 0), livretCents: group.reduce((sum, row) => sum + (row.livretCents ?? 0), 0),
+  }));
   const entries = savingsAllocationsAfterPurchases(rows, knownPurchases, row => row.goalId);
   const linked = Map.groupBy(knownPurchases, purchase => purchase.goalId);
   const linkedPurchases = Array.from(linked, ([goalId, group]) => ({
@@ -155,7 +163,7 @@ export async function readSavingsMonthActivity(client: SupabaseClient, household
     boughtCents: group.reduce((sum, purchase) => sum + purchase.cents, 0),
     reservedCents: entries.filter(entry => entry.goalId === goalId && !entry.accounted).reduce((sum, entry) => sum + entry.cents, 0),
   }));
-  return { entries, linkedPurchases };
+  return { entries, linkedPurchases, savingsPayments: payments };
 }
 
 export async function readSavingsMonthEntries(client: SupabaseClient, householdId: string, month: string): Promise<SavingsMonthEntry[]> {

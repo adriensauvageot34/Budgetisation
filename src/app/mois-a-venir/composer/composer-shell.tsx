@@ -89,7 +89,7 @@ type Editor = { title: string; compact?: boolean; side?: boolean; fields: readon
   operation: (values: Record<string, string>) => ComposerOperation };
 type DraftConfirmation = { kind: "ABANDON" | "RESTART" | "RESTORE" | "LOAD_SERVER"; draftId?: string; version?: number };
 type PendingApply = { draft: PlanSemanticStateV1; command: PlannerApplyCommand; checkedAbsent?: boolean };
-export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard, forecastExtra, forecastReport }: {
+export function ComposerShell({ initialModel, transport: suppliedTransport, initialDrafts = null, draftTransport: suppliedDraftTransport = null, durableDraftHttp = false, snapshotMetrics = false, previewHttp = false, rootRelationAccess = null, rootRelationTransport = rootRelationHttp, reconstruction, julyPilot, initialEditCard, forecastExtra, forecastReport, returnHref }: {
   initialModel: ComposerUiModel; transport: ComposerTransport;
   initialDrafts?: ComposerDraftSnapshot | null; draftTransport?: DraftTransport | null; durableDraftHttp?: boolean;
   snapshotMetrics?: boolean; previewHttp?: boolean;
@@ -97,6 +97,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
   reconstruction?: RealizedBoard;
   julyPilot?: RealizedBoard;
   initialEditCard?: string;
+  returnHref?: string;
   forecastExtra?: ForecastExtra;
   forecastReport?: { id: string; label: string; date: string; externalId: string | null };
 }) {
@@ -1383,6 +1384,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
         canonicalRemainder={model.board.cockpit.plan.economicMonthEndRemainder} interactionImpact={interactionImpact} variant={!!comparison} details={openProjectionDetails}
         retry={previewStatus === "FAILED" && !busy ? retryPreview : undefined} /></div>}
       <div className={styles.toolbar}>
+        {returnHref && <a className={styles.secondary} href={returnHref}>Revenir à la fiche Prévisions</a>}
         {offeredReport && <div className={styles.forecastExtra} data-forecast-report>
           <span><strong>{offeredReport.label}</strong> · Report proposé au {plannedDayLabel(offeredReport.date)} {offeredReport.date.slice(0, 4)}</span>
           {offeredReport.externalId ? <a className={styles.secondary}

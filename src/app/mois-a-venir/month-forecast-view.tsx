@@ -1,3 +1,6 @@
+import type { ForecastPlanContext } from "@/server/phase2/forecast-plan-contexts";
+import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
+import type { ForecastFocus } from "./forecast-links";
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
 import type { StoredMonthInputs } from "@/server/phase2/month-inputs";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
@@ -27,6 +30,8 @@ type Props = { forecast: MonthForecastSnapshot; scenario: MonthScenario; stored:
   composerEnabled?: boolean; activePlan?: boolean; activeRevisionId?:string; planOwnership?: { categoryKeys: string[]; savingsIds: string[] };
   appliedProjection?: PlanProjectionV1; appliedSemanticState?: PlanSemanticStateV1; appliedControls?: readonly AppliedPlanControl[]; appliedMobility?: readonly ComposerMobilitySummary[]; activeRevisionNumber?: number;
   draftRootCount?: number;
+  planCards?: readonly ForecastPlanContext[];
+  savingsProjects?: readonly ForecastSavingsProject[]; forecastFocus?: ForecastFocus; trialScope?: string;
   initialInteraction?: PlannedExpenseInteraction;
   appliedEvidenceStatus?: "EXACT" | "CHANGED_AUTHORITIES" | "NOT_APPLICABLE"; historicalRemainder?: string | null; appliedComparison?: OfficialPlanComparisonV1;
   controlModel?: MonthControlCenterModel; initialSection?: MonthControlSection | null; initialFocus?: string | null;
@@ -34,7 +39,7 @@ type Props = { forecast: MonthForecastSnapshot; scenario: MonthScenario; stored:
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
     prices: readonly import("@/domain/phase2/planned-contract").PlannedPriceSuggestion[]; wallets: readonly import("@/domain/phase2/planned-contract").PlannedWalletOption[]; inputError: boolean; today: string };
 
-export function MonthForecastView({ forecast, scenario, stored, entry, plannedExpenses, persons, places, vehicle, prices, wallets, inputError, today, controlModel, initialSection, initialFocus, composerEnabled, activePlan, activeRevisionId, planOwnership, appliedProjection, appliedSemanticState, appliedControls, appliedMobility, activeRevisionNumber, appliedEvidenceStatus, historicalRemainder, appliedComparison, draftRootCount, initialInteraction }: Props) {
+export function MonthForecastView({ forecast, scenario, stored, entry, plannedExpenses, persons, places, vehicle, prices, wallets, inputError, today, controlModel, initialSection, initialFocus, composerEnabled, activePlan, activeRevisionId, planOwnership, appliedProjection, appliedSemanticState, appliedControls, appliedMobility, activeRevisionNumber, appliedEvidenceStatus, historicalRemainder, appliedComparison, draftRootCount, initialInteraction, savingsProjects, forecastFocus, trialScope, planCards }: Props) {
   const targetMonth = forecast.meta.targetMonth;
   const model = controlModel ?? projectMonthControlCenter({ forecast, inputs: stored.inputs, expenses: plannedExpenses, asOf: today });
   const composerHref = composerEnabled ? `/mois-a-venir/composer?month=${targetMonth}${isImportedRealizedMonth(targetMonth) ? "&view=edition" : ""}` : undefined;
@@ -47,7 +52,8 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
     <div data-planned-page data-effective-owner={activePlan ? "PLAN_V1" : "DIRECT_V2"} className={`${material.page} ${styles.workspace}`}>
       <MonthNavigation targetMonth={targetMonth} />
       <MonthStory scenario={scenario} reference={forecast.referencePlan} targetMonth={targetMonth} plannedExpenses={plannedExpenses} persons={persons} places={places} vehicle={vehicle} prices={prices} wallets={wallets} today={today}
-        linkedSavingsPurchases={stored.linkedSavingsPurchases} settings={scenario.inputs.decision} memory={forecast.forecastMemory}
+        linkedSavingsPurchases={stored.linkedSavingsPurchases} savingsPayments={stored.savingsPayments} savingsProjects={savingsProjects}
+        initialFocus={forecastFocus} planCards={planCards} trialScope={trialScope} settings={scenario.inputs.decision} memory={forecast.forecastMemory}
         observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} composerHref={composerHref} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
         header={<div className={styles.controls}>
           {entry && <MonthDataStatus entry={entry} compact />}
