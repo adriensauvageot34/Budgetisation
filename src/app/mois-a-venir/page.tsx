@@ -1,3 +1,8 @@
+import { forecastPlanContexts } from "@/server/phase2/forecast-plan-contexts";
+import { readSavingsGoalSummaries } from "@/server/phase2/savings-goals";
+import { projectForecastSavings } from "@/server/phase2/forecast-savings";
+import { plannerDigest } from "@/domain/phase2/planner/json";
+import { readForecastFocus } from "./forecast-links";
 import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { canMoveForecastExpense } from "@/server/phase2/forecast-move";
 import { mobilitySummaries } from "@/server/phase2/planner/mobility-presentation";
@@ -65,6 +70,8 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const client = createCanonicalReadClient();
   const { supabase } = session;
   const { householdId, timezone } = context.household;
+  const initialFocus = readForecastFocus(params);
+  const trialScope = plannerDigest({ user: context.user.id, householdId, month: targetMonth, replay: params.simulation === "juillet-2026" });
   const cache = createMonthSourceCache(supabase, context, targetMonth);
   const julySimulation = targetMonth === "2026-11" && params.simulation === "juillet-2026" && params.vue === "previsions";
   const archivedForecast = julySimulation || showsArchivedForecast(targetMonth, currentMonth, params.vue);
@@ -100,11 +107,15 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     return <ArchivedMonthForecast entry={entry} forecast={archived.forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
       trialAction={julySimulation ? previewNovemberReplayMoves : undefined}
       composerHref={julySimulation && plannerComposerEnabled() ? `/mois-a-venir/composer?month=${targetMonth}` : undefined}
-      linkedSavingsPurchases={linkedSavingsPurchases} expenses={projectPlannedExpenseCards(archived.expenses, cutoff, scenario.observationMatches)} />;
+      linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={stored.savingsPayments} initialFocus={initialFocus} trialScope={trialScope} expenses={projectPlannedExpenseCards(archived.expenses, cutoff, scenario.observationMatches)} />;
   }
-  const [storedRead, expensesRead] = await Promise.all([
+  const [storedRead, expensesRead, goals] = await Promise.all([
     readMonthInputs(supabase, context.household.householdId, targetMonth, {}),
     readPlannedExpenses(supabase, context.household.householdId, targetMonth),
+    readSavingsGoalSummaries(supabase, householdId).catch(error => {
+      console.warn("FORECAST_SAVINGS_READ_UNAVAILABLE", error instanceof Error ? error.name : "unknown");
+      return [];
+    }),
   ]);
   const activePersons = context.persons.filter((person) => person.status === "active")
     .map(({ personId, displayName }) => ({ personId: String(personId), displayName }));
@@ -178,6 +189,8 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     draftRootCount={draft?.semanticState.contexts.filter(context => !context.parentContextOccurrenceId).length}
     initialSection={control?.section ?? null} initialFocus={control?.focus ?? null}
     plannedExpenses={cards} today={today} initialInteraction={initialInteraction}
+    planCards={effective.preview && effective.semanticState ? forecastPlanContexts(effective.preview, effective.semanticState) : undefined}
+    savingsProjects={goals.map(goal => projectForecastSavings(goal, targetMonth))} forecastFocus={initialFocus} trialScope={trialScope}
     persons={persons} places={options.places} vehicle={options.vehicle} prices={[...options.prices, ...(() => { const estimate = groceryBasketEstimate(forecast.predictionEvidence?.history.economicEntries ?? []); return estimate ? [estimate] : []; })()]} wallets={options.wallets}
     inputError={params.inputError === "1"} />;
 }

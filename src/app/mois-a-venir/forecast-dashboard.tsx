@@ -7,7 +7,10 @@ import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { usePlannedExpenseInteractions } from "./planned-expense-interactions";
-import { ForecastOpenRow, ForecastTrials, type ForecastTrialAction } from "./forecast-decision";
+import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, type ForecastTrialAction } from "./forecast-decision";
+import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-connections";
+import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
+import type { ForecastFocus } from "./forecast-links";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
@@ -41,13 +44,21 @@ const motionType = "forecast-layout";
 export const ForecastLayoutMotion = createContext<(update: () => void) => void>(update => update());
 const desktop = "(min-width: 900px) and (min-height: 570px)";
 
-export function ForecastDashboard({ columns, header, plannedRow, trialAction }: {
+export function ForecastDashboard({ columns, header, plannedRow, trialAction, initialFocus, trialScope, datedEntries = [], fundingGoals = [] }: {
   columns: readonly [readonly ForecastModule[], readonly ForecastModule[]];
   header?: ReactNode;
   plannedRow?: string;
   trialAction?: ForecastTrialAction;
+  initialFocus?: ForecastFocus;
+  trialScope?: string;
+  datedEntries?: readonly ForecastDatedEntry[];
+  fundingGoals?: readonly Pick<ForecastSavingsProject, "id" | "label">[];
 }) {
-  const [selection, setSelection] = useState<{ module: string; row: string }>();
+  const [selection, setSelection] = useState<{ module: string; row: string; item?: string } | undefined>(() => {
+    const module = columns.flat().find(group => group.rows.some(row => row.id === initialFocus?.row && row.detail));
+    return module && initialFocus ? { module: module.id, ...initialFocus } : undefined;
+  });
+  const [contextDate, setContextDate] = useState<{ date: string | null; proposed?: string }>();
   const { revision, changeLayout } = useLayoutMotion(motionType);
   const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
   const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
@@ -90,19 +101,21 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction }: 
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
       <div className={styles.detailBody} data-forecast-detail>
         {row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
-        {row.detail}
+        <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
       </div>
     </section>;
   }
 
-  function openRow(id: string) {
+  function openRow(id: string, item?: string) {
     const module = columns.flat().find(item => item.rows.some(row => row.id === id && row.detail));
     if (!module) return;
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    changeLayout(() => setSelection({ module: module.id, row: id }));
+    changeLayout(() => setSelection({ module: module.id, row: id, item }));
   }
 
-  return <ForecastLayoutMotion.Provider value={changeLayout}><ForecastOpenRow.Provider value={openRow}><ForecastTrials action={trialAction}><div className={styles.dashboard} data-forecast-workspace data-month-story onKeyDown={event => {
+  const selectedRowDate = columns.flat().find(module => module.id === selection?.module)?.rows.find(row => row.id === selection?.row)?.date;
+
+  return <ForecastLayoutMotion.Provider value={changeLayout}><ForecastOpenRow.Provider value={openRow}><ForecastTrials action={trialAction} scope={trialScope} resumeId={initialFocus?.item}><ForecastDates.Provider value={setContextDate}><ForecastConnectionData.Provider value={{ entries: datedEntries, goals: fundingGoals }}><div className={styles.dashboard} data-forecast-workspace data-month-story onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented && selection) {
       event.preventDefault();
       close();
@@ -128,7 +141,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction }: 
                 {module.note && <p className={styles.note}>{module.note}</p>}
               </DensityAtom>
               {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={1} priority={125} className={styles.atom} motionClassName={styles.atomBody}>
-                <ForecastTimeline calendar={module.calendar} selectedDate={current?.date} />
+                <ForecastTimeline calendar={module.calendar} selectedDate={contextDate?.date ?? selectedRowDate} proposedDate={contextDate?.proposed} />
               </DensityAtom>}
               {module.rows.map((row, rowIndex) => {
                 const triggerId = detailId + "-" + module.id + "-row-" + rowIndex;
@@ -161,10 +174,10 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction }: 
         })}
       </div>)}
     </div>
-  </div></ForecastTrials></ForecastOpenRow.Provider></ForecastLayoutMotion.Provider>;
+  </div></ForecastConnectionData.Provider></ForecastDates.Provider></ForecastTrials></ForecastOpenRow.Provider></ForecastLayoutMotion.Provider>;
 }
 
-function ForecastTimeline({ calendar, selectedDate }: { calendar: NonNullable<ForecastModule["calendar"]>; selectedDate?: string | null }) {
+function ForecastTimeline({ calendar, selectedDate, proposedDate }: { calendar: NonNullable<ForecastModule["calendar"]>; selectedDate?: string | null; proposedDate?: string }) {
   const month = calendar.month;
   const [year, monthNumber] = month.split("-").map(Number);
   const days = new Date(Date.UTC(year!, monthNumber!, 0)).getUTCDate();
@@ -178,7 +191,9 @@ function ForecastTimeline({ calendar, selectedDate }: { calendar: NonNullable<Fo
   const ticks = [1, 8, 15, 22, days];
   const position = (day: number) => (day - 1) / (days - 1) * 100 + "%";
   const dates = [...events].sort(([left], [right]) => left - right);
-  if (!dates.length) return null;
+  const selectedDay = selectedDate?.startsWith(month + "-") ? Number(selectedDate.slice(8)) : undefined;
+  const proposedDay = proposedDate?.startsWith(month + "-") ? Number(proposedDate.slice(8)) : undefined;
+  if (!dates.length && !selectedDay && !proposedDay) return null;
   return <figure className={styles.timeline} aria-label="Jours des échéances">
     <figcaption>{events.size} {events.size === 1 ? "jour avec une échéance" : "jours avec échéance"}{cutoff && <span>Point au {cutoff}</span>}</figcaption>
     <div className={styles.timelineScale} aria-hidden="true">
@@ -186,6 +201,8 @@ function ForecastTimeline({ calendar, selectedDate }: { calendar: NonNullable<Fo
       {cutoff && <i className={styles.timelineCutoff} style={{ left: position(cutoff) }} />}
       {dates.map(([day, count]) => <i key={day} className={styles.timelineEvent} data-selected={selectedDate?.startsWith(month) && Number(selectedDate.slice(8, 10)) === day || undefined}
         title={day + " · " + count + (count === 1 ? " échéance" : " échéances")} style={{ left: position(day), "--size": (8 + Math.min(6, (count - 1) * 2)) + "px" } as CSSProperties} />)}
+      {selectedDay && <i className={styles.timelineMarker} data-role="current" style={{ left: position(selectedDay) }} />}
+      {proposedDay && <i className={styles.timelineMarker} data-role="proposal" style={{ left: position(proposedDay) }} />}
       {ticks.map(day => <span key={day} style={{ left: position(day) }}>{day}</span>)}
     </div>
   </figure>;

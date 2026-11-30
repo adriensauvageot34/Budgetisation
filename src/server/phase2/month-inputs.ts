@@ -4,24 +4,24 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { defaultMonthInputs, monthInputsSchema, type MonthInputs } from "./month-scenario";
 import { validateWalletMonth } from "@/domain/phase2/benefit-wallets";
 import { savingsGoalRef } from "@/domain/phase2/savings-goals";
-import { projectSavingsReservations, readSavingsMonthEntries, readSavingsMonthActivity } from "./savings-goals";
+import { projectSavingsReservations, readSavingsMonthEntries, readSavingsMonthActivity, type ForecastSavingsPayment } from "./savings-goals";
 
 export type LinkedSavingsPurchases = Awaited<ReturnType<typeof readSavingsMonthActivity>>["linkedPurchases"];
 
-export type StoredMonthInputs = Readonly<{ inputs: MonthInputs; updatedAt: string | null; updatedBy: string | null; linkedSavingsPurchases?: LinkedSavingsPurchases }>;
+export type StoredMonthInputs = Readonly<{ inputs: MonthInputs; updatedAt: string | null; updatedBy: string | null; linkedSavingsPurchases?: LinkedSavingsPurchases; savingsPayments?: readonly ForecastSavingsPayment[] }>;
 
 export async function readMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string, savingsTrace?: { through?: string }): Promise<StoredMonthInputs> {
   const [{ data, error }, savings] = await Promise.all([
     client.from("phase2_month_inputs").select("payload,updated_at,updated_by")
       .eq("household_id", householdId).eq("target_month", `${targetMonth}-01`).maybeSingle(),
-    targetMonth < "2026-08" ? { entries: [], linkedPurchases: undefined }
+    targetMonth < "2026-08" ? { entries: [], linkedPurchases: undefined, savingsPayments: undefined }
       : savingsTrace ? readSavingsMonthActivity(client, householdId, targetMonth, savingsTrace.through)
-      : readSavingsMonthEntries(client, householdId, targetMonth).then(entries => ({ entries, linkedPurchases: undefined })),
+      : readSavingsMonthEntries(client, householdId, targetMonth).then(entries => ({ entries, linkedPurchases: undefined, savingsPayments: undefined })),
   ]);
   if (error) throw error;
   const inputs = data === null ? defaultMonthInputs() : monthInputsSchema.parse(data.payload);
   return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries)] },
-    linkedSavingsPurchases: savings.linkedPurchases,
+    linkedSavingsPurchases: savings.linkedPurchases, savingsPayments: savings.savingsPayments,
     updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
 }
 

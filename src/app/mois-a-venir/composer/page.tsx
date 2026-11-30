@@ -1,3 +1,4 @@
+import { readForecastReturn } from "../forecast-links";
 import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { readForecastExtra } from "@/domain/phase2/forecast-extra";
 import { notFound } from "next/navigation";
@@ -29,6 +30,7 @@ export const metadata = { title: "Composer mon mois" };
 export default async function ComposerPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   if (!plannerComposerEnabled()) notFound();
   const params = await searchParams;
+  const returnHref = readForecastReturn(params.retour);
   const month = typeof params.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/u.test(params.month) ? params.month : new Date().toISOString().slice(0, 7);
   const isReconstruction = month === JULY_COMPOSER_MONTH;
   async function readBoard() {
@@ -46,7 +48,7 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
     const cardId = params.carte;
     const initialCardId = typeof cardId === "string" && board.cards.some(card => card.id === cardId ||
       card.payments.some(payment => realizedOperationCardId(payment.id) === cardId)) ? cardId : undefined;
-    return <ArchivedRealizedMonth key={month} board={board} initialCardId={initialCardId} savingsTarget={savingsTarget} />;
+    return <ArchivedRealizedMonth key={month} board={board} initialCardId={initialCardId} savingsTarget={savingsTarget} returnHref={returnHref} />;
   }
   if (isReconstruction && params.view !== "edition") {
     const source = await withProductAuthentication(readBoard);
@@ -60,7 +62,7 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
       : undefined;
     const editableSourceIds = source.cards.filter(card => card.section !== "flows").map(card => card.id);
     return <JulyPilotMonth board={board} initialStatus={initialStatus} initialCardId={initialCardId}
-      editableSourceIds={editableSourceIds} />;
+      editableSourceIds={editableSourceIds} returnHref={returnHref} />;
   }
   const observed = await observeSnapshot(() => withProductAuthentication(async () => {
     const { deps, householdId, userId, supabase } = await authorizedPlanner({ readCacheMonth: month });
@@ -89,7 +91,8 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
   const julyPilot = reconstruction ? projectJulyPilot(reconstruction) : undefined;
   const cardId = typeof params.carte === "string" ? params.carte : undefined;
   const reconstructedCard = cardId && reconstruction?.cards.find(card => card.id === cardId && card.section !== "flows");
-  const initialEditCard = cardId && reconstructedCard ? reconstructedId(month, cardId) : undefined;
+  const initialEditCard = cardId && reconstructedCard ? reconstructedId(month, cardId)
+    : cardId ? model.board.contexts.find(card => card.contextOccurrenceId === cardId || card.externalIntentId === cardId)?.contextOccurrenceId : undefined;
   const proposedDate = params["date-proposee"];
   const proposedCard = cardId && model.board.contexts.find(card => card.contextOccurrenceId === (initialEditCard ?? cardId)
     || card.externalIntentId === cardId);
@@ -99,6 +102,6 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
     : undefined;
   return <><ComposerEditor key={rootRelationAccess?.scopeKey ?? month} rootRelationAccess={rootRelationAccess} initialModel={model} transport={composerInteraction} initialDrafts={drafts} snapshotMetrics={!!observed.metrics} previewHttp={process.env.COMPOSER_PREVIEW_HTTP_ENABLED === "1"}
     durableDraftHttp={!!drafts} reconstruction={reconstruction ?? undefined} julyPilot={julyPilot}
-    initialEditCard={forecastReport ? undefined : initialEditCard} forecastReport={forecastReport} forecastExtra={readForecastExtra(params.extra, params.montant)} />
+    returnHref={returnHref} initialEditCard={forecastReport ? undefined : initialEditCard} forecastReport={forecastReport} forecastExtra={readForecastExtra(params.extra, params.montant)} />
     {observed.metrics && <span hidden data-snap-server={JSON.stringify(observed.metrics)} />}</>;
 }

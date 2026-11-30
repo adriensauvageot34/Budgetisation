@@ -1,47 +1,98 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowRight, CalendarDays, History, Wallet } from "lucide-react";
 import type { ForecastCashPath, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
 import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { plannerDigest } from "@/domain/phase2/planner/json";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastTrialAction = (moves: readonly ForecastMove[]) => Promise<ForecastTrialResult>;
 type SuccessfulTrial = Extract<ForecastTrialResult, { ok: true }>;
 type Trial = { moves: readonly ForecastMove[]; result: SuccessfulTrial | null; busy: boolean; error: string | null;
-  submit: (moves: readonly ForecastMove[]) => void; available: boolean };
+  submit: (moves: readonly ForecastMove[]) => void; available: boolean; refreshed: boolean };
 const TrialContext = createContext<Trial | null>(null);
 export const useForecastTrialResult = () => useContext(TrialContext)?.result;
-export const ForecastOpenRow = createContext<(id: string) => void>(() => {});
+export const ForecastOpenRow = createContext<(id: string, item?: string) => void>(() => {});
+export const ForecastPreviewDate = createContext<string | undefined>(undefined);
+type FocusDates = { date: string | null; proposed?: string };
+export const ForecastDates = createContext<(dates: FocusDates | undefined) => void>(() => {});
+export function useForecastDateProposal(id: string) {
+  return useContext(TrialContext)?.moves.find(move => move.id === id)?.date;
+}
+
+export function ForecastContextDate({ id, date }: { id: string; date: string | null }) {
+  const setDates = useContext(ForecastDates);
+  const proposed = useForecastDateProposal(id);
+  useEffect(() => {
+    setDates(date || proposed ? { date, proposed } : undefined);
+    return () => setDates(undefined);
+  }, [date, proposed, setDates]);
+  return null;
+}
+
+export function ForecastJump({ row, item, children }: { row: string; item?: string; children: ReactNode }) {
+  const open = useContext(ForecastOpenRow);
+  return <button type="button" onClick={() => open(row, item)}>{children}</button>;
+}
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 const money = (amount: string) => euros.format(Math.abs(Number(amount)));
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
 const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
 const labelDate = (value: string) => dateFormat.format(new Date(value + "T12:00:00Z"));
 
-export function ForecastTrials({ action, children }: { action?: ForecastTrialAction; children: ReactNode }) {
+function forecastTrialBasis(result: SuccessfulTrial) {
+  return plannerDigest({ before: result.before, after: result.after, next: result.next,
+    opening: result.cashBefore.opening, points: result.cashBefore.points, missing: result.cashBefore.missing });
+}
+
+export function ForecastTrials({ action, children, scope, resumeId }: {
+  action?: ForecastTrialAction; children: ReactNode; scope?: string; resumeId?: string;
+}) {
   const [result, setResult] = useState<SuccessfulTrial | null>(null);
   const [moves, setMoves] = useState<readonly ForecastMove[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshed, setRefreshed] = useState(false);
   const request = useRef(0);
-  function submit(next: readonly ForecastMove[]) {
+  const restored = useRef(false);
+  const storageKey = scope && "budget-forecast-trial:" + scope;
+  const submit = useCallback((next: readonly ForecastMove[], expected?: string) => {
     const seq = ++request.current;
     setError(null);
-    if (!next.length) { setMoves([]); setResult(null); setBusy(false); return; }
+    setRefreshed(false);
+    if (!next.length) {
+      setMoves([]); setResult(null); setBusy(false);
+      try { if (storageKey) sessionStorage.removeItem(storageKey); } catch {}
+      return;
+    }
     if (!action) return;
     setBusy(true);
     void action(next).then(data => {
       if (seq !== request.current) return;
-      if (data.ok) { setMoves(next); setResult(data); }
-      else setError(data.message);
+      if (data.ok) {
+        setMoves(next); setResult(data);
+        const basis = forecastTrialBasis(data);
+        if (expected && expected !== basis) setRefreshed(true);
+        try { if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify({ moves: next, basis })); } catch {}
+      } else setError(data.message);
     }).catch(() => {
       if (seq === request.current) setError("Le calcul de cet essai est indisponible. Réessaie dans un instant.");
     }).finally(() => {
       if (seq === request.current) setBusy(false);
     });
-  }
-  return <TrialContext.Provider value={{ moves, result, busy, error, submit, available: !!action }}>{children}</TrialContext.Provider>;
+  }, [action, storageKey]);
+  useEffect(() => {
+    if (restored.current || !storageKey || !resumeId || !action) return;
+    restored.current = true;
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+      const move = Array.isArray(stored?.moves)
+        ? stored.moves.find((item: ForecastMove) => item?.id === resumeId && isForecastDate(item.date)) : undefined;
+      if (move) submit([move], stored.moves.length === 1 && typeof stored.basis === "string" ? stored.basis : undefined);
+    } catch {}
+  }, [action, storageKey, resumeId, submit]);
+  return <TrialContext.Provider value={{ moves, result, busy, error, submit, refreshed, available: !!action }}>{children}</TrialContext.Provider>;
 }
 
 function balanceText(amount: string | null) {
@@ -76,7 +127,7 @@ function CashReadout({ path }: { path: ForecastCashPath }) {
 
 export function ForecastDiagnosis({ margin, range, cash, resourceNames, unpriced, reserved, restaurant, action }: {
   margin: string | null; range: readonly [string, string] | null; cash: ForecastCashPath; resourceNames: readonly string[];
-  unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string };
+  unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
   const trial = useContext(TrialContext);
   const openRow = useContext(ForecastOpenRow);
@@ -101,7 +152,7 @@ export function ForecastDiagnosis({ margin, range, cash, resourceNames, unpriced
     <div className={styles.decisionAction}>
       {result ? <><span><History size={15} aria-hidden />Essai · {trial.moves.length} {trial.moves.length === 1 ? "date modifiée" : "dates modifiées"}</span>
         <button type="button" onClick={() => trial.submit([])}>Revenir au programme actuel</button></> :
-        <button type="button" onClick={() => openRow(action.id)}>{action.label}<ArrowRight size={15} aria-hidden /></button>}
+        <button type="button" onClick={() => openRow(action.id, action.item)}>{action.label}<ArrowRight size={15} aria-hidden /></button>}
       {result?.next && <small>{monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))} · {money(result.next.moved)} déplacés
         {result.next.after !== null ? " · " + (result.next.before !== null ? balanceText(result.next.before) + " avant → " : "") + balanceText(result.next.after) : " · marge du mois d’arrivée à confirmer"}</small>}
       {result && result.cashBefore.lowest && <small>Point bas daté du compte avant l’essai · {euros.format(Number(result.cashBefore.lowest.amount))} le {labelDate(result.cashBefore.lowest.date)}</small>}
@@ -119,25 +170,38 @@ export function ForecastDateTrial({ id, label, month, cutoff, date, composerHref
 }) {
   const trial = useContext(TrialContext);
   const moved = trial?.moves.find(move => move.id === id);
-  const [choice, setChoice] = useState(moved?.date ?? (date && date >= cutoff ? date : cutoff < month + "-01" ? month + "-01" : cutoff));
+  const [input, setChoice] = useState<string>();
+  const choice = input ?? moved?.date ?? (date && date >= cutoff ? date : cutoff < month + "-01" ? month + "-01" : cutoff);
   if (!trial?.available) return null;
   const next = nextForecastMonth(month);
   const following = nextForecastMonth(next);
   const last = new Date(Date.parse(following + "-01") - 86400000).toISOString().slice(0, 10);
   const first = cutoff > month + "-01" ? cutoff : month + "-01";
   return <div className={styles.dateTrial} data-forecast-date-trial>
-    <strong>Tester une autre date</strong>
+    <strong>Tester une autre date prévue</strong>
     <small>{date ? "Prévu le " + labelDate(date) : "Date de départ à préciser"}{moved ? " → " + labelDate(moved.date) + " dans l’essai" : ""}</small>
     <form onSubmit={event => {
       event.preventDefault();
-      if (isForecastDate(choice) && choice >= first && choice <= last)
+      if (isForecastDate(choice) && choice >= first && choice <= last) {
         trial.submit([...trial.moves.filter(move => move.id !== id), { id, date: choice }]);
+        setChoice(undefined);
+      }
     }}>
       <label><span className="sr-only">Nouvelle date pour {label}</span><input type="date" min={first} max={last}
         value={choice} onInput={event => setChoice(event.currentTarget.value)} onChange={event => setChoice(event.currentTarget.value)} required /></label>
       <button type="submit" disabled={trial.busy || choice === (moved?.date ?? date)}>{trial.busy ? "Calcul en cours…" : "Comparer"}</button>
       {moved && <button type="button" disabled={trial.busy} onClick={() => trial.submit(trial.moves.filter(move => move.id !== id))}>Retirer de l’essai</button>}
     </form>
+    {moved && trial.result && <div className={styles.trialComparison} aria-live="polite">
+      <span>Programme actuel <b>{balanceText(trial.result.before)}</b></span>
+      <span>Avec l’essai <b>{balanceText(trial.result.after)}</b></span>
+      {trial.result.cashAfter.lowest && <span>Point bas estimé sur les mouvements datés <b>
+        {euros.format(Number(trial.result.cashAfter.lowest.amount))} le {labelDate(trial.result.cashAfter.lowest.date)}</b></span>}
+      {trial.result.next && <span>{monthFormat.format(new Date(trial.result.next.month + "-01T12:00:00Z"))} <b>
+        {trial.result.next.after === null ? money(trial.result.next.moved) + " déplacés · marge à confirmer"
+          : balanceText(trial.result.next.after)}</b></span>}
+    </div>}
+    {trial.refreshed && moved && <small role="status">Le programme a changé depuis ton retour. La comparaison a été recalculée.</small>}
     {trial.error && <small role="alert">{trial.error}</small>}
     {moved && composerHref && <a href={composerHref + "&date-proposee=" + encodeURIComponent(moved.date)}>Reprendre dans Composer</a>}
   </div>;

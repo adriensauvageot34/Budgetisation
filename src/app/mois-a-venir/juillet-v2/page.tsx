@@ -1,3 +1,6 @@
+import { plannerDigest } from "@/domain/phase2/planner/json";
+import { forecastCalendarDay, forecastFocusHref, readForecastFocus, returnToForecast } from "../forecast-links";
+import { ForecastTiming } from "../forecast-connections";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
@@ -27,12 +30,13 @@ import composerStyles from "../composer/composer.module.css";
 export const metadata = { title: "Prévisions de juillet 2026" };
 export const dynamic = "force-dynamic";
 
-export default async function JulyV2Page() {
+export default async function JulyV2Page({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
   const { context, session } = await withProductAuthentication(getBootstrapSession);
   if (!context.household) notFound();
   const july = context.periods.find(period => period.month === JULY_COMPOSER_MONTH + "-01");
   const observed = july?.financeStatus === "complete" || july?.financeStatus === "partial";
   const composerEnabled = plannerComposerEnabled();
+  const initialFocus = readForecastFocus(await searchParams ?? {});
   const planning = observed ? await withProductAuthentication(() => readJulyPlanning(context, session.supabase)) : null;
   const { board, pilot, budget } = planning ?? {};
   const displayed = board?.cards.flatMap(detailedRealizedCards).map(({ card }) => card) ?? [];
@@ -51,7 +55,9 @@ export default async function JulyV2Page() {
         <span className={composerStyles.reconstructionLink} aria-current="page">Prévisions</span>
       </nav>
     </AppToolbarContent>
-    {budget && board && pilot && journey ? <ForecastDashboard trialAction={previewJulyMoves} columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
+    {budget && board && pilot && journey ? <ForecastDashboard trialAction={previewJulyMoves} initialFocus={initialFocus}
+      trialScope={plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
+      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
       header={<ForecastBudgetSummary month="Juillet 2026" cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)}
         nextAction={pendingCards.length ? { id: "pending", label: "Vérifier les dépenses réservées" }
@@ -106,6 +112,13 @@ function julyJourney(budget: JulyBudget): BudgetJourney {
   };
 }
 
+function julyDates(budget: JulyBudget) {
+  return [
+    ...budget.fixedCalendar.filter(item => item.status === "planned").map(item => ({ ...item, note: "Charge fixe" })),
+    ...budget.plannedCalendar.map(item => ({ ...item, note: "Carte prévue" })),
+  ].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
+}
+
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, pendingCards: readonly RealizedCard[],
   unpricedCards: number, composerEnabled: boolean): [ForecastModule[], ForecastModule[]] {
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
@@ -133,6 +146,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       context={Number(budget.fixedPending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
       <ForecastPostOperations title="Échéances du mois" rows={budget.fixedCalendar.map(item => ({
         id: item.id, label: item.label, date: item.date, amount: item.amount,
+        href: item.date ? forecastCalendarDay(item.date, forecastFocusHref(JULY_COMPOSER_MONTH, { row: "fixed" }), item.id) : undefined,
         status: item.status === "planned" ? "due" : item.status === "pending" ? "pending" : "paid",
       }))} />
     </ForecastPost>,
@@ -146,16 +160,22 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     optional: <ForecastBreakdown rows={expenseRows(false)} />,
     projects: <><ForecastFacts rows={[[ "Couvert par les enveloppes", forecastMoney(total(...budget.rows.map(row => row.covered))) ],
       [ "Supplément sur le mois", forecastMoney(journey.amounts.projects) ]]} />
-      <ForecastBreakdown rows={budget.plannedCalendar.filter(item => item.category !== "fixed").map(item => {
+      <ForecastBreakdown useFocus rows={budget.plannedCalendar.filter(item => item.category !== "fixed").map(item => {
         const owner = item.id.slice(0, item.id.lastIndexOf(":"));
         const lines = budget.planned.filter(line => line.owner === owner);
         const canMove = item.amount !== null && new Set(lines.map(line => line.date)).size === 1
           && lines.every(line => line.amount !== null && line.category !== "fixed");
-        return { id: item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount),
+        const origin = forecastFocusHref(JULY_COMPOSER_MONTH, { row: "projects", item: canMove ? owner : item.id });
+        const edit = composerEnabled ? returnToForecast(JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner), origin) : undefined;
+        return { id: canMove ? owner : item.id, label: item.label, value: item.amount === null ? "À chiffrer" : forecastMoney(item.amount),
           note: day(item.date) + " · Prévu",
-          detail: canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
-            cutoff="2026-07-16" date={item.date} composerHref={composerEnabled ? JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner) : undefined} />
-            : <p>Vérifie le montant et les dates des lignes de cette carte dans Composer.</p> };
+          detail: <>
+            <ForecastTiming id={owner} date={item.date} dateKind="card" origin={origin} item={owner} />
+            {canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
+              cutoff="2026-07-16" date={item.date} composerHref={edit} />
+              : <p>Vérifie les montants et les dates de cette carte.</p>}
+            {edit && <Link href={edit} prefetch={false}>Ouvrir cette carte dans Édition</Link>}
+          </> };
       })} />
       {composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
@@ -183,10 +203,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     const gap = difference(row.total.central, reference?.central ?? null);
     return reference && gap !== null && Math.abs(Number(gap)) >= 15 ? [{ row, reference, gap }] : [];
   }).sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2);
-  const dates = [
-    ...budget.fixedCalendar.filter(item => item.status === "planned").map(item => ({ ...item, note: "Charge fixe" })),
-    ...budget.plannedCalendar.map(item => ({ ...item, note: "Carte prévue" })),
-  ].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
+  const dates = julyDates(budget);
   return [left, [
     { id: "verification", title: "À vérifier", icon: "events", variant: "attention",
       rows: evidenceRows.length ? evidenceRows : [{ id: "clear", label: "Aucun paiement signalé" }] },
@@ -198,7 +215,8 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     { id: "deadlines", title: "Prochaines échéances", icon: "events", variant: "timeline",
       calendar: { month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, dates: dates.map(item => item.date) },
       rows: dates.length ? [...dates.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), dateLabel: day(item.date), date: item.date, note: item.note,
-        detail: <p>{day(item.date)} · {item.note} · {forecastMoney(item.amount)}</p> })),
+        detail: <ForecastTiming id={item.id} date={item.date} dateKind={item.note === "Charge fixe" ? "fixed" : "card"}
+          origin={forecastFocusHref(JULY_COMPOSER_MONTH, { row: item.id })} item={item.id} /> })),
         ...(dates.length > 3 ? [{ id: "all-dates", label: "Toutes les échéances", value: String(dates.length),
           detail: <ForecastLines rows={dates.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · " + item.note }))} /> }] : [])]
         : [{ id: "no-date", label: "Aucune échéance à venir renseignée" }] },

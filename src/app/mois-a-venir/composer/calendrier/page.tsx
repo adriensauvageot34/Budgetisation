@@ -1,3 +1,5 @@
+import { readForecastReturn } from "../../forecast-links";
+import { isForecastDate } from "@/domain/phase2/forecast-trial";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, redirect } from "next/navigation";
@@ -20,7 +22,7 @@ const months = [...ARCHIVED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, ...forecastWin
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Calendrier de Composer" };
 
-export default async function ComposerCalendarPage({ searchParams }: { searchParams: Promise<{ month?: string | string[]; jour?: string | string[] }> }) {
+export default async function ComposerCalendarPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [session, params] = await Promise.all([withProductAuthentication(getAuthenticatedBootstrapClient), searchParams]);
   const household = await getBootstrapHousehold(session);
   if (!household) notFound();
@@ -45,10 +47,13 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
     return readComposerCalendar({ mode, context, cache: createMonthSourceCache(session.supabase, context, month) }, month);
   });
   const button = styles.reconstructionLink;
+  const returnHref = readForecastReturn(params.retour);
+  const proposedDate = returnHref && isForecastDate(params["date-proposee"]) ? params["date-proposee"] : undefined;
   return <div className={clay.workspace}>
     <h1 className="sr-only">Calendrier · {monthLabel(month)}</h1>
     <AppToolbarContent className={styles.compactToolbar}>
       {imported && <small>Données bancaires partielles</small>}
+      {returnHref && <Link className={button} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>}
       <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>
         {mode !== "pilot" && <Link className={button} href={realizedComposerHref(month)}>Cartes</Link>}
         <span className={`${button} ${clay.activeView}`} aria-current="page">
@@ -63,6 +68,7 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
       </nav>
     </AppToolbarContent>
     <ComposerCalendar key={month} calendar={calendar} month={month} today={mode === "pilot" ? JULY_PILOT_DATE : now}
-      initialDay={typeof params.jour === "string" ? params.jour : undefined} />
+      initialDay={isForecastDate(params.jour) ? params.jour : undefined}
+      initialItem={typeof params.carte === "string" ? params.carte : undefined} proposedDate={proposedDate} />
   </div>;
 }

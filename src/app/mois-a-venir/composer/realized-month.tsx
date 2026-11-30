@@ -312,10 +312,11 @@ function RealizedDetail({ card, month, terms, open }: {
   </>;
 }
 
-export function RealizedComposerMonth({ overview: packed, initialDetail, editableSourceIds, initialCardId, pilot = false, initialStatus, savingsTarget }: {
+export function RealizedComposerMonth({ overview: packed, initialDetail, editableSourceIds, initialCardId, pilot = false, initialStatus, savingsTarget, returnHref }: {
   overview: PackedRealizedOverview; initialDetail?: InitialRealizedDetail; editableSourceIds?: readonly string[]; initialCardId?: string; pilot?: boolean;
   initialStatus?: JulyPilotStatus;
   savingsTarget?: { id: string; label: string };
+  returnHref?: string;
 }) {
   const overview = useMemo(() => unpackRealizedOverview(packed), [packed]);
   const [sortOrder, setSortOrder] = useState<SortOrder>(pilot ? "date" : "amount-desc");
@@ -541,6 +542,7 @@ export function RealizedComposerMonth({ overview: packed, initialDetail, editabl
           <X size={16} aria-hidden="true" />
         </button>}
       </div>
+      {returnHref && <Link className={styles.editCard} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>}
       {savingsTarget && <Link className={styles.editCard} href={savingsGoalHref(savingsTarget.id)} prefetch={false}>
         <PiggyBank size={15} aria-hidden /> Lier une dépense à {savingsTarget.label}
       </Link>}

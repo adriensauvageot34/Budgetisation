@@ -397,3 +397,6 @@
 @media (prefers-reduced-motion: reduce) {
   .calendar *, .calendar *::before, .calendar *::after { transition: none !important; }
 }
+
+.forecastProposed { display:inline-block; color:#345685; background:#e6edfa; border:1px dashed #8198bc; padding:1px 4px; border-radius:4px; font-size:.62rem; }
+.day[data-forecast-proposed] { outline:1px dashed #8198bc; outline-offset:-2px; }

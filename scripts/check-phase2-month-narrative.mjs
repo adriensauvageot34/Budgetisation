@@ -177,6 +177,23 @@ const cards=renderToStaticMarkup(React.createElement(ForecastPostOperations,{row
 assert.match(cards,/Voir les 2 autres opérations/);
 assert.match(cards,/Opération 5/);
 assert.doesNotMatch(cards,/Opération 3/);
+const { previewForecastSavingsFunding } = require("../src/server/phase2/forecast-savings.ts");
+const { forecastFocusHref, forecastCalendarDay, forecastGoalHref, readForecastReturn } = require("../src/app/mois-a-venir/forecast-links.ts");
+const goal = { goalId:randomUUID(), label:"Voyage synthétique", project:"travel", targetCents:50000, deadline:"2026-12-12",
+  revision:1, allocations:[{id:randomUUID(),month:"2026-11",status:"saved",accounted:true,cents:25000},
+    {id:randomUUID(),month:"2026-12",status:"planned",accounted:false,cents:10000}],
+  purchaseAmounts:[] };
+const funding = previewForecastSavingsFunding({costItems:project("380.00").costItems},goal,"2026-12");
+assert.deepEqual([funding.bankCents,funding.fromSavings,funding.fromReservation,funding.extra],[38000,25000,10000,3000]);
+const afterDebit = previewForecastSavingsFunding({costItems:project("380.00").costItems},
+  {...goal,purchaseAmounts:[{goalId:goal.goalId,date:"2026-12-05",cents:12000,livretCents:2000}]},"2026-12");
+assert.deepEqual([afterDebit.fromSavings,afterDebit.fromReservation,afterDebit.extra],[23000,0,15000]);
+const origin = forecastFocusHref("2026-12",{row:"savings",item:goal.goalId});
+assert.equal(new URL(forecastGoalHref("2026-12",goal.goalId,origin,goal.allocations[1].id),"https://example.test").searchParams.get("retour"),origin);
+assert.equal(new URL(forecastCalendarDay("2026-12-12",origin,undefined,"2026-12-19"),"https://example.test").searchParams.get("date-proposee"),"2026-12-19");
+assert.equal(readForecastReturn(origin),origin);
+assert.equal(readForecastReturn("//example.test/mois-a-venir?poste=savings"),undefined);
+assert.equal(readForecastReturn("/\\[?poste=savings"),undefined);
 const {MonthStory}=require("../src/app/mois-a-venir/month-story.tsx");
 const {AppRouterContext}=require("next/dist/shared/lib/app-router-context.shared-runtime");
 const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}};

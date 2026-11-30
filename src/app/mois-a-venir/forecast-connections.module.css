@@ -1,0 +1,55 @@
+.timing, .funding, .readouts, .goal, .comparison {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.timing section, .goal, .readouts > div, .comparison > div {
+  min-width: 0;
+  padding: 6px 8px;
+  background: #fffbff;
+  border: 1px solid #e3d2ed;
+  border-radius: 8px;
+}
+
+.timing header, .goal header, .funding label, .funding form, .choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.timing ul { margin-block: 4px; }
+.timing li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+.timing time { color: #5e3a86; }
+.timing li b { white-space: nowrap; font-size: .7rem; }
+.timing a, .funding a, .goal a { display: inline-flex; gap: 4px; align-items: center; color: #5c3782; font-weight: 750; }
+.timing small, .funding small, .goal small, .comparison small { color: #665471; }
+
+.funding button, .goal button {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid #ddc8eb;
+  border-radius: 6px;
+  background: #fbf5ff;
+  color: #5c3782;
+  cursor: pointer;
+}
+
+.funding button:hover, .funding button[aria-pressed="true"], .goal button:hover { background: #edddfa; }
+.funding button:disabled { opacity: .6; cursor: default; }
+.funding input { min-width: 0; max-width: 100%; padding: 2px 5px; border: 1px solid #dfcce9; border-radius: 5px; background: #fffaff; }
+.funding input[inputmode="decimal"] { width: 8ch; }
+
+.readouts, .comparison { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+.readouts > div, .comparison > div { display: grid; align-content: start; gap: 2px; }
+.readouts > div > span, .comparison > div > span { font-size: .7rem; color: #624d70; }
+.readouts strong, .comparison strong { font-size: .86rem; font-weight: 810; }
+.goal header > strong { margin-inline-end: auto; font-weight: 820; }
+.goalLinks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
+.paymentList { display: grid; gap: 3px; }
+.paymentList li { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 3px 7px; padding-block: 3px; }
+.cardLayout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); gap: 6px; }

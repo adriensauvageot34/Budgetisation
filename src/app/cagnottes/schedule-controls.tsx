@@ -123,11 +123,13 @@ export function SavingsFundingPlanner({ goalId, revision, months, selected, rema
   </div>;
 }
 
-export function SavingsPartialMove({ goalId, revision, allocationId, months, cents }: {
+export function SavingsPartialMove({ goalId, revision, allocationId, months, cents, proposal }: {
   goalId: string; revision: number; allocationId: string; months: MonthChoice[]; cents: number;
+  proposal?: { month: string; cents: number };
 }) {
-  const [month, setMonth] = useState(months[0].value);
-  const [amount, setAmount] = useState(savingsEuros(cents).replace(".", ","));
+  const offered = proposal && months.some(row => row.value === proposal.month) && proposal.cents > 0 && proposal.cents <= cents ? proposal : undefined;
+  const [month, setMonth] = useState(offered?.month ?? months[0].value);
+  const [amount, setAmount] = useState(savingsEuros(offered?.cents ?? cents).replace(".", ","));
   const schedule = useSchedule();
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -136,6 +138,7 @@ export function SavingsPartialMove({ goalId, revision, allocationId, months, cen
   }
   return <div className={styles.planner}>
     <form className={styles.form} onSubmit={submit}>
+      {offered && <p>Proposition reprise de Prévisions. Recalcule l’effet du report avant de le confirmer.</p>}
       <label>Reporter vers<select value={month} disabled={schedule.pending} onChange={event => { setMonth(event.target.value); schedule.reset(); }}>
         {months.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
       <label>Montant à reporter (€)<input inputMode="decimal" required value={amount} disabled={schedule.pending}
