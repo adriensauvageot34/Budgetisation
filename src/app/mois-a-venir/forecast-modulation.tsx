@@ -6,9 +6,9 @@ import { ForecastJump } from "./forecast-decision";
 import { ForecastAdditionControl, ForecastAppliedEdits, ForecastReductionControl, type ForecastAdjustablePost } from "./forecast-adjustment-controls";
 import type { ForecastModule, ForecastRow } from "./forecast-dashboard";
 
-export function forecastModulation({ daily, optional, activities, groceryCard, savingsHref, purchaseHref, optionalDetails }: {
+export function forecastModulation({ daily, optional, activities, groceryCard, groceryDestination = "projects", savingsHref, purchaseHref, optionalDetails }: {
   daily: readonly ForecastAdjustablePost[]; optional: readonly ForecastAdjustablePost[]; activities: readonly ForecastRow[];
-  groceryCard?: string; savingsHref?: string; purchaseHref?: string; optionalDetails?: ReactNode;
+  groceryCard?: string; groceryDestination?: "groceries" | "projects"; savingsHref?: string; purchaseHref?: string; optionalDetails?: ReactNode;
 }): ForecastModule {
   const posts = [...daily, ...optional];
   const groceries = posts.find(row => row.key === "groceries");
@@ -25,8 +25,9 @@ export function forecastModulation({ daily, optional, activities, groceryCard, s
     choice: { group: "reduce", state: post.available === null ? "unknown" : Number(post.available) > 0 ? "estimated" : "protected",
       action: Number(post.available) > 0 ? "Réduire ce montant" : post === groceries && groceryCard ? "Voir les cartes de courses" : "Voir le détail" },
     detail: <><ForecastReductionControl post={post} />
-      {post === groceries && <ForecastJump row={groceryCard ? "projects" : "groceries"} item={groceryCard}>
-        {groceryCard ? "Ouvrir une carte de courses prévue" : "Voir l’enveloppe des courses"}</ForecastJump>}</>,
+      {post === groceries && <ForecastJump row={groceryCard ? groceryDestination : "groceries"}
+        item={groceryDestination === "projects" ? groceryCard : undefined}>
+        {groceryCard && groceryDestination === "projects" ? "Ouvrir une carte de courses prévue" : "Voir les achats de courses"}</ForecastJump>}</>,
   });
   const [nextActivity, ...otherActivities] = activities;
   return {

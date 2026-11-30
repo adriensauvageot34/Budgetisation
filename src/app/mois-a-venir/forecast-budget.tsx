@@ -59,7 +59,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
       </div>
       {actions}
     </div>
-    <ForecastDiagnosis month={month} cutoff={cutoff} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
+    <ForecastDiagnosis month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />

@@ -140,8 +140,9 @@ function OutcomeRange({ value, range }: { value: string; range: ForecastBudgetRa
   </figure>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
+  simulation?: boolean;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -187,7 +188,7 @@ export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remainin
         <button type="button" onClick={() => openRow("margin")}>Tester un montant <ArrowRight size={13} aria-hidden /></button>
       </div>
       <div className={styles.monthReadout} data-forecast-outcome data-risk={shortfall || undefined}>
-        <span>{result ? "Budget avec l’essai au" : "Budget prévu en fin de mois"} <time dateTime={last}>{labelDate(last)}</time></span>
+        <span>{result ? "Budget avec l’essai au" : simulation ? "Budget simulé au" : "Budget prévu en fin de mois"} <time dateTime={last}>{labelDate(last)}</time></span>
         <strong>{balanceText(value)}</strong>
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
         {value === null && <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>}

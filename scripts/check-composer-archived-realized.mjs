@@ -346,7 +346,8 @@ assert.match(pilotHtml, /Filtrer par type d’opération/u);
 assert.match(pilotHtml, /Montant à confirmer/u);
 assert.match(pilotHtml, /Éléments budgétés/u);
 assert.doesNotMatch(pilotHtml, /Bancaire Repas/u);
-const { readJulyBudget } = require("@/server/phase2/planner/july-budget");
+const { readJulyBudget, presentJulyBudgetJourney } = require("@/server/phase2/planner/july-budget");
+const { forecastBudgetReading } = require("@/server/phase2/forecast-budget-presentation");
 const { reconstructedId } = require("@/domain/phase2/planner/realized-month-entry");
 const { reconstructJulyDraft } = require("@/server/phase2/planner/reconstruct-july-draft");
 const { componentId } = require("@/domain/phase2/planner/identity");
@@ -397,6 +398,13 @@ assert.equal(revisedGlass.fixedPlanned, "40.00");
 assert.equal(revisedGlass.rows.find(row => row.key === "other").priced, "12.00");
 assert.equal(Number(revisedGlass.strictMinimum) - Number(julyGlass.strictMinimum), 15);
 assert.equal(Number(revisedGlass.totalExpenses.central) - Number(julyGlass.totalExpenses.central), 27);
+const undatedGlass = readJulyBudget(julySource, july, julyEvidence, {
+  semanticState: { ...semanticState, contexts: [...semanticState.contexts, { contextOccurrenceId: newId, fields: {}, templateKey: "purchase" }] },
+  board: { contexts: [] },
+  preview: { compiled: { components: [{ ...newComponent, plannedDate: null }], contexts: [] } },
+});
+assert.equal(undatedGlass.plannedCards.find(item => item.date === null)?.knownAmount, "12.00");
+assert(!undatedGlass.plannedCalendar.length);
 const grocery = { id: "careful-groceries", label: "Courses", section: "daily", art: { iconKey: "groceries" },
   payments: [{ ...julyPayment("Courses prévues", "2026-07-19", "-1.00"), category: "Courses alimentaires" }] };
 const julyWithGroceries = { ...julySource, cards: [...julySource.cards, grocery] };
@@ -406,6 +414,9 @@ const coveredGroceries = stockedGlass.rows.find(row => row.key === "groceries");
 assert.equal(coveredGroceries.priced, "1.00");
 assert.equal(Number(coveredGroceries.balance.central), Math.max(Number(usualGroceries.balance.central) - 1, 0));
 assert.equal(Number(coveredGroceries.total.central), Math.max(Number(usualGroceries.total.central), 1));
+const groceryJourney = presentJulyBudgetJourney(stockedGlass);
+assert.equal(groceryJourney.amounts.groceries, coveredGroceries.total.central);
+assert.equal(forecastBudgetReading(groceryJourney.amounts).at(-1).remaining, stockedGlass.final.central);
 const groceryOwner = stockedGlass.planned.find(line => line.label === "Courses prévues").owner;
 const withinJuly = readJulyBudget(julyWithGroceries, projectJulyPilot(julyWithGroceries), julyEvidence, null,
   [{ id: groceryOwner, date: "2026-07-23" }]);
