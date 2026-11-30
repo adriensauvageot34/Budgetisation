@@ -45,6 +45,7 @@ export type RealizedPayment = Readonly<{
   recipient?: string;
   mobilityNote?: string;
   reviewGroup?: string;
+  julyOriginalCardId?: string;
   reviewActor?: string;
   inferredEvent?: boolean;
   components: readonly { id: string; label: string; amount: string }[];
@@ -840,7 +841,8 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
       card = cards.get(fallback.id) ?? fallback;
       cards.set(card.id, card);
     }
-    card.payments.push(inferredEvent ? { ...payment, inferredEvent } : payment);
+    card.payments.push(july ? { ...payment, julyOriginalCardId: card.id, ...(inferredEvent ? { inferredEvent } : {}) }
+      : inferredEvent ? { ...payment, inferredEvent } : payment);
     const work = workCards.get(card.id);
     if (work) {
       for (const eventId of linkedEvents ?? []) paidMeals.add(eventId);

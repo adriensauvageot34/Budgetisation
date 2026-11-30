@@ -386,18 +386,26 @@ const savedComponents = savedItems.map((item, index) => ({
 const newId = reconstructedId(julySource.month, "fixture-new-intention");
 const newComponent = { componentId: "fixture-new", contextOccurrenceId: newId, externalEntryId: null, label: "Nouvel achat",
   plannedDate: "2026-07-21", evaluation: { economicAmount: "12.00" }, binding: { relation: "EXTRA_TO_SLOT" } };
-const revisedGlass = readJulyBudget(julySource, july, julyEvidence, {
+const savedDraft = {
   semanticState: { ...semanticState, contexts: [...semanticState.contexts, { contextOccurrenceId: newId, fields: { plannedDate: "2026-07-21" }, templateKey: "purchase" }] },
   board: { contexts: [{ contextOccurrenceId: fixedRoot.contextOccurrenceId, label: fixedRoot.fields.label }] },
   preview: { compiled: { components: [...savedComponents, newComponent], contexts: [{
     contextOccurrenceId: fixedRoot.contextOccurrenceId, componentSlots: [{ slotKey: "item", selections: savedItems }],
   }] } },
-});
+};
+const revisedGlass = readJulyBudget(julySource, july, julyEvidence, savedDraft);
 assert.equal(revisedGlass.fixedConfirmed, "60.00");
 assert.equal(revisedGlass.fixedPlanned, "40.00");
 assert.equal(revisedGlass.rows.find(row => row.key === "other").priced, "12.00");
 assert.equal(Number(revisedGlass.strictMinimum) - Number(julyGlass.strictMinimum), 15);
 assert.equal(Number(revisedGlass.totalExpenses.central) - Number(julyGlass.totalExpenses.central), 27);
+const reviewedJulySource = { ...julySource, cards: julySource.cards.map(card => card.id === "fixed" ? {
+  ...card, id: "review-fixed", payments: card.payments.map(payment => ({ ...payment, julyOriginalCardId: card.id })),
+} : card) };
+const reviewedJulyBudget = readJulyBudget(reviewedJulySource, projectJulyPilot(reviewedJulySource), julyEvidence, savedDraft);
+assert.equal(reviewedJulyBudget.fixedConfirmed, "60.00");
+assert.equal(reviewedJulyBudget.fixedPlanned, "40.00");
+assert.deepEqual(reviewedJulyBudget.final, revisedGlass.final, "Reviewed grouping must not turn paid draft entries into future expenses");
 const undatedGlass = readJulyBudget(julySource, july, julyEvidence, {
   semanticState: { ...semanticState, contexts: [...semanticState.contexts, { contextOccurrenceId: newId, fields: {}, templateKey: "purchase" }] },
   board: { contexts: [] },
