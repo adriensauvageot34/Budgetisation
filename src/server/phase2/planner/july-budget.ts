@@ -77,6 +77,13 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
   if (!model) return planned;
   const pastAndFutureSeeds = new Map([...julyReconstructedLines(source)].flatMap(([cardId, lines]) => lines
     .map(line => [reconstructedId(source.month, `${cardId}:${line.key}`), line.paymentId] as const)));
+  // Saved drafts retain the original card identity when the review moves a
+  // payment into another card. The bank operation still owns its payment state.
+  for (const card of source.cards) for (const payment of card.payments) {
+    if (payment.flow === "expense" && payment.julyOriginalCardId && payment.julyOriginalCardId !== card.id) {
+      pastAndFutureSeeds.set(reconstructedId(source.month, `${payment.julyOriginalCardId}:${payment.id}`), payment.id);
+    }
+  }
   const plannedByPayment = new Map(planned.map(line => [line.id, line]));
   const raw = new Map(model.semanticState.contexts.map(context => [context.contextOccurrenceId, context]));
   const cards = new Map(model.board.contexts.map(card => [card.contextOccurrenceId, card]));
