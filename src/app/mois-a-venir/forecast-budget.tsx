@@ -1,10 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { difference, total, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
-import { plannedDayLabel } from "./composer/display";
+import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
 import { ForecastDiagnosis } from "./forecast-decision";
-import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
+import type { ForecastBudgetWindow, ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
 import styles from "./forecast-dashboard.module.css";
@@ -45,8 +45,9 @@ export function budgetModules(journey: BudgetJourney, decision: ForecastDecision
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], nextAction, current, simulation, warning, actions }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, remaining, resources = [], nextAction, current, simulation, warning, actions }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
+  remaining?: ForecastBudgetWindow;
   resources?: readonly string[]; nextAction: { id: string; label: string; item?: string }; current: boolean; simulation?: boolean;
   warning?: string; actions?: ReactNode;
 }) {
@@ -54,12 +55,13 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
   return <header className={styles.budgetHeader}>
     <div className={styles.controls}>
       <div className={styles.intro}>
-        <h2>Prévisions <span>{month}</span></h2>
+        <h2>Prévisions <span>{monthLabel(month)}</span></h2>
         <p>{simulation ? "Simulation au" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>{warning && <> · {warning}</>}</p>
       </div>
       {actions}
     </div>
-    <ForecastDiagnosis margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null} cash={cash}
+    <ForecastDiagnosis month={month} cutoff={cutoff} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
+      cash={cash} remaining={remaining} bankEnd={decision.bankEnd}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />
   </header>;

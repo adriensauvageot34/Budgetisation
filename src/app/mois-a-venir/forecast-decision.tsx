@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRight, CalendarDays, History, Wallet } from "lucide-react";
-import type { ForecastCashPath, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { AlertCircle, ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, History, ShoppingBag, Wallet } from "lucide-react";
+import type { ForecastBudgetRange, ForecastBudgetWindow, ForecastCashPath, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
 import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { plannerDigest } from "@/domain/phase2/planner/json";
 import styles from "./forecast-dashboard.module.css";
@@ -37,12 +37,14 @@ export function ForecastJump({ row, item, children }: { row: string; item?: stri
 }
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 const money = (amount: string) => euros.format(Math.abs(Number(amount)));
+const signedEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", signDisplay: "exceptZero" });
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
 const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
 const labelDate = (value: string) => dateFormat.format(new Date(value + "T12:00:00Z"));
 
 function forecastTrialBasis(result: SuccessfulTrial) {
   return plannerDigest({ before: result.before, after: result.after, next: result.next,
+    range: result.rangeAfter ?? null, remaining: result.remainingAfter ?? null,
     opening: result.cashBefore.opening, points: result.cashBefore.points, missing: result.cashBefore.missing });
 }
 
@@ -102,31 +104,41 @@ function balanceText(amount: string | null) {
   return money(amount) + " restent";
 }
 
-function CashReadout({ path }: { path: ForecastCashPath }) {
-  const point = path.lowest;
-  const risk = point && Number(point.amount) < 0;
-  const lowIndex = point ? path.points.findIndex(item => item.date === point.date && item.amount === point.amount && item.label === point.label) : -1;
-  const lowDay = path.firstShortfall ?? point;
-  const nextReceipt = lowIndex >= 0 && risk ? path.points.slice(lowIndex + 1).find(item => item.inflow) : null;
-  return <div className={styles.cashReadout} data-risk={risk || undefined}>
-    <span><CalendarDays size={15} aria-hidden />Compte bancaire</span>
-    <strong>{path.opening !== null && Number(path.opening) < 0
-      ? money(path.opening) + " manquent dès le départ"
-      : point ? risk ? money(point.amount) + " manqueraient le " + labelDate(point.date)
-      : "Point bas daté · " + money(point.amount)
-      : path.opening !== null ? "Solde de départ · " + money(path.opening) : "Trésorerie à confirmer"}</strong>
-    {lowDay && <div className={styles.cashMilestones} aria-label="Repères sur les mouvements datés">
-      <span><time dateTime={lowDay.date}>{labelDate(lowDay.date)}</time>{risk && lowDay !== point ? "Premier manque" : lowDay.label}</span>
-      {risk && lowDay !== point && point && <span><time dateTime={point.date}>{labelDate(point.date)}</time>Point bas</span>}
-      {nextReceipt && <span><time dateTime={nextReceipt.date}>{labelDate(nextReceipt.date)}</time>Rentrée prévue</span>}
-    </div>}
-    {point && (path.missing.length > 0 || path.estimatedDates) && <small>{path.missing.length ? "Estimation sur les mouvements datés disponibles" : "Selon les dates prévues"}</small>}
-    {!!path.missing.length && <small>{path.missing[0]}{path.missing.length > 1 ? " · +" + (path.missing.length - 1) + " à préciser" : ""}</small>}
+function CashReadout({ path, month, cutoff, end }: { path: ForecastCashPath; month: string; cutoff: string; end: string | null }) {
+  const underway = cutoff.startsWith(month);
+  const low = path.lowest;
+  return <div className={styles.cashReadout} data-forecast-account data-risk={path.opening !== null && Number(path.opening) < 0 || undefined}>
+    <span><Wallet size={15} aria-hidden />{underway ? <>Sur le compte le <time dateTime={cutoff}>{labelDate(cutoff)}</time></> : "Sur le compte au début du mois"}</span>
+    <strong>{!underway ? "À confirmer" : path.opening === null ? "Solde inconnu" : euros.format(Number(path.opening))}</strong>
+    {!underway ? <small>À partir d’un solde bancaire daté.</small> : path.opening === null ? <small>Il manque un solde de référence à cette date.</small>
+      : <small>{end !== null ? "Solde prévu en fin de mois · " + euros.format(Number(end)) : "Solde final à confirmer"}</small>}
+    {low && Number(low.amount) < 0 && <small>Point bas {path.missing.length ? "sur les flux datés" : "prévu"} · {euros.format(Number(low.amount))} le {labelDate(low.date)}</small>}
   </div>;
 }
 
-export function ForecastDiagnosis({ margin, range, cash, resourceNames, unpriced, reserved, restaurant, action }: {
-  margin: string | null; range: readonly [string, string] | null; cash: ForecastCashPath; resourceNames: readonly string[];
+function OutcomeRange({ value, range }: { value: string; range: ForecastBudgetRange }) {
+  const low = Number(range[0]), high = Number(range[1]);
+  if (low === high) return null;
+  const middle = Number(value);
+  const min = Math.min(0, low, middle), max = Math.max(0, high, middle);
+  const at = (n: number) => 6 + 88 * (n - min) / (max - min);
+  const lossShare = Math.min(1, Math.max(0, -low / (high - low))) * 100 + "%";
+  return <figure className={styles.outcomeRange}>
+    <div className={styles.outcomeTrack} aria-hidden="true">
+      <i data-scenario style={{
+        insetInlineStart: at(low) + "%", insetInlineEnd: (100 - at(high)) + "%", "--loss-share": lossShare,
+      } as CSSProperties} />
+      <i data-zero style={{ insetInlineStart: at(0) + "%" }}><b>0 €</b></i>
+      <i data-estimate style={{ insetInlineStart: at(middle) + "%" }} />
+    </div>
+    <figcaption>{high < 0 ? <>Il manque de <b>{money(range[1])}</b> à <b>{money(range[0])}</b> selon le scénario.</>
+      : <>Selon le scénario · <b>{euros.format(low)}</b> à <b>{euros.format(high)}</b></>}</figcaption>
+  </figure>;
+}
+
+export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
+  month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
+  remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
   const trial = useContext(TrialContext);
@@ -134,34 +146,62 @@ export function ForecastDiagnosis({ margin, range, cash, resourceNames, unpriced
   const result = trial?.result;
   const value = result ? result.after : margin;
   const displayedCash = result?.cashAfter ?? cash;
-  const cashFirst = displayedCash.lowest !== null && Number(displayedCash.lowest.amount) < 0 && !displayedCash.missing.length
-    && value !== null && Number(value) >= 0;
-  const budget = <div className={styles.monthReadout} data-risk={value !== null && Number(value) < 0 || undefined}>
-    <span><Wallet size={15} aria-hidden />Budget prévu en fin de mois</span>
-    <strong>{balanceText(value)}</strong>
-    {result ? <small>Programme actuel · {balanceText(result.before)}</small>
-      : margin === null ? <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>
-      : range && range[0] !== range[1] ? <small>{Number(range[1]) < 0 ? "Déficit jusque dans le scénario calme affiché"
-        : Number(range[0]) < 0 ? "Le résultat peut passer sous zéro" : "Selon le programme actuel"} · {euros.format(Number(range[0]))} à {euros.format(Number(range[1]))}</small>
-      : <small>Selon le programme actuel</small>}
-  </div>;
-  return <div className={styles.diagnosis} data-forecast-diagnosis data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
+  const displayedRange = result ? result.rangeAfter ?? null : range;
+  const window = result ? result.remainingAfter : remaining;
+  const displayedBankEnd = result ? displayedCash.missing.length ? null : displayedCash.points.at(-1)?.amount ?? displayedCash.opening : bankEnd;
+  const last = new Date(Date.parse(nextForecastMonth(month) + "-01") - 86400000).toISOString().slice(0, 10);
+  const shortfall = value !== null && Number(value) < 0;
+  const noRoom = value !== null && Number(value) <= 0;
+  const cashRisk = Number(displayedCash.opening) < 0 || Number(displayedBankEnd) < 0 || Number(displayedCash.lowest?.amount) < 0;
+  const purchaseAvailable = value !== null && displayedBankEnd !== null && !cashRisk && Number(displayedBankEnd) > 0 && unpriced === 0
+    && (!displayedRange || Number(displayedRange[0]) > 0);
+  const purchaseNote = value === null ? "Il manque des montants dans la prévision."
+    : shortfall ? "Le programme déjà prévu dépasse le budget."
+    : noRoom ? "Le programme absorbe toute la marge prévue."
+    : cashRisk ? "Un manque est possible côté compte."
+    : displayedBankEnd === null ? "La marge du budget est positive. Le compte reste à vérifier."
+    : Number(displayedBankEnd) === 0 ? "Le solde projeté arrive à zéro."
+    : unpriced > 0 ? "Des achats prévus restent à chiffrer."
+    : displayedRange && Number(displayedRange[0]) <= 0 ? "Le scénario coûteux absorbe la marge."
+    : "Vérifie l’effet du montant sur le mois.";
+  return <div className={styles.diagnosis} data-forecast-diagnosis data-window={!!window || undefined}
+    data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
     <div className={styles.diagnosisReadouts} aria-live="polite">
-      {cashFirst ? <><CashReadout path={displayedCash} />{budget}</> : <>{budget}<CashReadout path={displayedCash} /></>}
+      <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
+      {window && <div className={styles.remainingReadout} data-forecast-remaining>
+        <span><CalendarDays size={15} aria-hidden />Au budget d’ici au <time dateTime={last}>{labelDate(last)}</time></span>
+        <dl>
+          <div data-flow="in"><dt><ArrowDownLeft size={13} aria-hidden />Entrées attendues</dt><dd>{signedEuros.format(Number(window.income))}</dd></div>
+          <div data-flow="out"><dt><ArrowUpRight size={13} aria-hidden />Dépenses à couvrir</dt><dd>{signedEuros.format(-Number(window.expenses))}</dd></div>
+        </dl>
+        <small>Effet sur le budget d’ici là · <b>{signedEuros.format(Number(window.difference))}</b></small>
+      </div>}
+      <div className={styles.monthReadout} data-forecast-outcome data-risk={shortfall || undefined}>
+        <span>Budget prévu en fin de mois <time dateTime={last}>{labelDate(last)}</time></span>
+        <strong>{balanceText(value)}</strong>
+        {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
+        {value === null && <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>}
+        {result && <small>Programme actuel · {balanceText(result.before)}</small>}
+      </div>
+      <div className={styles.purchaseReadout} data-forecast-purchase>
+        <span><ShoppingBag size={15} aria-hidden />Achats en plus</span>
+        <strong>{noRoom ? "0 € de marge" : purchaseAvailable ? money(value) + " côté budget" : "À vérifier"}</strong>
+        <small>{purchaseNote}</small>
+        <button type="button" onClick={() => openRow("margin")}>Tester un montant <ArrowRight size={13} aria-hidden /></button>
+      </div>
     </div>
-    <div className={styles.decisionAction}>
+    {(result || unpriced > 0 || Number(reserved) > 0 || Number(restaurant) > 0 || action.id !== "margin") && <div className={styles.decisionAction}>
       {result ? <><span><History size={15} aria-hidden />Essai · {trial.moves.length} {trial.moves.length === 1 ? "date modifiée" : "dates modifiées"}</span>
         <button type="button" onClick={() => trial.submit([])}>Revenir au programme actuel</button></> :
-        <button type="button" onClick={() => openRow(action.id, action.item)}>{action.label}<ArrowRight size={15} aria-hidden /></button>}
+        action.id !== "margin" && <button type="button" onClick={() => openRow(action.id, action.item)}>{action.label}<ArrowRight size={13} aria-hidden /></button>}
       {result?.next && <small>{monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))} · {money(result.next.moved)} déplacés
         {result.next.after !== null ? " · " + (result.next.before !== null ? balanceText(result.next.before) + " avant → " : "") + balanceText(result.next.after) : " · marge du mois d’arrivée à confirmer"}</small>}
-      {result && result.cashBefore.lowest && <small>Point bas daté du compte avant l’essai · {euros.format(Number(result.cashBefore.lowest.amount))} le {labelDate(result.cashBefore.lowest.date)}</small>}
       {!result && (unpriced > 0 || Number(reserved) > 0) && <small><AlertCircle size={13} aria-hidden />{[
         unpriced > 0 ? unpriced + (unpriced === 1 ? " carte à chiffrer" : " cartes à chiffrer") : "",
         Number(reserved) > 0 && reserved !== null ? money(reserved) + " réservés à vérifier" : "",
       ].filter(Boolean).join(" · ")}</small>}
-      {!result && restaurant !== null && Number(restaurant) > 0 && <small>{money(restaurant)} de restaurants et livraisons déjà dans la projection</small>}
-    </div>
+      {!result && restaurant !== null && Number(restaurant) > 0 && <small className={styles.included}>{money(restaurant)} de restaurants et livraisons déjà dans la projection</small>}
+    </div>}
   </div>;
 }
 

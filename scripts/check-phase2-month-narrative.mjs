@@ -221,7 +221,7 @@ assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to ve
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
 assert.match(html, /Déjà décidé/);
 assert.match(html, /Budget prévu en fin de mois/);
-assert.match(html, /Compte bancaire/);
+assert.match(html, /data-forecast-account/);
 assert.doesNotMatch(html, /Parcours du budget/);
 const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
 assert.deepEqual(await previewForecastExtra("250.00", null, "080,25"), { margin: "169.75", bank: null });
@@ -263,6 +263,26 @@ assert.equal(dated.firstShortfall.date, "2026-10-28");
 assert.equal(dated.points.at(-1).amount, "50.00");
 assert.equal(forecastCashPath("100", [{ date: debit.date, amount: "650", label: "Rentrée" }, debit], []).lowest.amount, "-600.00");
 assert.equal(forecastCashPath(null, [debit], ["Solde inconnu"]).lowest, null);
+const { julyBudgetWindow } = require("../src/server/phase2/planner/july-budget.ts");
+const { ForecastDiagnosis } = require("../src/app/mois-a-venir/forecast-decision.tsx");
+const window = julyBudgetWindow({
+  plannedIncome: "638.00", totalExpenses: { low: "2390.00", central: "2500.00", high: "2600.00" },
+  fixedConfirmed: "950.00", rows: [{ recorded: "290.00" }, { recorded: "120.00" }],
+});
+assert.deepEqual(window, { income: "638.00", expenses: "1140.00", difference: "-502.00" });
+const renderDiagnosis = (overrides = {}) => renderToStaticMarkup(React.createElement(ForecastDiagnosis, {
+  month: "2026-07", cutoff: "2026-07-15", margin: "-502", range: ["-630", "-380"], remaining: window,
+  bankEnd: null, cash: forecastCashPath(null, [], []), resourceNames: [], unpriced: 1, reserved: "40.00", restaurant: null,
+  action: { id: "pending", label: "Vérifier les dépenses" }, ...overrides,
+}));
+const julyDiagnosis = renderDiagnosis();
+assert.match(julyDiagnosis, /Sur le compte le .*15 juil/);
+assert.match(julyDiagnosis, /Solde inconnu/);
+assert.match(julyDiagnosis, /Dépenses à couvrir/);
+assert.match(julyDiagnosis, /502,00[^<]*manquent/);
+assert.match(julyDiagnosis, /0 € de marge/);
+assert.match(renderDiagnosis({ margin: "500", range: ["200", "800"] }), /La marge du budget est positive\. Le compte reste à vérifier/);
+assert.match(renderDiagnosis({ margin: "500", range: ["-30", "800"], bankEnd: "300", unpriced: 0 }), /Le scénario coûteux absorbe la marge/);
 assert.deepEqual(readForecastMoves([{ id: habitual.id, date: "2026-11-02" }], "2026-10", "2026-10-01"), [{ id: habitual.id, date: "2026-11-02" }]);
 assert.throws(() => readForecastMoves([{ id: habitual.id, date: "2026-11-31" }], "2026-10", "2026-10-01"), TypeError);
 assert.throws(() => readForecastMoves([{ id: habitual.id, date: "2026-12-01" }], "2026-10", "2026-10-01"), TypeError);

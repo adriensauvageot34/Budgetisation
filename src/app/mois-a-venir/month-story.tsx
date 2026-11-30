@@ -370,7 +370,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     datedEntries={moments.flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount),
       estimated: item.note === "Date estimée" }] : [])}
     fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)} plannedRow={readOnly ? undefined : applied ? "plan" : "planned"}
-    header={<ForecastBudgetSummary month={monthLabel(targetMonth)} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation}
+    header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation}
       cash={monthCashPath(scenario)} resources={missing} nextAction={nextAction}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
       actions={header} />} />;

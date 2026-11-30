@@ -273,7 +273,9 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown): P
         // The moved amount remains known when the other month's estimate cannot be derived.
       }
     }
+    const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
     return { ok: true, before: margin(initial), after: margin(variant),
+      rangeAfter: final ? [final.highConsumption, final.lowConsumption] : undefined,
       cashBefore: monthCashPath(initial.scenario), cashAfter: monthCashPath(variant.scenario), next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
