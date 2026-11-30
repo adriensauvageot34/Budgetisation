@@ -260,7 +260,7 @@ assert.equal(partial.economicPlan,null);
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Ressources à confirmer"])
+for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Voir les ressources à renseigner"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
 assert.match(partialHtml,/Marge à confirmer/);
