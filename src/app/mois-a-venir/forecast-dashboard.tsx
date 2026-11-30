@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronDown, Clock3 } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarArrowUp, ChevronDown, CircleMinus, CirclePlus, Clock3 } from "lucide-react";
 import type { ForecastEvidence } from "@/server/phase2/forecast-budget-presentation";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
@@ -24,6 +24,7 @@ export type ForecastRow = {
   evidence?: ForecastEvidence;
   evidenceTotal?: string | null;
   illustration?: ClayIconName;
+  choice?: { group: keyof typeof choiceGroups; action: string; state?: "estimated" | "protected" | "unknown" | "available" };
   detail?: ReactNode;
 };
 
@@ -43,6 +44,11 @@ export type ForecastModule = {
 const motionType = "forecast-layout";
 export const ForecastLayoutMotion = createContext<(update: () => void) => void>(update => update());
 const desktop = "(min-width: 900px) and (min-height: 570px)";
+const choiceGroups = {
+  reduce: { title: "Réduire une estimation", hint: "Libère de la marge", icon: CircleMinus },
+  move: { title: "Reporter une dépense", hint: "Vers une autre date", icon: CalendarArrowUp },
+  add: { title: "Ajouter au budget", hint: "Prend de la marge", icon: CirclePlus },
+} as const;
 
 export function ForecastDashboard({ columns, header, plannedRow, trialAction, initialFocus, trialScope, datedEntries = [], fundingGoals = [] }: {
   columns: readonly [readonly ForecastModule[], readonly ForecastModule[]];
@@ -102,7 +108,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     return <section className={styles.detail} id={detailId} aria-labelledby={triggerId}
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
       <div className={styles.detailBody} data-forecast-detail>
-        {row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
+        {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
         <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
       </div>
     </section>;
@@ -117,6 +123,41 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
 
   const selectedRowDate = columns.flat().find(module => module.id === selection?.module)?.rows.find(row => row.id === selection?.row)?.date;
 
+  function renderRow(module: ForecastModule, row: ForecastRow, rowIndex: number) {
+    const triggerId = detailId + "-" + module.id + "-row-" + rowIndex;
+    const open = selection?.module === module.id && selection.row === row.id;
+    const StatusIcon = module.id === "verification" && row.detail ? Clock3
+      : module.id === "changes" && row.value?.startsWith("+") ? ArrowUpRight
+      : module.id === "changes" && (row.value?.startsWith("-") || row.value?.startsWith("−")) ? ArrowDownRight : undefined;
+    const trigger = row.choice ? <>
+      <span className={styles.choiceLabel}>
+        {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
+        <span>{row.label}</span>
+      </span>
+      <span className={styles.choiceMeasure}>
+        {row.value && <strong>{row.value}</strong>}{row.note && <span>{row.note}</span>}
+      </span>
+      {row.detail && <span className={styles.choiceAction}>{open ? "Fermer" : row.choice.action}<ArrowRight size={13} aria-hidden /></span>}
+    </> : <>
+      {row.dateLabel && <time className={styles.deadlineDate} dateTime={row.date ?? undefined}>{row.dateLabel}</time>}
+      {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
+      {StatusIcon && <span className={styles.statusIcon} aria-hidden="true"><StatusIcon size={17} /></span>}
+      <span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact displayedTotal={row.evidenceTotal} />}</span>
+      {row.value && <strong>{row.value}</strong>}
+      {row.detail && <ChevronDown aria-hidden size={14} />}
+    </>;
+    const triggerClass = row.choice ? styles.choiceTile : styles.row;
+    return <DensityAtom key={row.id} name={row.id} minimum={1}
+      priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
+      <div className={styles.line} id={row.anchor} data-choice-state={row.choice?.state}
+        data-row-open={open || undefined} data-row-icon={StatusIcon || row.illustration ? "" : undefined}>
+        {row.detail ? <button type="button" id={triggerId} className={triggerClass} aria-expanded={open} aria-controls={open ? detailId : undefined}
+          onClick={event => toggle(module.id, row, event.currentTarget)}>{trigger}</button> : <div className={triggerClass}>{trigger}</div>}
+        {open && renderDetail(row, triggerId)}
+      </div>
+    </DensityAtom>;
+  }
+
   return <ForecastLayoutMotion.Provider value={changeLayout}><ForecastOpenRow.Provider value={openRow}><ForecastTrials action={trialAction} scope={trialScope} resumeId={initialFocus?.item}><ForecastDates.Provider value={setContextDate}><ForecastConnectionData.Provider value={{ entries: datedEntries, goals: fundingGoals }}><div className={styles.dashboard} data-forecast-workspace data-month-story onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented && selection) {
       event.preventDefault();
@@ -129,7 +170,6 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column>
         {modules.map(module => {
           const active = selection?.module === module.id;
-          const current = active ? module.rows.find(row => row.id === selection.row) : undefined;
           return <section key={module.id} className={styles.module} data-forecast-variant={module.variant} style={{ "--forecast-transition": "forecast-" + module.id } as CSSProperties} data-forecast-module={module.id} data-adaptive-region
             id={module.anchor} data-adaptive-active={active || undefined} aria-labelledby={detailId + "-" + module.id}>
             <div className={styles.flow} data-adaptive-flow>
@@ -146,33 +186,21 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
               {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={1} priority={125} className={styles.atom} motionClassName={styles.atomBody}>
                 <ForecastTimeline calendar={module.calendar} selectedDate={contextDate?.date ?? selectedRowDate} proposedDate={contextDate?.proposed} />
               </DensityAtom>}
-              {module.rows.map((row, rowIndex) => {
-                const triggerId = detailId + "-" + module.id + "-row-" + rowIndex;
-                const open = current === row;
-                const StatusIcon = module.id === "verification" && row.detail ? Clock3
-                  : module.id === "changes" && row.value?.startsWith("+") ? ArrowUpRight
-                  : module.id === "changes" && (row.value?.startsWith("-") || row.value?.startsWith("−")) ? ArrowDownRight : undefined;
-                const trigger = <>
-                  {row.dateLabel && <time className={styles.deadlineDate} dateTime={row.date ?? undefined}>{row.dateLabel}</time>}
-                  {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
-                  {StatusIcon && <span className={styles.statusIcon} aria-hidden="true"><StatusIcon size={17} /></span>}
-                  <span>{row.label}{row.note && <small>{row.note}</small>}{!open && row.evidence && <ForecastStatuses evidence={row.evidence} compact displayedTotal={row.evidenceTotal} />}</span>
-                  {row.value && <strong>{row.value}</strong>}
-                  {row.detail && <ChevronDown aria-hidden size={14} />}
-                </>;
-                return <DensityAtom key={row.id} name={row.id} minimum={1}
-                  priority={open ? 220 : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>
-                  <div className={styles.line} id={row.anchor} data-row-open={open || undefined} data-row-icon={StatusIcon || row.illustration ? "" : undefined}>
-                    {row.detail ? <button type="button" id={triggerId} className={styles.row} aria-expanded={open} aria-controls={open ? detailId : undefined}
-                      onClick={event => toggle(module.id, row, event.currentTarget)}>{trigger}</button> : <div className={styles.row}>{trigger}</div>}
-                    {open && renderDetail(row, triggerId)}
-                  </div>
-                </DensityAtom>;
-              })}
+              {module.rows.map((row, rowIndex) => !row.choice && renderRow(module, row, rowIndex))}
               {module.outlook && <DensityAtom key="outlook" name="outlook" minimum={1} priority={120} className={styles.atom} motionClassName={styles.atomBody}>
                 {module.outlook}
               </DensityAtom>}
             </div>
+            {(Object.keys(choiceGroups) as (keyof typeof choiceGroups)[]).map(key => {
+              const rows = module.rows.filter(row => row.choice?.group === key);
+              if (!rows.length) return null;
+              const { title, hint, icon: Icon } = choiceGroups[key];
+              const headingId = detailId + "-choice-" + key;
+              return <section key={key} className={styles.choiceGroup} data-adaptive-flow data-choice-group={key} aria-labelledby={headingId}>
+                <h3 id={headingId} className={styles.choiceHeading}><span><Icon size={15} aria-hidden />{title}</span><small>{hint}</small></h3>
+                {rows.map(row => renderRow(module, row, module.rows.indexOf(row)))}
+              </section>;
+            })}
           </section>;
         })}
       </div>)}
