@@ -206,18 +206,20 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     ...fixedToVerify.map(line => ({ ...line, status: "pending" as const })),
     ...upcoming.map(line => ({ ...line, status: "planned" as const }))].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   const mobility = intervals.get("manon-work-mobility");
-  const datedProjects = new Map<string, BudgetLine[]>();
-  for (const line of planned) if (line.category !== "fixed" && line.date) {
-    const key = `${line.owner}:${line.date}`;
-    datedProjects.set(key, [...(datedProjects.get(key) ?? []), line]);
+  const groupedProjects = new Map<string, BudgetLine[]>();
+  for (const line of planned) if (line.category !== "fixed") {
+    const key = `${line.owner}:${line.category}:${line.date ?? ""}`;
+    groupedProjects.set(key, [...(groupedProjects.get(key) ?? []), line]);
   }
-  const plannedCalendar = [...datedProjects].map(([id, lines]) => ({
-    id, label: lines[0]!.family, date: lines[0]!.date!,
+  const plannedCards = [...groupedProjects].map(([id, lines]) => ({
+    id, owner: lines[0]!.owner, label: lines[0]!.family, date: lines[0]!.date,
     amount: lines.every(line => line.amount !== null) ? sum(lines.map(line => line.amount)) : null,
+    knownAmount: sum(lines.map(line => line.amount)),
     category: lines[0]!.category, artwork: lines[0]!.artwork,
   }));
+  const plannedCalendar = plannedCards.flatMap(item => item.date ? [{ ...item, date: item.date }] : []);
   return {
-    movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCalendar,
+    movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCards, plannedCalendar,
     receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
@@ -232,15 +234,15 @@ export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"]) {
 
 export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudget>): BudgetJourney {
   const provision = (row: ReturnType<typeof readJulyBudget>["rows"][number]) => difference(row.total.central, row.additional);
-  const costs = (essential: boolean) => total(...budget.rows.filter(row => row.essential === essential).map(provision));
+  const essential = budget.rows.filter(row => row.essential);
+  const optional = budget.rows.filter(row => !row.essential);
   const categoryAmount = (key: typeof essentialStageKeys[number]) => {
-    const row = budget.rows.find(item => item.key === key);
-    return row ? provision(row) : null;
+    return essential.find(item => item.key === key)?.total.central ?? null;
   };
   return {
     amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal,
-      ...splitEssential(costs(true), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
-      optional: costs(false), savings: "0.00", projects: total(...budget.rows.map(row => row.additional)), margin: budget.final.central },
+      ...splitEssential(total(...essential.map(row => row.total.central)), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
+      optional: total(...optional.map(provision)), savings: "0.00", projects: total(...optional.map(row => row.additional)), margin: budget.final.central },
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
     observed: budget.recordedExpenses,
     evidence: {
