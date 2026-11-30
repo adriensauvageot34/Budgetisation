@@ -13,11 +13,13 @@ export type ForecastCashPath = {
 };
 export type ForecastBudgetWindow = { income: string; expenses: string; difference: string };
 export type ForecastBudgetRange = readonly [expensive: string, quiet: string];
+export type ForecastBudgetStep = { id: string; amount: string | null; remaining: string | null };
 export type ForecastTrialResult =
   | { ok: true; before: string | null; after: string | null;
     cashBefore: ForecastCashPath; cashAfter: ForecastCashPath;
     rangeAfter?: ForecastBudgetRange;
     remainingAfter?: ForecastBudgetWindow;
+    budgetAfter?: readonly ForecastBudgetStep[];
     next: { month: string; moved: string; before: string | null; after: string | null } | null }
   | { ok: false; message: string };
 export const isForecastDate = (value: unknown): value is string => typeof value === "string"

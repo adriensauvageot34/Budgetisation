@@ -12,12 +12,11 @@ import { readMonthInputs } from "@/server/phase2/month-inputs";
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
-import { total } from "@/server/phase2/forecast-budget-presentation";
-import { julyBudgetWindow, julyForecastCash } from "@/server/phase2/planner/july-budget";
+import { difference, forecastBudgetReading, presentBudgetJourney, total } from "@/server/phase2/forecast-budget-presentation";
+import { julyBudgetWindow, julyForecastCash, presentJulyBudgetJourney } from "@/server/phase2/planner/july-budget";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 import { afterForecastAddition, applyForecastReductions, forecastAddition, readForecastEdits, withUndatedForecastEdits } from "@/server/phase2/forecast-adjustments";
 import { deriveMonthScenario } from "@/server/phase2/month-scenario";
-import { difference } from "@/server/phase2/forecast-budget-presentation";
 
 export async function previewJulyMoves(raw: unknown, rawEdits?: unknown): Promise<ForecastTrialResult> {
   const { context, session } = await withProductAuthentication(getBootstrapSession);
@@ -28,6 +27,7 @@ export async function previewJulyMoves(raw: unknown, rawEdits?: unknown): Promis
     const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves, edits.reductions);
     const window = julyBudgetWindow(budget);
     return { ok: true, before: baseline.final.central, after: afterForecastAddition(budget.final.central, edits),
+      budgetAfter: forecastBudgetReading(presentJulyBudgetJourney(budget).amounts, edits),
       cashBefore: julyForecastCash(baseline, pilot.cashAtCutoff), cashAfter: withUndatedForecastEdits(julyForecastCash(budget, pilot.cashAtCutoff), edits),
       rangeAfter: [afterForecastAddition(budget.final.low, edits)!, afterForecastAddition(budget.final.high, edits)!],
       remainingAfter: { ...window, expenses: total(window.expenses, forecastAddition(edits))!, difference: difference(window.difference, forecastAddition(edits))! },
@@ -91,6 +91,7 @@ export async function previewNovemberReplayMoves(raw: unknown, rawEdits?: unknow
     }
     const final = after.economicPlan?.narrative.final;
     return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: afterForecastAddition(final?.central ?? null, edits),
+      budgetAfter: forecastBudgetReading(presentBudgetJourney(after, baseline.forecast.referencePlan).amounts, edits),
       rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
       cashBefore: monthCashPath(before), cashAfter: withUndatedForecastEdits(monthCashPath(after), edits), next };
   } catch (error) {

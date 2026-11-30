@@ -6,7 +6,7 @@ import { assertRevisionEvidence } from "@/server/phase2/planner/revision-evidenc
 import { nextForecastMonth, type ForecastTrialResult } from "@/domain/phase2/forecast-trial";
 import { canMoveForecastExpense, monthCashPath, readForecastMoves } from "@/server/phase2/forecast-move";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
-import { total } from "@/server/phase2/forecast-budget-presentation";
+import { forecastBudgetReading, presentBudgetJourney, total } from "@/server/phase2/forecast-budget-presentation";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -282,7 +282,9 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
       }
     }
     const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
+    const amounts = presentBudgetJourney(variant.scenario, official.forecast.referencePlan).amounts;
     return { ok: true, before: margin(initial), after: afterForecastAddition(margin(variant), edits),
+      budgetAfter: forecastBudgetReading(variant.economicKnown ? amounts : { ...amounts, resources: null }, edits),
       rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
       cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits), next };
   } catch (error) {

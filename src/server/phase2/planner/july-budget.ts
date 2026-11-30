@@ -1,5 +1,6 @@
 import "server-only";
 import Big from "big.js";
+import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney } from "../forecast-budget-presentation";
 import type { ForecastBudgetWindow, ForecastMove, ForecastReduction } from "@/domain/phase2/forecast-trial";
 import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
 import { forecastReductionFits } from "../forecast-adjustments";
@@ -219,6 +220,36 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCalendar,
     receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
+  };
+}
+
+export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"]) {
+  const estimates = rows.filter(row => row.balance !== null);
+  return { paid: total(...rows.map(row => row.recorded)), planned: total(...rows.map(row => row.priced)),
+    pending: total(...rows.map(row => row.reserved)),
+    estimated: estimates.length ? total(...estimates.map(row => row.balance!.central)) : null };
+}
+
+export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudget>): BudgetJourney {
+  const provision = (row: ReturnType<typeof readJulyBudget>["rows"][number]) => difference(row.total.central, row.additional);
+  const costs = (essential: boolean) => total(...budget.rows.filter(row => row.essential === essential).map(provision));
+  const categoryAmount = (key: typeof essentialStageKeys[number]) => {
+    const row = budget.rows.find(item => item.key === key);
+    return row ? provision(row) : null;
+  };
+  return {
+    amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal,
+      ...splitEssential(costs(true), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
+      optional: costs(false), savings: "0.00", projects: total(...budget.rows.map(row => row.additional)), margin: budget.final.central },
+    range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
+    observed: budget.recordedExpenses,
+    evidence: {
+      fixed: { paid: budget.fixedConfirmed, pending: budget.fixedPending, due: budget.fixedPlanned },
+      groceries: julyEvidence(budget.rows.filter(row => row.key === "groceries")),
+      "tobacco-vape": julyEvidence(budget.rows.filter(row => row.key === "tobacco-vape")),
+      essential: julyEvidence(budget.rows.filter(row => row.essential && !essentialStageKeys.some(key => key === row.key))),
+      optional: julyEvidence(budget.rows.filter(row => !row.essential)),
+    },
   };
 }
 

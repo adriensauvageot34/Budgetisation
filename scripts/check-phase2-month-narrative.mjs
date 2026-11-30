@@ -200,10 +200,10 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
-const { presentBudgetJourney, budgetStagePositions, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
+const { presentBudgetJourney, forecastBudgetReading, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 const budget = presentBudgetJourney(sampleScenario, live.referencePlan);
-const stages = budgetStagePositions(budget.amounts);
+const stages = forecastBudgetReading(budget.amounts);
 const fixedStates = forecastFixedEvidence([
   { state: "OBSERVED", amount: "71.00", observedAmount: "70.00" },
   { state: "OVERDUE_UNOBSERVED", amount: "75.00" },
@@ -222,7 +222,7 @@ assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampl
 assert.match(html, /Déjà décidé/);
 assert.match(html, /Budget prévu en fin de mois/);
 assert.match(html, /data-forecast-account/);
-assert.doesNotMatch(html, /Parcours du budget/);
+assert.match(html, /Reste après ce poste/);
 const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
 assert.deepEqual(await previewForecastExtra("250.00", null, "080,25"), { margin: "169.75", bank: null });
 assert.deepEqual(await previewForecastExtra("50.00", "20.00", "80"), { margin: "-30.00", bank: "-60.00" });
@@ -234,13 +234,20 @@ for (const key of ["groceries", "tobacco-vape"]) {
   assert.equal(budget.amounts[key], sampleScenario.economicPlan.narrative.prediction.essential.find(category => category.key === key).baselineProvision.central);
   assert.match(html, new RegExp(key === "groceries" ? "Courses alimentaires" : "Tabac et vape"));
 }
-assert.equal(stages.find(stage => stage.id === "projects").span.end, Number(budget.amounts.margin));
-const partialStages = budgetStagePositions({ ...budget.amounts, resources: null, margin: null });
-assert.equal(partialStages[0].span, undefined);
-assert.equal(partialStages[1].span.end, -Number(budget.amounts.fixed));
-assert.equal(partialStages.at(-1).span, undefined);
+assert.equal(stages.at(-1).remaining, budget.amounts.margin);
+assert.deepEqual(stages.map(stage => stage.id), ["resources", "fixed", "groceries", "tobacco-vape", "essential", "optional", "projects", "savings"]);
+const partialStages = forecastBudgetReading({ ...budget.amounts, resources: null, margin: null });
+assert(partialStages.every(stage => stage.remaining === null));
+assert.equal(partialStages[1].amount, budget.amounts.fixed);
+const experiment = forecastBudgetReading(budget.amounts, { purchase: "15.00", savings: "25.00" });
+assert.equal(experiment.find(stage => stage.id === "optional").remaining, stages.find(stage => stage.id === "optional").remaining);
+assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
+assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Autre quotidien indispensable", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "À couvrir", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Autre quotidien indispensable", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.map(stage => stage.id));
+assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
+assert(html.indexOf('data-forecast-module="modulation"') < html.indexOf('data-forecast-module="deadlines"'));
 assert.match(html, /data-choice-group="reduce".*data-choice-group="move".*data-choice-group="add"/);
 assert(html.indexOf("Achats en plus") < html.indexOf("Budget prévu en fin de mois"));
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
