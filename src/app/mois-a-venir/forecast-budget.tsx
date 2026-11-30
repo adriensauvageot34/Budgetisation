@@ -26,7 +26,7 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
 };
 
 export function budgetModules(journey: BudgetJourney, decision: ForecastDecision, notes: Partial<Record<ForecastStage, string>>,
-  details: Partial<Record<ForecastStage, ReactNode>>, displayed: Partial<Record<ForecastStage, string | null>> = {}): ForecastModule[] {
+  details: Partial<Record<ForecastStage, ReactNode>>, displayed: Partial<Record<ForecastStage, string | null>> = {}, modulating = false): ForecastModule[] {
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
     const evidence = id === "projects" ? decision.commitments : journey.evidence?.[id];
@@ -36,18 +36,19 @@ export function budgetModules(journey: BudgetJourney, decision: ForecastDecision
       note: notes[id], evidence, evidenceTotal: amount, detail: details[id] };
   }
   return [
-    { id: "essentials", title: "À assurer", icon: "expenses", variant: "plan", value: forecastMoney(decision.essentialRemaining),
+    { id: "essentials", title: modulating ? "À couvrir" : "À assurer", icon: "expenses", variant: "plan",
+      value: modulating ? undefined : forecastMoney(decision.essentialRemaining),
       rows: ["fixed", "groceries", "tobacco-vape", "essential"].map(id => row(id as ForecastStage)) },
     { id: "commitments", title: "Déjà décidé", icon: "events", variant: "plan",
       rows: [row("projects"), row("savings")] },
-    { id: "flex", title: "Ce qui reste à décider", icon: "categories", variant: "plan", rows: [row("optional"), row("margin")] },
+    ...(!modulating ? [{ id: "flex", title: "Ce qui reste à décider", icon: "categories", variant: "plan", rows: [row("optional"), row("margin")] } satisfies ForecastModule] : []),
     { id: "funding", title: "Ressources", icon: "overview", variant: "plan", rows: [row("resources")] },
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, remaining, resources = [], nextAction, current, simulation, warning, actions }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, remaining, salaries, resources = [], nextAction, current, simulation, warning, actions }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
-  remaining?: ForecastBudgetWindow;
+  remaining?: ForecastBudgetWindow; salaries?: string | null;
   resources?: readonly string[]; nextAction: { id: string; label: string; item?: string }; current: boolean; simulation?: boolean;
   warning?: string; actions?: ReactNode;
 }) {
@@ -62,6 +63,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     </div>
     <ForecastDiagnosis month={month} cutoff={cutoff} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} remaining={remaining} bankEnd={decision.bankEnd}
+      salary={salaries !== undefined ? { total: salaries, fixed: journey.amounts.fixed, afterFixed: difference(salaries, journey.amounts.fixed) } : undefined}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />
   </header>;

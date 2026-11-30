@@ -54,6 +54,7 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
       <MonthStory scenario={scenario} reference={forecast.referencePlan} targetMonth={targetMonth} plannedExpenses={plannedExpenses} persons={persons} places={places} vehicle={vehicle} prices={prices} wallets={wallets} today={today}
         linkedSavingsPurchases={stored.linkedSavingsPurchases} savingsPayments={stored.savingsPayments} savingsProjects={savingsProjects}
         initialFocus={forecastFocus} planCards={planCards} trialScope={trialScope} settings={scenario.inputs.decision} memory={forecast.forecastMemory}
+        controlledCategories={planOwnership?.categoryKeys}
         observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} composerHref={composerHref} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
         header={<div className={styles.controls}>
           {entry && <MonthDataStatus entry={entry} compact />}

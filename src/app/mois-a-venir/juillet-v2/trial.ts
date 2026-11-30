@@ -15,26 +15,32 @@ import { plannedLineGross } from "@/domain/phase2/planned-money";
 import { total } from "@/server/phase2/forecast-budget-presentation";
 import { julyBudgetWindow, julyForecastCash } from "@/server/phase2/planner/july-budget";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
+import { afterForecastAddition, applyForecastReductions, forecastAddition, readForecastEdits, withUndatedForecastEdits } from "@/server/phase2/forecast-adjustments";
+import { deriveMonthScenario } from "@/server/phase2/month-scenario";
+import { difference } from "@/server/phase2/forecast-budget-presentation";
 
-export async function previewJulyMoves(raw: unknown): Promise<ForecastTrialResult> {
+export async function previewJulyMoves(raw: unknown, rawEdits?: unknown): Promise<ForecastTrialResult> {
   const { context, session } = await withProductAuthentication(getBootstrapSession);
   if (!context.household) return { ok: false, message: "Le foyer n’est plus accessible." };
   try {
-    const moves = readForecastMoves(raw, JULY_COMPOSER_MONTH, "2026-07-16");
-    const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves);
-    return { ok: true, before: baseline.final.central, after: budget.final.central,
-      cashBefore: julyForecastCash(baseline, pilot.cashAtCutoff), cashAfter: julyForecastCash(budget, pilot.cashAtCutoff),
-      rangeAfter: [budget.final.low, budget.final.high], remainingAfter: julyBudgetWindow(budget),
+    const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, JULY_COMPOSER_MONTH, "2026-07-16");
+    const edits = readForecastEdits(rawEdits);
+    const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves, edits.reductions);
+    const window = julyBudgetWindow(budget);
+    return { ok: true, before: baseline.final.central, after: afterForecastAddition(budget.final.central, edits),
+      cashBefore: julyForecastCash(baseline, pilot.cashAtCutoff), cashAfter: withUndatedForecastEdits(julyForecastCash(budget, pilot.cashAtCutoff), edits),
+      rangeAfter: [afterForecastAddition(budget.final.low, edits)!, afterForecastAddition(budget.final.high, edits)!],
+      remainingAfter: { ...window, expenses: total(window.expenses, forecastAddition(edits))!, difference: difference(window.difference, forecastAddition(edits))! },
       next: moves.some(move => move.date > "2026-07-31") ? {
         month: nextForecastMonth(JULY_COMPOSER_MONTH), moved: budget.movedToNext, before: null, after: null,
       } : null };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    return { ok: false, message: "Cette échéance ne peut plus être déplacée dans la simulation. Vérifie son montant et sa date." };
+    return { ok: false, message: "Cet ajustement dépasse le reste estimé, ou une carte a changé. Vérifie les montants et les dates." };
   }
 }
 
-export async function previewNovemberReplayMoves(raw: unknown): Promise<ForecastTrialResult> {
+export async function previewNovemberReplayMoves(raw: unknown, rawEdits?: unknown): Promise<ForecastTrialResult> {
   const { context, session } = await withProductAuthentication(getBootstrapSession);
   const household = context.household;
   if (!household) return { ok: false, message: "Le foyer n’est plus accessible." };
@@ -53,7 +59,8 @@ export async function previewNovemberReplayMoves(raw: unknown): Promise<Forecast
     return retrospectiveForecast(forecast, stored, expenses, cutoff, true);
   }
   try {
-    const moves = readForecastMoves(raw, month, cutoff);
+    const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, month, cutoff);
+    const edits = readForecastEdits(rawEdits);
     const baseline = await readAtCutoff(month);
     const before = baseline.evaluate();
     const matched = new Set(before.observationMatches.map(item => item.plannedExpenseId));
@@ -64,8 +71,11 @@ export async function previewNovemberReplayMoves(raw: unknown): Promise<Forecast
     });
     const receivingMonth = nextForecastMonth(month);
     const ids = new Set(moves.map(move => move.id));
-    const after = baseline.evaluate([...baseline.expenses.filter(expense => !ids.has(expense.id)),
-      ...adjusted.filter(expense => expense.targetMonth === month)]);
+    const expenses = [...baseline.expenses.filter(expense => !ids.has(expense.id)), ...adjusted.filter(expense => expense.targetMonth === month)];
+    const choice = { forecast: baseline.forecast, inputs: before.inputs, expenses, asOf: cutoff };
+    const after = edits.reductions?.length
+      ? deriveMonthScenario(choice.forecast, applyForecastReductions(choice, edits.reductions), null, cutoff, expenses)
+      : baseline.evaluate(expenses);
     const shifted = adjusted.filter(expense => expense.targetMonth === receivingMonth);
     let next: Extract<ForecastTrialResult, { ok: true }>["next"] = null;
     if (shifted.length) {
@@ -80,9 +90,9 @@ export async function previewNovemberReplayMoves(raw: unknown): Promise<Forecast
       }
     }
     const final = after.economicPlan?.narrative.final;
-    return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: final?.central ?? null,
-      rangeAfter: final ? [final.highConsumption, final.lowConsumption] : undefined,
-      cashBefore: monthCashPath(before), cashAfter: monthCashPath(after), next };
+    return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: afterForecastAddition(final?.central ?? null, edits),
+      rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
+      cashBefore: monthCashPath(before), cashAfter: withUndatedForecastEdits(monthCashPath(after), edits), next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     return { ok: false, message: "Cette dépense ne peut plus être déplacée dans la projection au 15 juillet." };

@@ -2,16 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AlertCircle, ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, History, ShoppingBag, Wallet } from "lucide-react";
-import type { ForecastBudgetRange, ForecastBudgetWindow, ForecastCashPath, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
-import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import type { ForecastBudgetRange, ForecastBudgetWindow, ForecastCashPath, ForecastEdits, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
+import { hasForecastEdits, isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { plannerDigest } from "@/domain/phase2/planner/json";
 import styles from "./forecast-dashboard.module.css";
 
-export type ForecastTrialAction = (moves: readonly ForecastMove[]) => Promise<ForecastTrialResult>;
+export type ForecastTrialAction = (moves: readonly ForecastMove[], edits?: ForecastEdits) => Promise<ForecastTrialResult>;
 type SuccessfulTrial = Extract<ForecastTrialResult, { ok: true }>;
-type Trial = { moves: readonly ForecastMove[]; result: SuccessfulTrial | null; busy: boolean; error: string | null;
-  submit: (moves: readonly ForecastMove[]) => void; available: boolean; refreshed: boolean };
+type Trial = { moves: readonly ForecastMove[]; edits: ForecastEdits; result: SuccessfulTrial | null; busy: boolean; error: string | null;
+  submit: (moves: readonly ForecastMove[]) => void; edit: (edits: ForecastEdits) => void; reset: () => void; available: boolean; refreshed: boolean };
 const TrialContext = createContext<Trial | null>(null);
+export const useForecastTrial = () => useContext(TrialContext);
 export const useForecastTrialResult = () => useContext(TrialContext)?.result;
 export const ForecastOpenRow = createContext<(id: string, item?: string) => void>(() => {});
 export const ForecastPreviewDate = createContext<string | undefined>(undefined);
@@ -53,30 +54,31 @@ export function ForecastTrials({ action, children, scope, resumeId }: {
 }) {
   const [result, setResult] = useState<SuccessfulTrial | null>(null);
   const [moves, setMoves] = useState<readonly ForecastMove[]>([]);
+  const [edits, setEdits] = useState<ForecastEdits>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshed, setRefreshed] = useState(false);
   const request = useRef(0);
   const restored = useRef(false);
   const storageKey = scope && "budget-forecast-trial:" + scope;
-  const submit = useCallback((next: readonly ForecastMove[], expected?: string) => {
+  const requestTrial = useCallback((next: readonly ForecastMove[], nextEdits: ForecastEdits, expected?: string) => {
     const seq = ++request.current;
     setError(null);
     setRefreshed(false);
-    if (!next.length) {
-      setMoves([]); setResult(null); setBusy(false);
+    if (!next.length && !hasForecastEdits(nextEdits)) {
+      setMoves([]); setEdits({}); setResult(null); setBusy(false);
       try { if (storageKey) sessionStorage.removeItem(storageKey); } catch {}
       return;
     }
     if (!action) return;
     setBusy(true);
-    void action(next).then(data => {
+    void action(next, nextEdits).then(data => {
       if (seq !== request.current) return;
       if (data.ok) {
-        setMoves(next); setResult(data);
+        setMoves(next); setEdits(nextEdits); setResult(data);
         const basis = forecastTrialBasis(data);
         if (expected && expected !== basis) setRefreshed(true);
-        try { if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify({ moves: next, basis })); } catch {}
+        try { if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify({ moves: next, edits: nextEdits, basis })); } catch {}
       } else setError(data.message);
     }).catch(() => {
       if (seq === request.current) setError("Le calcul de cet essai est indisponible. Réessaie dans un instant.");
@@ -91,10 +93,11 @@ export function ForecastTrials({ action, children, scope, resumeId }: {
       const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
       const move = Array.isArray(stored?.moves)
         ? stored.moves.find((item: ForecastMove) => item?.id === resumeId && isForecastDate(item.date)) : undefined;
-      if (move) submit([move], stored.moves.length === 1 && typeof stored.basis === "string" ? stored.basis : undefined);
+      if (move) requestTrial([move], stored.edits ?? {}, stored.moves.length === 1 && typeof stored.basis === "string" ? stored.basis : undefined);
     } catch {}
-  }, [action, storageKey, resumeId, submit]);
-  return <TrialContext.Provider value={{ moves, result, busy, error, submit, refreshed, available: !!action }}>{children}</TrialContext.Provider>;
+  }, [action, storageKey, resumeId, requestTrial]);
+  return <TrialContext.Provider value={{ moves, edits, result, busy, error, refreshed, available: !!action,
+    submit: next => requestTrial(next, edits), edit: next => requestTrial(moves, next), reset: () => requestTrial([], {}) }}>{children}</TrialContext.Provider>;
 }
 
 function balanceText(amount: string | null) {
@@ -136,8 +139,9 @@ function OutcomeRange({ value, range }: { value: string; range: ForecastBudgetRa
   </figure>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
+export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remaining, salary, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
+  salary?: { total: string | null; fixed: string | null; afterFixed: string | null };
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -164,35 +168,44 @@ export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remainin
     : unpriced > 0 ? "Des achats prévus restent à chiffrer."
     : displayedRange && Number(displayedRange[0]) <= 0 ? "Le scénario coûteux absorbe la marge."
     : "Vérifie l’effet du montant sur le mois.";
-  return <div className={styles.diagnosis} data-forecast-diagnosis data-window={!!window || undefined}
+  const fixedShare = Number(salary?.total) > 0 && salary?.fixed !== null ? Number(salary?.fixed) / Number(salary?.total) : null;
+  return <div className={styles.diagnosis} data-forecast-diagnosis data-window={!!(window || salary) || undefined}
     data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
     <div className={styles.diagnosisReadouts} aria-live="polite">
       <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
-      {window && <div className={styles.remainingReadout} data-forecast-remaining>
+      {salary ? <div className={styles.remainingReadout} data-forecast-salaries>
+        <span>Salaires du mois</span>
+        <strong>{salary.total === null ? "À confirmer" : money(salary.total)}</strong>
+        {fixedShare !== null && salary.fixed !== null && <div className={styles.salaryTrack} aria-hidden="true">
+          <i style={{ inlineSize: Math.min(100, fixedShare * 100) + "%" }} />
+        </div>}
+        {salary.fixed !== null && <small>Charges fixes · <b>{money(salary.fixed)}</b>{fixedShare === null ? "" : " · " + Math.round(fixedShare * 100) + " %"}</small>}
+        {salary.afterFixed !== null && <small>Après les charges fixes · <b>{euros.format(Number(salary.afterFixed))}</b></small>}
+      </div> : window && <div className={styles.remainingReadout} data-forecast-remaining>
         <span><CalendarDays size={15} aria-hidden />Au budget d’ici au <time dateTime={last}>{labelDate(last)}</time></span>
         <dl>
           <div data-flow="in"><dt><ArrowDownLeft size={13} aria-hidden />Entrées attendues</dt><dd>{signedEuros.format(Number(window.income))}</dd></div>
-          <div data-flow="out"><dt><ArrowUpRight size={13} aria-hidden />Dépenses à couvrir</dt><dd>{signedEuros.format(-Number(window.expenses))}</dd></div>
+          <div data-flow="out"><dt><ArrowUpRight size={13} aria-hidden />{trial?.edits.savings ? "Dépenses et réservations" : "Dépenses à couvrir"}</dt><dd>{signedEuros.format(-Number(window.expenses))}</dd></div>
         </dl>
         <small>Effet sur le budget d’ici là · <b>{signedEuros.format(Number(window.difference))}</b></small>
       </div>}
-      <div className={styles.monthReadout} data-forecast-outcome data-risk={shortfall || undefined}>
-        <span>Budget prévu en fin de mois <time dateTime={last}>{labelDate(last)}</time></span>
-        <strong>{balanceText(value)}</strong>
-        {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
-        {value === null && <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>}
-        {result && <small>Programme actuel · {balanceText(result.before)}</small>}
-      </div>
       <div className={styles.purchaseReadout} data-forecast-purchase>
         <span><ShoppingBag size={15} aria-hidden />Achats en plus</span>
         <strong>{noRoom ? "0 € de marge" : purchaseAvailable ? money(value) + " côté budget" : "À vérifier"}</strong>
         <small>{purchaseNote}</small>
         <button type="button" onClick={() => openRow("margin")}>Tester un montant <ArrowRight size={13} aria-hidden /></button>
       </div>
+      <div className={styles.monthReadout} data-forecast-outcome data-risk={shortfall || undefined}>
+        <span>Budget prévu en fin de mois <time dateTime={last}>{labelDate(last)}</time></span>
+        <strong>{balanceText(value)}</strong>
+        {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
+        {value === null && <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>}
+        {result && <small>Avec l’essai · Programme actuel : {balanceText(result.before)}</small>}
+      </div>
     </div>
     {(result || unpriced > 0 || Number(reserved) > 0 || Number(restaurant) > 0 || action.id !== "margin") && <div className={styles.decisionAction}>
-      {result ? <><span><History size={15} aria-hidden />Essai · {trial.moves.length} {trial.moves.length === 1 ? "date modifiée" : "dates modifiées"}</span>
-        <button type="button" onClick={() => trial.submit([])}>Revenir au programme actuel</button></> :
+      {result ? <><span><History size={15} aria-hidden />Essai en cours</span>
+        <button type="button" onClick={trial.reset}>Revenir au programme actuel</button></> :
         action.id !== "margin" && <button type="button" onClick={() => openRow(action.id, action.item)}>{action.label}<ArrowRight size={13} aria-hidden /></button>}
       {result?.next && <small>{monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))} · {money(result.next.moved)} déplacés
         {result.next.after !== null ? " · " + (result.next.before !== null ? balanceText(result.next.before) + " avant → " : "") + balanceText(result.next.after) : " · marge du mois d’arrivée à confirmer"}</small>}
