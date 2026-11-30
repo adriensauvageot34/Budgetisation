@@ -1,6 +1,6 @@
 import "server-only";
 import Big from "big.js";
-import type { ForecastMove } from "@/domain/phase2/forecast-trial";
+import type { ForecastBudgetWindow, ForecastMove } from "@/domain/phase2/forecast-trial";
 import { forecastCashPath } from "../forecast-cash-path";
 import { componentId } from "@/domain/phase2/planner/identity";
 import type { MonthComposerReadModel } from "@/domain/phase2/planner/composer-contract";
@@ -225,4 +225,11 @@ export function julyForecastCash(budget: ReturnType<typeof readJulyBudget>, open
     movements.push({ date: receipt.date, label: receipt.label, amount: new Big(receipt.amount ?? 0).abs().toFixed(2) });
   }
   return forecastCashPath(opening, movements, [...new Set(missing)], true);
+}
+
+/** Outstanding spend in the monthly budget, including reserves and undated estimates. */
+export function julyBudgetWindow(budget: Pick<ReturnType<typeof readJulyBudget>, "plannedIncome" | "totalExpenses" | "fixedConfirmed" | "rows">): ForecastBudgetWindow {
+  const observed = sum([budget.fixedConfirmed, ...budget.rows.map(row => row.recorded)]);
+  const expenses = new Big(budget.totalExpenses.central).minus(observed);
+  return { income: budget.plannedIncome, expenses: expenses.toFixed(2), difference: new Big(budget.plannedIncome).minus(expenses).toFixed(2) };
 }

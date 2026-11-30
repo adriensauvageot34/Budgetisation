@@ -10,7 +10,7 @@ import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_HREF, JULY_COMPOSER_MONTH, JULY_
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney, type ForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
-import { julyForecastCash, type readJulyBudget } from "@/server/phase2/planner/july-budget";
+import { julyBudgetWindow, julyForecastCash, type readJulyBudget } from "@/server/phase2/planner/july-budget";
 import type { RealizedCard } from "@/server/phase2/planner/realized-month";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 import { monthLabel } from "../composer/display";
@@ -58,8 +58,8 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
     {budget && board && pilot && journey ? <ForecastDashboard trialAction={previewJulyMoves} initialFocus={initialFocus}
       trialScope={plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
       datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, pendingCards, unpricedCards, composerEnabled)}
-      header={<ForecastBudgetSummary month="Juillet 2026" cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
-        cash={julyForecastCash(budget, pilot.cashAtCutoff)}
+      header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, unpricedCards)} current simulation
+        cash={julyForecastCash(budget, pilot.cashAtCutoff)} remaining={julyBudgetWindow(budget)}
         nextAction={pendingCards.length ? { id: "pending", label: "Vérifier les dépenses réservées" }
           : { id: "projects", label: "Comparer les achats et sorties prévus" }}
         warning={budget.hasSavedDraft ? "Cartes du brouillon Composer incluses" : undefined}

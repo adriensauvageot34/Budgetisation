@@ -8,9 +8,13 @@ export type ForecastCashPath = {
   missing: readonly string[];
   estimatedDates: boolean;
 };
+export type ForecastBudgetWindow = { income: string; expenses: string; difference: string };
+export type ForecastBudgetRange = readonly [expensive: string, quiet: string];
 export type ForecastTrialResult =
   | { ok: true; before: string | null; after: string | null;
     cashBefore: ForecastCashPath; cashAfter: ForecastCashPath;
+    rangeAfter?: ForecastBudgetRange;
+    remainingAfter?: ForecastBudgetWindow;
     next: { month: string; moved: string; before: string | null; after: string | null } | null }
   | { ok: false; message: string };
 export const isForecastDate = (value: unknown): value is string => typeof value === "string"

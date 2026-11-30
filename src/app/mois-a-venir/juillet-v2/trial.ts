@@ -13,7 +13,7 @@ import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import { total } from "@/server/phase2/forecast-budget-presentation";
-import { julyForecastCash } from "@/server/phase2/planner/july-budget";
+import { julyBudgetWindow, julyForecastCash } from "@/server/phase2/planner/july-budget";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 
 export async function previewJulyMoves(raw: unknown): Promise<ForecastTrialResult> {
@@ -24,6 +24,7 @@ export async function previewJulyMoves(raw: unknown): Promise<ForecastTrialResul
     const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves);
     return { ok: true, before: baseline.final.central, after: budget.final.central,
       cashBefore: julyForecastCash(baseline, pilot.cashAtCutoff), cashAfter: julyForecastCash(budget, pilot.cashAtCutoff),
+      rangeAfter: [budget.final.low, budget.final.high], remainingAfter: julyBudgetWindow(budget),
       next: moves.some(move => move.date > "2026-07-31") ? {
         month: nextForecastMonth(JULY_COMPOSER_MONTH), moved: budget.movedToNext, before: null, after: null,
       } : null };
@@ -78,7 +79,9 @@ export async function previewNovemberReplayMoves(raw: unknown): Promise<Forecast
         if (!(error instanceof Error && error.message === "FORECAST_TARGET_MONTH_NOT_FUTURE")) throw error;
       }
     }
-    return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: after.economicPlan?.narrative.final.central ?? null,
+    const final = after.economicPlan?.narrative.final;
+    return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: final?.central ?? null,
+      rangeAfter: final ? [final.highConsumption, final.lowConsumption] : undefined,
       cashBefore: monthCashPath(before), cashAfter: monthCashPath(after), next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;

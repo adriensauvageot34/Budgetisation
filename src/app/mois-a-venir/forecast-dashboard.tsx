@@ -79,8 +79,10 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   }, [pendingExpense, plannedRow, columns, selection, changeLayout]);
 
   useLayoutEffect(() => {
-    if (selection) detailFocus.current?.focus({ preventScroll: true });
-    else if (returnTo.current) {
+    if (selection) {
+      const detail = detailFocus.current;
+      (detail?.querySelector<HTMLInputElement>("[data-forecast-extra-input]") ?? detail)?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
       returnTo.current.focus({ preventScroll: true });
       returnTo.current = null;
     }
