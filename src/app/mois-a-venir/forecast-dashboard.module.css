@@ -272,7 +272,7 @@ button.choiceTile:hover { background:#fff8; }
 .modulationApplied button:disabled { opacity:.55; }
 .module[data-forecast-variant="plan"] :is(.title,.total) { color:var(--forecast-group,var(--budget-ink)); }
 
-[data-budget-reading] {
+.column[data-budget-reading] {
   --reading-columns: minmax(0, 1fr) minmax(6.6rem, .4fr) minmax(6.6rem, .43fr);
   --reading-gap: clamp(4px, .8vw, 12px);
   --reading-pad: clamp(4px, .55vw, 10px);
@@ -331,7 +331,7 @@ button.budgetRow:hover { background: #f2e6f9; }
   .atom[data-density="1"] .budgetPost small { display: none; }
 }
 @media (max-width: 530px) {
-  [data-budget-reading] { --reading-columns: minmax(0, 1fr) 5.1rem 5.4rem; --reading-gap: 3px; }
+  .column[data-budget-reading] { --reading-columns: minmax(0, 1fr) 5.1rem 5.4rem; --reading-gap: 3px; }
   .readingHeading > span, .budgetPost small { font-size: .64rem; }
 }
 @media (prefers-reduced-motion: reduce) {
