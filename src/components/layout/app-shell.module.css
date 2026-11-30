@@ -143,6 +143,22 @@
   padding: clamp(7px, 1.3dvh, 16px) clamp(12px, 1.8vw, 32px);
   background: linear-gradient(128deg, #fcf7f2, #f5edf8 47%, #ede2f7);
 }
+.forecastName { display: none; font-weight: 850; }
+.forecastShell:has([data-forecast-workspace]) .appName { display: none; }
+.forecastShell:has([data-forecast-workspace]) .forecastName { display: inline; }
+.forecastShell:has([data-forecast-workspace]) .bar { gap: 5px 10px; padding-block: 4px; }
+.forecastShell:has([data-forecast-workspace]) .toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px;
+}
+.forecastShell:has([data-forecast-workspace]) .toolbar > :has([data-forecast-toolbar]) { flex: 1 1 620px; order: -1; }
+.forecastShell:has([data-forecast-workspace]) .period :global([data-period-standard]) { display: none; }
+.forecastShell:has([data-forecast-workspace]) .period :global([data-period-compact]) { display: block; }
+.forecastShell:has([data-forecast-workspace]) .toolbar :global(nav[aria-label="Vues de Composer"] [aria-current="page"]) { display: none; }
+@media (min-width: 1030px) {
+  .forecastShell:has([data-forecast-workspace]) .bar { flex-wrap: nowrap; }
+  .forecastShell:has([data-forecast-workspace]) .toolbar { flex: 1 1 0; order: 0; }
+  .forecastShell:has([data-forecast-workspace]) .toolbar > :has([data-forecast-toolbar]) { flex: 1 1 540px; }
+}
 
 @media (min-width: 900px) and (min-height: 570px) {
   .forecastShell:has([data-forecast-workspace]) {

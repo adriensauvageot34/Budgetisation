@@ -6,9 +6,10 @@ import { ForecastJump } from "./forecast-decision";
 import { ForecastAdditionControl, ForecastAppliedEdits, ForecastReductionControl, type ForecastAdjustablePost } from "./forecast-adjustment-controls";
 import type { ForecastModule, ForecastRow } from "./forecast-dashboard";
 
-export function forecastModulation({ daily, optional, activities, groceryCard, groceryDestination = "projects", savingsHref, purchaseHref, optionalDetails }: {
+export function forecastModulation({ daily, optional, activities, groceryCard, groceryDestination = "projects", activityDestination = "projects", savingsHref, purchaseHref, optionalDetails }: {
   daily: readonly ForecastAdjustablePost[]; optional: readonly ForecastAdjustablePost[]; activities: readonly ForecastRow[];
   groceryCard?: string; groceryDestination?: "groceries" | "projects"; savingsHref?: string; purchaseHref?: string; optionalDetails?: ReactNode;
+  activityDestination?: "leisure" | "projects";
 }): ForecastModule {
   const posts = [...daily, ...optional];
   const groceries = posts.find(row => row.key === "groceries");
@@ -51,7 +52,7 @@ export function forecastModulation({ daily, optional, activities, groceryCard, g
           : otherActivities.length ? `${otherActivities.length} autre${otherActivities.length === 1 ? "" : "s"} à examiner` : undefined,
         choice: { group: "move", state: nextActivity ? "available" : "protected", action: "Voir les cartes" },
         detail: <>{otherActivities.length > 0 && <ForecastBreakdown rows={otherActivities} useFocus />}
-          <ForecastJump row="projects">Voir tous les achats prévus</ForecastJump></> },
+          <ForecastJump row={activityDestination}>{activityDestination === "leisure" ? "Voir le détail des sorties" : "Voir tous les achats prévus"}</ForecastJump></> },
       { id: "margin", label: "Une sortie ou un achat", illustration: "purchase",
         choice: { group: "add", action: "Tester un prix" },
         detail: <ForecastAdditionControl kind="purchase" composerHref={purchaseHref} /> },

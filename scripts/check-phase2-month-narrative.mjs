@@ -219,8 +219,9 @@ const fixedOnly = presentForecastDecision({ ...sampleScenario, planningReference
 assert.equal(fixedOnly.commitments.pending, "0.00", "Fixed debits stay out of Composer commitments");
 assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to verify");
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
-assert.match(html, /Déjà décidé/);
-assert.match(html, /Budget prévu en fin de mois/);
+assert.match(html, /Autres dépenses et réservations/);
+assert.match(html, /data-forecast-toolbar/);
+assert.match(html, /Fin de mois/);
 assert.match(html, /data-forecast-account/);
 assert.match(html, /Reste après ce poste/);
 const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
@@ -229,13 +230,15 @@ assert.deepEqual(await previewForecastExtra("50.00", "20.00", "80"), { margin: "
 assert.deepEqual(await previewForecastExtra(null, null, "80"), { margin: null, bank: null });
 assert.deepEqual(await previewForecastExtra("250.00", "125.00", "0"), { margin: null, bank: null });
 assert.match(html, /restaurants et livraisons déjà dans la projection/);
-assert.equal(total(budget.amounts.groceries, budget.amounts["tobacco-vape"], budget.amounts.essential), sampleScenario.economicPlan.necessaryVariables.total.central);
+assert.equal(total(budget.amounts.groceries, budget.amounts["tobacco-vape"], budget.amounts.vehicle ?? "0.00", budget.amounts.essential), sampleScenario.economicPlan.necessaryVariables.total.central);
+assert.equal(total(budget.amounts["work-adrien"] ?? "0.00", budget.amounts["work-manon"] ?? "0.00", budget.amounts.leisure ?? "0.00", budget.amounts.optional), sampleScenario.economicPlan.flexibleVariables.total.central);
 for (const key of ["groceries", "tobacco-vape"]) {
   assert.equal(budget.amounts[key], sampleScenario.economicPlan.narrative.prediction.essential.find(category => category.key === key).baselineProvision.central);
   assert.match(html, new RegExp(key === "groceries" ? "Courses alimentaires" : "Tabac et vape"));
 }
 assert.equal(stages.at(-1).remaining, budget.amounts.margin);
-assert.deepEqual(stages.map(stage => stage.id), ["resources", "fixed", "groceries", "tobacco-vape", "essential", "optional", "projects", "savings"]);
+assert(stages.findIndex(stage => stage.id === "work-adrien") > stages.findIndex(stage => stage.id === "vehicle"));
+assert(stages.findIndex(stage => stage.id === "leisure") > stages.findIndex(stage => stage.id === "work-adrien"));
 const partialStages = forecastBudgetReading({ ...budget.amounts, resources: null, margin: null });
 assert(partialStages.every(stage => stage.remaining === null));
 assert.equal(partialStages[1].amount, budget.amounts.fixed);
@@ -244,19 +247,20 @@ assert.equal(experiment.find(stage => stage.id === "optional").remaining, stages
 assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
 assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Budget prévu en fin de mois", "Autre quotidien indispensable", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
-assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.map(stage => stage.id));
+for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Dépenses plaisir", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+const emptyResiduals = stages.filter(stage => ["essential", "optional"].includes(stage.id) && stage.amount === "0.00").map(stage => stage.id);
+assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.filter(stage => !emptyResiduals.includes(stage.id)).map(stage => stage.id));
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
 assert(html.indexOf('data-forecast-module="modulation"') < html.indexOf('data-forecast-module="deadlines"'));
 assert.match(html, /data-choice-group="reduce".*data-choice-group="move".*data-choice-group="add"/);
-assert(html.indexOf("Achats en plus") < html.indexOf("Budget prévu en fin de mois"));
+assert(html.indexOf("Achats en plus") < html.indexOf("Fin de mois"));
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
 assert.equal(partial.economicPlan,null);
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes","Autre quotidien indispensable","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Ressources à confirmer"])
+for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Voir les ressources à renseigner"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
 assert.match(partialHtml,/Marge à confirmer/);
@@ -350,7 +354,7 @@ assert.ok(workMealEstimates.size>1,"Workday-dependent monthly estimates vary acr
 const archive=renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(ArchivedMonthForecast,{
   entry:monthEntry("2026-11-23","2026-10",[]),forecast:live,scenario:partial,cutoff:"2026-09-30",
 })));
-assert.match(archive,/Budget prévu en fin de mois/);
+assert.match(archive,/Fin de mois/);
 assert.match(archive,/month=2026-10&amp;vue=bilan/);
 assert.match(archive,/data-forecast-workspace/);
 assert.match(archive,/data-forecast-module="essentials"/);

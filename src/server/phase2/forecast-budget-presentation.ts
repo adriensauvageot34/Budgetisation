@@ -7,10 +7,17 @@ import type { MonthEconomicPlan, MonthScenario } from "./month-scenario";
 import type { MonthReferencePlan } from "./month-reference";
 
 export const essentialStageKeys = ["groceries", "tobacco-vape"] as const;
-const budgetSteps = ["resources", "fixed", ...essentialStageKeys, "essential", "optional", "projects", "savings"] as const;
+export const forecastWorkKeys = {
+  "work-adrien": ["adrien-work-meals", "adrien-work-coffee"],
+  "work-manon": ["manon-work-meals"],
+} as const;
+const constraintDetails = ["vehicle", "license"] as const;
+const lifestyleDetails = ["work-adrien", "work-manon", "leisure"] as const;
+const budgetSteps = ["resources", "fixed", ...essentialStageKeys, ...constraintDetails, "essential", ...lifestyleDetails, "optional", "projects", "savings"] as const;
 const forecastStages = [...budgetSteps, "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
-type Amounts = Record<ForecastStage, string | null>;
+type Amounts = Record<Exclude<ForecastStage, typeof constraintDetails[number] | typeof lifestyleDetails[number]>, string | null>
+  & Partial<Record<typeof constraintDetails[number] | typeof lifestyleDetails[number], string | null>>;
 export type ForecastEvidence = { paid?: string | null; planned?: string | null; pending?: string | null; due?: string | null; estimated?: string | null };
 export type ForecastDecision = {
   essentialRemaining: string | null;
@@ -95,6 +102,19 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
     return reference?.necessary.find(category => category.key === key)?.central ?? null;
   };
   const optional = plan?.flexibleVariables.total.central ?? reference?.flexibleTotal.central ?? null;
+  const grouped = (keys: readonly string[], constrained = false) => {
+    const predictions = (constrained ? prediction?.essential : prediction?.optional)?.filter(row => keys.includes(row.key));
+    const values = predictions?.map(row => row.baselineProvision.central)
+      ?? (constrained ? reference?.necessary : reference?.flexible)?.filter(row => keys.includes(row.key)).map(row => row.central) ?? [];
+    const amount = values.length ? total(...values) : null;
+    return { amount, evidence: predictions ? categoryForecastEvidence(predictions, cards) : { estimated: amount } };
+  };
+  const adrien = grouped(forecastWorkKeys["work-adrien"]);
+  const manon = grouped(forecastWorkKeys["work-manon"]);
+  const leisure = grouped(["household-restaurants"]);
+  const vehicle = grouped(["manon-work-mobility"], true);
+  const remainder = difference(optional, total(adrien.amount ?? "0.00", manon.amount ?? "0.00", leisure.amount ?? "0.00"));
+  const essentials = splitEssential(difference(essential, vehicle.amount ?? "0.00"), essentialAmount("groceries"), essentialAmount("tobacco-vape"));
   const project = plan?.plannedExpenses.netImpact.central ?? null;
   const fixedAmount = plan?.certainOutflows.total ?? (fixed.items.length ? fixed.total : null);
   const fixedEvidence = forecastFixedEvidence(fixed.items);
@@ -105,16 +125,20 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
     : { estimated: essentialAmount(key) };
   return {
     amounts: { resources: plan?.economicResources ?? null, fixed: fixedAmount,
-      ...splitEssential(essential, essentialAmount("groceries"), essentialAmount("tobacco-vape")), savings: plan?.savingsAllocations.total ?? total(...scenario.inputs.declaredOutflows.map(item => item.amount)),
-      optional, projects: project, margin: final?.central ?? null },
+      ...essentials, ...(vehicle.amount !== null ? { vehicle: vehicle.amount } : {}),
+      ...(adrien.amount !== null ? { "work-adrien": adrien.amount } : {}),
+      ...(manon.amount !== null ? { "work-manon": manon.amount } : {}),
+      ...(leisure.amount !== null ? { leisure: leisure.amount } : {}),
+      savings: plan?.savingsAllocations.total ?? total(...scenario.inputs.declaredOutflows.map(item => item.amount)),
+      optional: remainder, projects: project, margin: final?.central ?? null },
     observed,
     evidence: {
       fixed: fixedEvidence,
       groceries: categoryEvidence("groceries"),
       "tobacco-vape": categoryEvidence("tobacco-vape"),
-      essential: prediction ? categoryForecastEvidence(prediction.essential.filter(category => !essentialStageKeys.some(key => category.key === key)), cards)
-        : { estimated: splitEssential(essential, essentialAmount("groceries"), essentialAmount("tobacco-vape")).essential },
-      optional: prediction ? categoryForecastEvidence(prediction.optional, cards) : { estimated: optional },
+      essential: { estimated: essentials.essential },
+      vehicle: vehicle.evidence, "work-adrien": adrien.evidence, "work-manon": manon.evidence, leisure: leisure.evidence,
+      optional: { estimated: remainder },
     },
     range: final ? { quiet: final.lowConsumption, usual: final.central, expensive: final.highConsumption } : null,
   };
@@ -126,14 +150,17 @@ export function forecastBudgetReading(amounts: Amounts, edits: ForecastEdits = {
   const costs = { ...amounts, projects: total(projects, edits.purchase ?? "0.00"),
     savings: total(savings, edits.savings ?? "0.00") };
   let remaining = costs.resources;
-  return budgetSteps.map((id): ForecastBudgetStep & { id: typeof id } => {
-    const amount = costs[id];
+  let awaitingEssential = false;
+  return budgetSteps.filter(id => id in costs).map((id): ForecastBudgetStep & { id: typeof id } => {
+    const amount = costs[id] ?? null;
     // If a named subcategory is unavailable, its cost stays in the essential aggregate.
     // The intermediate remainder is unknown until that aggregate has been deducted.
-    if (amount === null && essentialStageKeys.some(key => key === id))
+    if (amount === null && essentialStageKeys.some(key => key === id)) {
+      awaitingEssential = true;
       return { id, amount, remaining: null };
+    }
     if (id !== "resources") remaining = difference(remaining, amount);
-    const incompleteEssential = id === "tobacco-vape" && costs.groceries === null;
-    return { id, amount, remaining: incompleteEssential ? null : remaining };
+    if (id === "essential") awaitingEssential = false;
+    return { id, amount, remaining: awaitingEssential ? null : remaining };
   });
 }

@@ -3,7 +3,8 @@ import { difference, forecastBudgetReading, type BudgetJourney, type ForecastDec
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { ForecastDiagnosis } from "./forecast-decision";
+import { ForecastDiagnosis, ForecastHeaderPopover } from "./forecast-decision";
+import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
@@ -18,7 +19,12 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
   fixed: { label: "Charges fixes", icon: "housing", anchor: "outflows-title" },
   groceries: { label: "Courses alimentaires", icon: "groceries" },
   "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
-  essential: { label: "Autre quotidien indispensable", icon: "car", anchor: "necessary-title" },
+  vehicle: { label: "Voiture", icon: "car", anchor: "necessary-title" },
+  license: { label: "Permis de conduire", icon: "car" },
+  essential: { label: "Autre quotidien indispensable", icon: "housing", anchor: "necessary-title" },
+  "work-adrien": { label: "Adrien", icon: "profiles" },
+  "work-manon": { label: "Manon", icon: "profiles" },
+  leisure: { label: "Sorties, restos et loisirs", icon: "activity", anchor: "flexible-title" },
   savings: { label: "Cagnottes réservées", icon: "savings" },
   optional: { label: "Activités et habitudes facultatives", icon: "activity", anchor: "flexible-title" },
   projects: { label: "Achats et sorties prévus", icon: "purchase" },
@@ -28,19 +34,27 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
 export function budgetModules(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>,
   details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean): ForecastModule[] {
   const steps = forecastBudgetReading(journey.amounts);
+  const specific = steps.some(step => step.id === "leisure");
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
-    return { id, label, anchor, illustration: icon, budget: steps.find(step => step.id === id),
+    return { id, label: id === "optional" && specific ? "Autres achats et dépenses" : label,
+      anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
+      illustration: icon, budget: steps.find(step => step.id === id),
       note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], detail: details[id] };
   }
+  const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
     { id: "funding", title: "Budget du mois", icon: "overview", variant: "plan",
       rows: [row("resources"), row("fixed")] },
     { id: "essentials", title: "Charges contraintes", icon: "housing", variant: "plan",
-      rows: [row("groceries"), row("tobacco-vape"), row("essential")] },
-    { id: "flex", title: "Activités et habitudes", icon: "activity", variant: "plan", rows: [row("optional")] },
-    { id: "commitments", title: "Déjà décidé", icon: "events", variant: "plan",
-      rows: [row("projects"), row("savings")] },
+      rows: [row("groceries"), row("tobacco-vape"),
+        ...(["vehicle", "license"] as const).filter(id => id in journey.amounts).map(row),
+        ...(journey.amounts.essential !== "0.00" || journey.amounts.vehicle === undefined ? [row("essential")] : [])] },
+    ...(work.length ? [{ id: "work", title: "Dépenses liées au travail", icon: "profiles", variant: "plan", rows: work.map(row) } satisfies ForecastModule] : []),
+    { id: "flex", title: specific ? "Dépenses plaisir" : "Activités et habitudes", icon: "activity", variant: "plan",
+      rows: [row(specific ? "leisure" : "optional")] },
+    { id: "commitments", title: specific ? "Autres dépenses et réservations" : "Déjà décidé", icon: "events", variant: "plan",
+      rows: [...(specific && journey.amounts.optional !== "0.00" ? [row("optional")] : []), row("projects"), row("savings")] },
     ...(!modulating ? [{ id: "purchase", title: "Achats en plus", icon: "purchase", variant: "plan", rows: [row("margin")] } satisfies ForecastModule] : []),
   ];
 }
@@ -51,19 +65,22 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
-  return <header className={styles.budgetHeader}>
-    <div className={styles.controls}>
-      <div className={styles.intro}>
-        <h2>Prévisions <span>{monthLabel(month)}</span></h2>
-        <p>{simulation ? "Simulation au" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>{warning && <> · {warning}</>}</p>
-      </div>
-      {actions}
-    </div>
-    <ForecastDiagnosis month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
+  return <AppToolbarContent className={styles.budgetHeader}>
+    <section className={styles.headerMetrics} data-forecast-toolbar aria-label="Synthèse des prévisions">
+    <h2 className="sr-only">Prévisions <span>{monthLabel(month)}</span></h2>
+    <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={nextAction} />
-  </header>;
+    {actions && <ForecastHeaderPopover label="Options du mois">
+      <div className={styles.headerOptions}>
+        <small>{simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>
+          {warning && !simulation && <> · {warning}</>}</small>
+        {actions}
+      </div>
+    </ForecastHeaderPopover>}
+    </section>
+  </AppToolbarContent>;
 }
 
 export function ForecastTryPurchase({ journey, decision, composerHref }: { journey: BudgetJourney; decision: ForecastDecision; composerHref?: string }) {
