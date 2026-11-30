@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ForecastBreakdown } from "./forecast-breakdown";
-import { forecastMoney } from "./forecast-budget";
+import { day, forecastMoney } from "./forecast-budget";
 import { ForecastJump } from "./forecast-decision";
 import { ForecastAdditionControl, ForecastAppliedEdits, ForecastReductionControl, type ForecastAdjustablePost } from "./forecast-adjustment-controls";
 import type { ForecastModule, ForecastRow } from "./forecast-dashboard";
@@ -10,32 +10,52 @@ export function forecastModulation({ daily, optional, activities, groceryCard, s
   daily: readonly ForecastAdjustablePost[]; optional: readonly ForecastAdjustablePost[]; activities: readonly ForecastRow[];
   groceryCard?: string; savingsHref?: string; purchaseHref?: string; optionalDetails?: ReactNode;
 }): ForecastModule {
-  const rowsFor = (posts: readonly ForecastAdjustablePost[]): ForecastRow[] => posts.map(post => ({
-    id: post.key, label: post.label, value: post.available === null ? "À confirmer" : forecastMoney(post.available),
-    detail: <ForecastReductionControl post={post} />,
-  }));
-  const shown = activities.slice(0, 2);
-  const groceries = daily.find(row => row.key === "groceries");
+  const posts = [...daily, ...optional];
+  const groceries = posts.find(row => row.key === "groceries");
+  const estimates = posts.filter(row => row !== groceries).toSorted((a, b) => Number(b.available) - Number(a.available));
+  const shown = estimates.slice(0, groceries ? 2 : 3);
+  const other = estimates.slice(shown.length);
+  const postRow = (post: ForecastAdjustablePost): ForecastRow => ({
+    id: post === groceries ? "modulation-daily" : "mod-" + post.key,
+    label: post.label,
+    illustration: post === groceries ? "groceries" : post.key === "tobacco-vape" ? "tobacco" : "activity",
+    value: Number(post.available) > 0 ? forecastMoney(post.available) : undefined,
+    note: post.available === null ? "Montant à confirmer" : Number(post.available) > 0 ? "encore estimés"
+      : post === groceries && groceryCard ? "Achats déjà prévus" : "Aucune estimation à réduire",
+    choice: { group: "reduce", state: post.available === null ? "unknown" : Number(post.available) > 0 ? "estimated" : "protected",
+      action: Number(post.available) > 0 ? "Réduire ce montant" : post === groceries && groceryCard ? "Voir les cartes de courses" : "Voir le détail" },
+    detail: <><ForecastReductionControl post={post} />
+      {post === groceries && <ForecastJump row={groceryCard ? "projects" : "groceries"} item={groceryCard}>
+        {groceryCard ? "Ouvrir une carte de courses prévue" : "Voir l’enveloppe des courses"}</ForecastJump>}</>,
+  });
+  const [nextActivity, ...otherActivities] = activities;
   return {
     id: "modulation", title: "À moduler", icon: "categories", variant: "plan",
-    outlook: <ForecastAppliedEdits labels={Object.fromEntries([...daily, ...optional].map(post => [post.key, post.label]))} />,
+    outlook: <ForecastAppliedEdits labels={Object.fromEntries(posts.map(post => [post.key, post.label]))}
+      activities={Object.fromEntries(activities.map(card => [card.id, card.label]))} />,
     rows: [
-      { id: "modulation-daily", label: "Courses alimentaires", illustration: "groceries",
-        note: groceries?.available === "0.00" ? "Achats restants déjà prévus" : "Ajuster le reste du budget",
-        value: groceries?.available && Number(groceries.available) > 0 ? forecastMoney(groceries.available) : undefined,
-        detail: <>{groceries && <ForecastReductionControl post={groceries} />}
-          <ForecastJump row={groceryCard ? "projects" : "groceries"} item={groceryCard}>{groceryCard ? "Ouvrir une carte de courses prévue" : "Voir l’enveloppe des courses"}</ForecastJump></> },
-      ...rowsFor(daily.filter(row => row.key !== "groceries")).map(post => ({ ...post, id: "mod-" + post.id,
-        illustration: "tobacco" as const, note: "Reste estimé" })),
-      ...shown.map(card => ({ ...card, id: "mod-" + card.id, illustration: "activity" as const })),
-      { id: "modulation-activities", label: "Activités et achats optionnels", illustration: "activity",
-        note: activities.length ? "Cartes modifiables et habitudes estimées" : "Habitudes encore estimées",
-        detail: <><ForecastBreakdown rows={[...activities, ...rowsFor(optional)]} useFocus />
+      ...[...(groceries ? [groceries] : []), ...shown].map(postRow),
+      ...(other.length || optionalDetails ? [{
+        id: "modulation-estimates", label: "Autres estimations", choice: { group: "reduce", action: "Voir les postes" },
+        detail: <><ForecastBreakdown rows={other.map(postRow)} />
           {optionalDetails && <ForecastBreakdown rows={[{ id: "optional-details", label: "Voir le détail des habitudes", detail: optionalDetails }]} />}
+        </>,
+      } satisfies ForecastRow] : []),
+      ...(nextActivity ? [{ ...nextActivity, id: "mod-" + nextActivity.id, illustration: "activity",
+        note: nextActivity.date ? day(nextActivity.date) : "Date à préciser",
+        choice: { group: "move", action: "Changer la date" },
+      } satisfies ForecastRow] : []),
+      { id: "modulation-activities", label: "Activités et achats optionnels",
+        note: !nextActivity ? "Aucune carte optionnelle prête à être reportée"
+          : otherActivities.length ? `${otherActivities.length} autre${otherActivities.length === 1 ? "" : "s"} à examiner` : undefined,
+        choice: { group: "move", state: nextActivity ? "available" : "protected", action: "Voir les cartes" },
+        detail: <>{otherActivities.length > 0 && <ForecastBreakdown rows={otherActivities} useFocus />}
           <ForecastJump row="projects">Voir tous les achats prévus</ForecastJump></> },
-      { id: "margin", label: "Tester un nouvel achat", illustration: "purchase",
+      { id: "margin", label: "Une sortie ou un achat", illustration: "purchase",
+        choice: { group: "add", action: "Tester un prix" },
         detail: <ForecastAdditionControl kind="purchase" composerHref={purchaseHref} /> },
-      { id: "modulation-savings", label: "Tester une réservation de cagnotte", illustration: "savings",
+      { id: "modulation-savings", label: "Une cagnotte", illustration: "savings",
+        choice: { group: "add", action: "Tester une réservation" },
         detail: <><ForecastAdditionControl kind="savings" />
           {savingsHref && <Link href={savingsHref} prefetch={false}>Ouvrir Cagnottes</Link>}</> },
     ],

@@ -42,6 +42,7 @@ const signedEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
 const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
 const labelDate = (value: string) => dateFormat.format(new Date(value + "T12:00:00Z"));
+export const forecastDateLabel = labelDate;
 
 function forecastTrialBasis(result: SuccessfulTrial) {
   return plannerDigest({ before: result.before, after: result.after, next: result.next,
@@ -196,11 +197,11 @@ export function ForecastDiagnosis({ month, cutoff, margin, range, cash, remainin
         <button type="button" onClick={() => openRow("margin")}>Tester un montant <ArrowRight size={13} aria-hidden /></button>
       </div>
       <div className={styles.monthReadout} data-forecast-outcome data-risk={shortfall || undefined}>
-        <span>Budget prévu en fin de mois <time dateTime={last}>{labelDate(last)}</time></span>
+        <span>{result ? "Budget avec l’essai au" : "Budget prévu en fin de mois"} <time dateTime={last}>{labelDate(last)}</time></span>
         <strong>{balanceText(value)}</strong>
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
         {value === null && <small>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</small>}
-        {result && <small>Avec l’essai · Programme actuel : {balanceText(result.before)}</small>}
+        {result && <small>Avant l’essai · {balanceText(result.before)}</small>}
       </div>
     </div>
     {(result || unpriced > 0 || Number(reserved) > 0 || Number(restaurant) > 0 || action.id !== "margin") && <div className={styles.decisionAction}>
@@ -227,22 +228,26 @@ export function ForecastDateTrial({ id, label, month, cutoff, date, composerHref
   const choice = input ?? moved?.date ?? (date && date >= cutoff ? date : cutoff < month + "-01" ? month + "-01" : cutoff);
   if (!trial?.available) return null;
   const next = nextForecastMonth(month);
+  const nextDay = next + "-01";
   const following = nextForecastMonth(next);
   const last = new Date(Date.parse(following + "-01") - 86400000).toISOString().slice(0, 10);
   const first = cutoff > month + "-01" ? cutoff : month + "-01";
+  function compare(proposal: string) {
+    if (!trial || trial.busy || !isForecastDate(proposal) || proposal < first || proposal > last) return;
+    trial.submit([...trial.moves.filter(move => move.id !== id), { id, date: proposal }]);
+    setChoice(undefined);
+  }
   return <div className={styles.dateTrial} data-forecast-date-trial>
     <strong>Tester une autre date prévue</strong>
     <small>{date ? "Prévu le " + labelDate(date) : "Date de départ à préciser"}{moved ? " → " + labelDate(moved.date) + " dans l’essai" : ""}</small>
     <form onSubmit={event => {
       event.preventDefault();
-      if (isForecastDate(choice) && choice >= first && choice <= last) {
-        trial.submit([...trial.moves.filter(move => move.id !== id), { id, date: choice }]);
-        setChoice(undefined);
-      }
+      compare(choice);
     }}>
       <label><span className="sr-only">Nouvelle date pour {label}</span><input type="date" min={first} max={last}
         value={choice} onInput={event => setChoice(event.currentTarget.value)} onChange={event => setChoice(event.currentTarget.value)} required /></label>
       <button type="submit" disabled={trial.busy || choice === (moved?.date ?? date)}>{trial.busy ? "Calcul en cours…" : "Comparer"}</button>
+      {nextDay >= first && moved?.date !== nextDay && <button type="button" disabled={trial.busy} onClick={() => compare(nextDay)}>Tester le {labelDate(nextDay)}</button>}
       {moved && <button type="button" disabled={trial.busy} onClick={() => trial.submit(trial.moves.filter(move => move.id !== id))}>Retirer de l’essai</button>}
     </form>
     {moved && trial.result && <div className={styles.trialComparison} aria-live="polite">
