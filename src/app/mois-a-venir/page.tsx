@@ -8,7 +8,6 @@ import { canMoveForecastExpense } from "@/server/phase2/forecast-move";
 import { mobilitySummaries } from "@/server/phase2/planner/mobility-presentation";
 import { notFound, redirect } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
-import { addDays, parseLocalDate } from "@/core/time";
 import { MonthForecastView } from "./month-forecast-view";
 import { ArchivedMonthForecast } from "./archived-month-forecast";
 import { previewNovemberReplayMoves } from "./juillet-v2/trial";
@@ -19,7 +18,7 @@ import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createMonthSourceCache } from "@/server/phase2/month-source-cache";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
-import { monthEntry, showsArchivedForecast } from "./month-entry";
+import { archivedForecastCutoff, monthEntry, showsArchivedForecast } from "./month-entry";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
 import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
@@ -85,7 +84,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   if (targetMonth < currentMonth && !archivedForecast) return readPastReview();
 
   let forecast:Awaited<ReturnType<typeof readPlanningMonthForecast>>;
-  const cutoff = julySimulation ? JULY_PILOT_DATE : archivedForecast ? addDays(parseLocalDate(`${targetMonth}-01`), -1) : null;
+  const cutoff = julySimulation ? JULY_PILOT_DATE : archivedForecast ? archivedForecastCutoff(targetMonth) : null;
   const openingEvidence = readMonthPredictionEvidence(client, householdId, targetMonth, cutoff !== null,
     { asOfDate: cutoff ?? today, timezone, cache });
   void openingEvidence.catch(() => undefined);
