@@ -98,9 +98,12 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
     archived: displayed.filter(goal => goal.abandoned),
   };
   const allowed = new Set(matches[view].map(goal => goal.goalId));
+  const returnHref = readForecastReturn(params.retour);
+  const forecastReturn = returnHref && <Link className={styles.textLink} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>;
   const viewHref = (next: string, season = requestedSeason, project?: string, goal?: string) => `/cagnottes?${new URLSearchParams({
     ...(month ? { month } : {}), ...(season ? { season: String(season) } : {}), view: next,
     ...(project ? { project } : {}), ...(goal ? { goal } : {}),
+    ...(returnHref ? { retour: returnHref } : {}),
   })}`;
   const assigned = goals.flatMap(effectiveSavingsAllocations).filter(row => row.month === month && !row.accounted)
     .reduce((sum, row) => sum + row.cents, 0);
@@ -111,7 +114,6 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
     .map(goal => ({ id: goal.goalId, label: [savingsProjects[goal.project], goal.season, goal.label].filter(Boolean).join(" · ") }));
   const initialProject = selectedGoal?.project ?? savingsProjectKeys.find(project => params.project === project);
   const reportId = selectedGoal?.allocations.find(row => row.id === params.report)?.id;
-  const returnHref = readForecastReturn(params.retour);
   const reportMonth = params["nouveau-mois"];
   const amountText = params["montant-centimes"];
   const proposal = reportId && returnHref && typeof reportMonth === "string" && months.includes(reportMonth)
@@ -153,14 +155,14 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   return <div className={styles.workspace}>
     <header className={styles.hero}>
       <h1>Cagnottes</h1>
-      {returnHref && <Link className={styles.textLink} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>}
+      {forecastReturn}
       <details className={styles.newGoal}>
         <summary className={styles.primary}><Plus size={17} aria-hidden /> Nouvelle cagnotte</summary>
         <GoalForm month={month} year={requestedSeason ?? year} />
       </details>
     </header>
     {!initialProject && notification}
-    <SavingsDashboard key={JSON.stringify([month, view, requestedSeason])} listHref={viewHref(view)}
+    <SavingsDashboard key={JSON.stringify([month, view, requestedSeason])} listHref={viewHref(view)} forecastReturn={forecastReturn}
       initial={initialProject ? { project: initialProject, anchor: reportId ? `reservation-${reportId}`
         : selectedGoal ? `cagnotte-${selectedGoal.goalId}` : undefined } : undefined}
       projects={projects} deadlines={deadlines.slice(0, 3).map(({ goal, date }) => ({

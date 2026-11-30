@@ -10,8 +10,9 @@ type Project = { id: string; name: string; href: string; preview: ReactNode; det
 type Deadline = { project: string; id: string; label: string; date: string; when: string; late: boolean; href: string };
 type OpenProject = { project: string; anchor?: string };
 
-export function SavingsDashboard({ projects, deadlines, initial, listHref, overview, filters, empty }: {
+export function SavingsDashboard({ projects, deadlines, initial, listHref, forecastReturn, overview, filters, empty }: {
   projects: Project[]; deadlines: Deadline[]; initial?: OpenProject; listHref: string; overview: ReactNode; filters: ReactNode; empty: ReactNode;
+  forecastReturn: ReactNode;
 }) {
   const router = useRouter();
   const [selection, setSelection] = useOptimistic(initial);
@@ -101,8 +102,11 @@ export function SavingsDashboard({ projects, deadlines, initial, listHref, overv
       {selected && <div className={styles.drawerInside}>
         <header className={styles.drawerTitle}>
           <h2 id="savings-project-title">{selected.name}</h2>
-          <button ref={closeButton} type="button" className={styles.drawerClose} aria-label="Fermer le projet"
-            onClick={() => dialog.current?.close()}><X size={22} aria-hidden /></button>
+          <div className={styles.drawerActions}>
+            {forecastReturn}
+            <button ref={closeButton} type="button" className={styles.drawerClose} aria-label="Fermer le projet"
+              onClick={() => dialog.current?.close()}><X size={22} aria-hidden /></button>
+          </div>
         </header>
         <div className={styles.drawerBody}>{selected.detail ? <div data-budget-reveal>{selected.detail}</div> : <div className={styles.projectPlaceholder} role="status">
           <span className="sr-only">Chargement du projet…</span><i /><i /><i />
