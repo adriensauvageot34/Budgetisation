@@ -15,7 +15,7 @@ import type { RealizedCard } from "@/server/phase2/planner/realized-month";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 import { monthLabel } from "../composer/display";
 import { detailedRealizedCards } from "../composer/realized-card-view";
-import { composerCalendarHref, novemberForecastSimulationHref } from "../month-entry";
+import { composerCalendarHref, novemberForecastSimulationHref, novemberForecastSimulationLabel } from "../month-entry";
 import { JulyEditLink } from "../composer/july-edit-link";
 import { budgetModules, day, ForecastBudgetSummary, ForecastComparison, ForecastTryPurchase, forecastMoney } from "../forecast-budget";
 import { ForecastBreakdown } from "../forecast-breakdown";
@@ -63,7 +63,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
         nextAction={pendingCards.length ? { id: "pending", label: "Vérifier les dépenses réservées" }
           : { id: "projects", label: "Comparer les achats et sorties prévus" }}
         warning={budget.hasSavedDraft ? "Cartes du brouillon Composer incluses" : undefined}
-        actions={<Link href={novemberForecastSimulationHref} className={styles.headerLink}>Préparer novembre au 15 juillet</Link>} />} />
+        actions={<Link href={novemberForecastSimulationHref} className={styles.headerLink}>{novemberForecastSimulationLabel}</Link>} />} />
       : <p className={material.glassSecondary + " p-5"}>Les données de juillet ne sont pas disponibles pour cette simulation.</p>}
   </div>;
 }

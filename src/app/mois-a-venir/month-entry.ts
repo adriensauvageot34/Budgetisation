@@ -1,5 +1,5 @@
 import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
-import { addMonths, parseYearMonth } from "@/core/time";
+import { addDays, addMonths, parseLocalDate, parseYearMonth } from "@/core/time";
 import type { BootstrapAnalysisPeriod } from "@/server/bootstrap/types";
 
 const forecastStart = parseYearMonth("2026-08");
@@ -15,6 +15,7 @@ export function monthPlanningHref(month: string, view?: "bilan" | "previsions") 
 }
 
 export const novemberForecastSimulationHref = monthPlanningHref("2026-11", "previsions") + "&simulation=juillet-2026";
+export const novemberForecastSimulationLabel = "Simuler novembre au 15 juillet";
 
 export function composerCalendarHref(month: string) {
   return `/mois-a-venir/composer/calendrier?month=${month}`;
@@ -49,6 +50,17 @@ export function showsArchivedForecast(targetMonth: string, currentMonth: string,
   return targetMonth < currentMonth && forecastWindowMonths.includes(targetMonth) && view !== "bilan";
 }
 
+export function archivedForecastCutoff(month: string) {
+  return addDays(parseLocalDate(`${month}-01`), -1);
+}
+
+const forecastDateLabel = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" });
+export function officialForecastLabel({ targetMonth, currentMonth, today }: Pick<MonthEntry, "targetMonth" | "currentMonth" | "today">) {
+  const archived = showsArchivedForecast(targetMonth, currentMonth, "previsions");
+  const date = archived ? archivedForecastCutoff(targetMonth) : today;
+  return (archived ? "Voir la prévision archivée du " : "Voir les prévisions au ") + forecastDateLabel.format(new Date(date + "T12:00:00Z"));
+}
+
 export function monthEntry(today: string, requestedMonth: unknown, periods: readonly BootstrapAnalysisPeriod[]) {
   const currentMonth = today.slice(0, 7);
   const targetMonth = typeof requestedMonth === "string" && /^\d{4}-(0[1-9]|1[0-2])$/u.test(requestedMonth)
@@ -63,7 +75,7 @@ export function monthEntry(today: string, requestedMonth: unknown, periods: read
   const realizedMonth = financeStatus === "complete" || financeStatus === "partial" ? targetMonth : lastComplete;
 
   return {
-    currentMonth, targetMonth, lastComplete, financeStatus, realizedMonth,
+    today, currentMonth, targetMonth, lastComplete, financeStatus, realizedMonth,
     realizedHref: realizedMonth === JULY_COMPOSER_MONTH || realizedMonth && (isArchivedRealizedMonth(realizedMonth) || isImportedRealizedMonth(realizedMonth))
       ? realizedComposerHref(realizedMonth) : realizedMonth ? `/historique/${realizedMonth}` : null,
   };
