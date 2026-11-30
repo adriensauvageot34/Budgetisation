@@ -1,6 +1,6 @@
 import "server-only";
 import Big from "big.js";
-import { difference, essentialStageKeys, splitEssential, total, type BudgetJourney } from "../forecast-budget-presentation";
+import { difference, total, type BudgetJourney } from "../forecast-budget-presentation";
 import type { ForecastBudgetWindow, ForecastMove, ForecastReduction } from "@/domain/phase2/forecast-trial";
 import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
 import { forecastReductionFits } from "../forecast-adjustments";
@@ -20,11 +20,14 @@ const categories = [
   { key: "groceries", label: "Courses alimentaires", essential: true },
   { key: "tobacco-vape", label: "Tabac et vape", essential: true },
   { key: "fuel", label: "Pleins de carburant", essential: true },
+  { key: "vehicle-maintenance", label: "Entretien et réparations", essential: true },
+  { key: "license", label: "Permis de conduire", essential: true },
   { key: "adrien-work-meals", label: "Repas au travail · Adrien", essential: false },
   { key: "manon-work-meals", label: "Repas au travail · Manon", essential: false },
   { key: "adrien-work-coffee", label: "Cafés au travail · Adrien", essential: false },
   { key: "household-restaurants", label: "Restaurants et livraisons", essential: false },
-  { key: "other", label: "Sorties, achats et autres postes", essential: false },
+  { key: "leisure", label: "Sorties et loisirs", essential: false },
+  { key: "other", label: "Autres achats et dépenses", essential: false },
 ] as const;
 type Category = typeof categories[number]["key"];
 type BudgetLine = {
@@ -52,6 +55,18 @@ function futureDate(value: unknown): value is string {
   return typeof value === "string" && value.startsWith(`${JULY_COMPOSER_MONTH}-`) && value > JULY_PILOT_DATE;
 }
 
+function specificJulyCategory(label: string, category?: string, art?: RealizedCard["art"]): Category | undefined {
+  const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const family = normalize(label);
+  const tag = normalize(category ?? "");
+  if (/^permis de condui(?:re|te)|^lecons? de conduite/u.test(family) || /lecons? \/ forfait ornikar/u.test(tag)) return "license";
+  if (art?.assetKey === "automotive:part" || /reparation (?:de la )?voiture/u.test(family)
+    || /(?:entretien|reparation) (?:auto|vehicule)|pieces \/ entretien automobile/u.test(tag)) return "vehicle-maintenance";
+  if (/^activite \/ loisir|spectacle|billet de concert/u.test(tag) ||
+    /\b(kayak|canoe|cinema|bowling|spectacle|festival|concert|parc d.attractions|golf miniature)\b/u.test(family)
+    || ["night-out", "party"].includes(art?.templateKey ?? "")) return "leisure";
+}
+
 function paymentCategory(payment: RealizedPayment, card: RealizedCard): BudgetLine["category"] {
   if (card.section === "fixed") return "fixed";
   if (payment.category === "Carburant") return "fuel";
@@ -59,7 +74,8 @@ function paymentCategory(payment: RealizedPayment, card: RealizedCard): BudgetLi
     operationId: payment.id, date: payment.date, amount: payment.amount, subcategory: payment.category ?? "",
     preciseType: payment.preciseType ?? null, person: card.work?.name ?? payment.participant ?? null, merchant: payment.label,
   };
-  return categories.find(({ key }) => matchesForecastCategory(key, evidence))?.key ?? "other";
+  return categories.find(({ key }) => matchesForecastCategory(key, evidence))?.key
+    ?? specificJulyCategory(card.label, payment.category, payment.art ?? card.art) ?? "other";
 }
 
 function expenseLines(board: RealizedBoard, status: "confirmed" | "pending" | "planned") {
@@ -109,7 +125,8 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
     const label = cards.get(id)?.label ?? component.label;
     const preset = presetForContext(root);
     const category = seed?.category ?? (base?.section === "fixed" ? "fixed" : root.fields.budgetDomain === "groceries" ? "groceries"
-      : ["restaurant", "fast-food", "delivery"].includes(root.templateKey) ? "household-restaurants" : "other");
+      : ["restaurant", "fast-food", "delivery"].includes(root.templateKey) ? "household-restaurants"
+      : specificJulyCategory(cards.get(root.contextOccurrenceId)?.label ?? label, undefined, { templateKey: root.templateKey, iconKey: "activity" }) ?? "other");
     return [{
       id: component.componentId, owner: root.contextOccurrenceId, label: component.label, family: label,
       date, category, amount: component.evaluation.economicAmount,
@@ -240,24 +257,30 @@ export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"]) {
 }
 
 export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudget>): BudgetJourney {
-  const provision = (row: ReturnType<typeof readJulyBudget>["rows"][number]) => difference(row.total.central, row.additional);
-  const essential = budget.rows.filter(row => row.essential);
-  const optional = budget.rows.filter(row => !row.essential);
-  const categoryAmount = (key: typeof essentialStageKeys[number]) => {
-    return essential.find(item => item.key === key)?.total.central ?? null;
-  };
+  const rowsFor = (...keys: Category[]) => budget.rows.filter(item => keys.includes(item.key));
+  const categoryAmount = (...keys: Category[]) => total(...rowsFor(...keys).map(row => row.total.central));
+  const residual = rowsFor("other")[0]!;
+  const vehicle = categoryAmount("fuel", "vehicle-maintenance");
+  const license = categoryAmount("license");
   return {
     amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal,
-      ...splitEssential(total(...essential.map(row => row.total.central)), categoryAmount("groceries"), categoryAmount("tobacco-vape")),
-      optional: total(...optional.map(provision)), savings: "0.00", projects: total(...optional.map(row => row.additional)), margin: budget.final.central },
+      vehicle, ...(Number(license) > 0 ? { license } : {}), essential: "0.00",
+      groceries: categoryAmount("groceries"), "tobacco-vape": categoryAmount("tobacco-vape"),
+      "work-adrien": categoryAmount("adrien-work-meals", "adrien-work-coffee"),
+      "work-manon": categoryAmount("manon-work-meals"),
+      leisure: categoryAmount("household-restaurants", "leisure"),
+      optional: difference(residual.total.central, residual.additional), savings: "0.00", projects: residual.additional, margin: budget.final.central },
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
     observed: budget.recordedExpenses,
     evidence: {
       fixed: { paid: budget.fixedConfirmed, pending: budget.fixedPending, due: budget.fixedPlanned },
       groceries: julyEvidence(budget.rows.filter(row => row.key === "groceries")),
       "tobacco-vape": julyEvidence(budget.rows.filter(row => row.key === "tobacco-vape")),
-      essential: julyEvidence(budget.rows.filter(row => row.essential && !essentialStageKeys.some(key => key === row.key))),
-      optional: julyEvidence(budget.rows.filter(row => !row.essential)),
+      vehicle: julyEvidence(rowsFor("fuel", "vehicle-maintenance")), license: julyEvidence(rowsFor("license")),
+      "work-adrien": julyEvidence(rowsFor("adrien-work-meals", "adrien-work-coffee")),
+      "work-manon": julyEvidence(rowsFor("manon-work-meals")),
+      leisure: julyEvidence(rowsFor("household-restaurants", "leisure")),
+      optional: { ...julyEvidence([residual]), planned: difference(residual.priced, residual.additional) },
     },
   };
 }

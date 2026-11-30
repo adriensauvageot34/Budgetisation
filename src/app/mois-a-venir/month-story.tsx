@@ -30,7 +30,7 @@ import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, t
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
-import { categoryForecastEvidence, difference, essentialStageKeys, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
+import { categoryForecastEvidence, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -138,8 +138,13 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
   const essentialRows = categories(false), optionalRows = categories(true);
-  const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
+  const essentialDetail = (key: string) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
+  const optionalDetail = (keys: readonly string[]) => {
+    const rows = optionalRows.filter(row => keys.includes(row.id));
+    return rows.length === 1 ? rows[0]!.detail : <ForecastBreakdown rows={rows} />;
+  };
+  const presentedOptionalKeys = [...forecastWorkKeys["work-adrien"], ...forecastWorkKeys["work-manon"], "household-restaurants"];
   const fixed = journey.evidence?.fixed ?? {};
   const chargeOperations: ForecastPostOperation[] = certainOutflows.items.filter(item => item.state !== "CANCELLED").map(item => {
     const status = item.state === "OBSERVED" ? "paid"
@@ -244,6 +249,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
     groceries: essentialRows.find(row => row.id === "groceries")?.note,
     "tobacco-vape": essentialRows.find(row => row.id === "tobacco-vape")?.note,
+    vehicle: "Trajets de Manon · carburant estimé",
+    "work-adrien": "Repas et cafés au travail",
+    "work-manon": "Repas au travail",
+    leisure: "Restaurants et livraisons dans l’enveloppe",
     essential: "Autres dépenses indispensables estimées",
     savings: "Argent mis de côté pour des projets",
     optional: "Habitudes et activités estimées",
@@ -257,7 +266,11 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     </ForecastPost>,
     groceries: essentialDetail("groceries"),
     "tobacco-vape": essentialDetail("tobacco-vape"),
-    essential: <ForecastBreakdown rows={essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key))} />,
+    vehicle: essentialDetail("manon-work-mobility"),
+    essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
+    "work-adrien": optionalDetail(forecastWorkKeys["work-adrien"]),
+    "work-manon": optionalDetail(forecastWorkKeys["work-manon"]),
+    leisure: optionalDetail(["household-restaurants"]),
     savings: <>
       {goalRows.length > 0 && <ForecastBreakdown rows={goalRows} useFocus />}
       {plan && (goalRows.length === 0 || plan.savingsAllocations.items.some(item => !item.annualGoalRef?.startsWith(savingsGoalRef))) &&
@@ -269,7 +282,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.dueDate ?? null),
       }))} />}
     </>,
-    optional: <ForecastBreakdown rows={optionalRows} />,
+    optional: <ForecastBreakdown rows={optionalRows.filter(row => !presentedOptionalKeys.includes(row.id))} />,
     projects: <>
       {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
         [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],

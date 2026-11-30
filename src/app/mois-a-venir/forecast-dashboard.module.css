@@ -66,7 +66,7 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
   .column { overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .grid { flex: 1; grid-template-rows: minmax(0, 1fr); }
   .grid[data-modulation] { grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); }
-  .grid[data-focus-side="left"] { grid-template-columns: minmax(0, 1.52fr) minmax(0, .48fr); }
+  .grid[data-focus-side="left"] { grid-template-columns: minmax(0, 1.38fr) minmax(0, .62fr); }
   .grid[data-focus-side="right"] { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); }
   .atom[data-density="0"] { display: none; }
   .atom[data-density="1"] .row small { display: none; }
@@ -217,8 +217,9 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
   .diagnosisReadouts > div:nth-child(n+3) { border-block-start:1px solid #e3d4ec; }
 }
 .module[data-forecast-module="essentials"] { --forecast-group:#66519e; }
+.module[data-forecast-module="work"] { --forecast-group:#385d78; }
 .module[data-forecast-module="commitments"] { --forecast-group:#94643e; }
-.module[data-forecast-module="flex"] { --forecast-group:#517060; }
+.module[data-forecast-module="flex"] { --forecast-group:#765080; }
 .module[data-forecast-module="funding"] { --forecast-group:#345e88; }
 .module[data-forecast-module="modulation"] { --forecast-group:#633789; padding-inline:8px; border:1px solid #e0ccea; border-radius:12px;
   background:linear-gradient(150deg,#faf4fc,#f0e5f7); }
@@ -327,6 +328,10 @@ button.budgetRow:hover { background: #f2e6f9; }
 [data-budget-step="resources"] .budgetCost { font-size: 1.22em; font-weight: 850; color: #345e88; }
 [data-budget-step="resources"] .budgetLeft { background: #e8edf7; color: #345e88; font-weight: 760; }
 [data-budget-step="savings"] .budgetLeft { outline: 1px solid currentColor; outline-offset: -1px; }
+@media (min-width: 1200px) {
+  .budgetPost > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; }
+  .budgetPost .statusSet[data-status-compact] { inline-size: auto; margin-block-start: 0; }
+}
 @media (min-width: 900px) and (min-height: 570px) {
   .atom[data-density="1"] .budgetPost small { display: none; }
 }

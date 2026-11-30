@@ -54,7 +54,7 @@ export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseC
       baseline, pilot: julyPilotForecast(board, balance?.amount ?? null) };
   };
   if (moves.length || reductions.length) return read();
-  return cache.read(`july-planning:v3:${JULY_PILOT_DATE}`, read, async () => {
+  return cache.read(`july-planning:v4:${JULY_PILOT_DATE}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),
       useSavedDraft ? supabase.rpc("composer_july_saved_revision_v1", { p_household: householdId }) : null,

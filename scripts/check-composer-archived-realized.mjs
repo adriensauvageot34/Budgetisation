@@ -425,6 +425,20 @@ assert.equal(Number(coveredGroceries.total.central), Math.max(Number(usualGrocer
 const groceryJourney = presentJulyBudgetJourney(stockedGlass);
 assert.equal(groceryJourney.amounts.groceries, coveredGroceries.total.central);
 assert.equal(forecastBudgetReading(groceryJourney.amounts).at(-1).remaining, stockedGlass.final.central);
+const classifiedJuly = { ...julySource, cards: [...julySource.cards,
+  { ...grocery, id: "garage", label: "Réparation voiture", section: "events", date: "2026-07-07",
+    payments: [julyPayment("Réparation", "2026-07-22", "-180.00")] },
+  { ...grocery, id: "licence", label: "Permis de conduire",
+    payments: [julyPayment("Permis", "2026-07-10", "-155.00")] },
+  { ...grocery, id: "leisure", label: "Sortie kayak", section: "events", date: "2026-07-23",
+    payments: [julyPayment("Kayak", "2026-07-23", "-27.00")] },
+] };
+const classified = readJulyBudget(classifiedJuly, projectJulyPilot(classifiedJuly), julyEvidence, null);
+const classifiedAmounts = presentJulyBudgetJourney(classified).amounts;
+assert.equal(classified.rows.find(row => row.key === "vehicle-maintenance").reserved, "180.00");
+assert.equal(classifiedAmounts.license, "155.00");
+assert.equal(classifiedAmounts.leisure, "27.00");
+assert.equal(forecastBudgetReading(classifiedAmounts).at(-1).remaining, classified.final.central);
 const groceryOwner = stockedGlass.planned.find(line => line.label === "Courses prévues").owner;
 const withinJuly = readJulyBudget(julyWithGroceries, projectJulyPilot(julyWithGroceries), julyEvidence, null,
   [{ id: groceryOwner, date: "2026-07-23" }]);
