@@ -25,6 +25,21 @@ import { projectJulyPilot } from "@/server/phase2/planner/july-pilot";
 import { reconstructJulyDraft } from "@/server/phase2/planner/reconstruct-july-draft";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { readSavingsGoal } from "@/server/phase2/savings-goals";
+import { CardKanban } from "./card-kanban";
+import { archivedForecastCutoff, isWorkspaceMonth } from "../month-entry";
+import { JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
+import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
+import { trackRealizedCards, trackPlannedCards } from "@/server/phase2/card-tracking";
+import { forecastPlanContexts } from "@/server/phase2/forecast-plan-contexts";
+import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
+import { readMonthPredictionEvidence } from "@/server/phase2/month-prediction-evidence";
+import { createCanonicalReadClient } from "@/server/canonical/client";
+import { projectPlannedExpenseCards } from "../planned-expenses-projection";
+import { reconcilePlannedObservations } from "@/server/phase2/planned-observation-reconciliation";
+import { matchesForecastCategory } from "@/server/phase2/remaining-month-forecast";
+import { planningDate } from "@/server/phase2/planning-date";
+import { readCancelledPlanCards } from "@/server/phase2/planner/repository";
+import type { TrackedCard } from "@/server/phase2/card-tracking";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Composer mon mois" };
 export default async function ComposerPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -35,6 +50,43 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
   const isReconstruction = month === JULY_COMPOSER_MONTH;
   async function readBoard() {
     return await readComposerRealizedBoard(month) ?? notFound();
+  }
+  if (params.view === "kanban" && isWorkspaceMonth(month)) {
+    const { context, session } = await withProductAuthentication(getBootstrapSession);
+    if (!context.household) notFound();
+    const { householdId, timezone } = context.household;
+    const today = planningDate(timezone);
+    if (isReconstruction) {
+      const { trackedCards } = await withProductAuthentication(() => readJulyPlanning(context, session.supabase));
+      return <CardKanban month={month} cutoff={JULY_PILOT_DATE} cards={trackedCards} />;
+    }
+    const simulation = month === "2026-11" && params.simulation === "juillet-2026";
+    const archive = month < today.slice(0, 7) && params.point === "archive" && !isArchivedRealizedMonth(month);
+    if (!archive && (isArchivedRealizedMonth(month) || isImportedRealizedMonth(month))) {
+      const board = await withProductAuthentication(readBoard);
+      return <CardKanban month={month} cutoff={today} cards={trackRealizedCards(board, today)} />;
+    }
+    const cutoff = simulation ? JULY_PILOT_DATE : archive ? archivedForecastCutoff(month) : today;
+    const opened = simulation || archive ? null : withProductAuthentication(async () => {
+      const planner = await authorizedPlanner({ readCacheMonth: month });
+      return readComposerOpening(planner.deps, planner.householdId, month,
+        () => composerDraftAutosaveEnabledFor(planner.userId) ? readComposerDrafts(planner, month) : Promise.resolve(null));
+    });
+    const [opening, expenses, evidence, cancelled] = await Promise.all([
+      opened, readPlannedExpenses(session.supabase, householdId, month),
+      readMonthPredictionEvidence(createCanonicalReadClient(), householdId, month, simulation || archive, { asOfDate: cutoff, timezone }),
+      simulation || archive ? [] : readCancelledPlanCards(session.supabase, householdId, month),
+    ]);
+    const relevant = simulation || archive ? expenses.filter(card => card.status === "PLANNED" || card.updatedAt.slice(0, 10) <= cutoff) : expenses;
+    const observed = reconcilePlannedObservations(relevant, evidence.currentEconomicEntries.filter(row => row.date <= cutoff), matchesForecastCategory, evidence.personNamesById);
+    const roots = opening ? forecastPlanContexts(opening.readModel.preview, opening.readModel.semanticState) : [];
+    const cards = trackPlannedCards(month, cutoff, projectPlannedExpenseCards(relevant, cutoff, observed.matches), roots);
+    const active = new Set(cards.map(card => card.id));
+    const lostCards = cancelled.filter(card => !active.has(card.id)).map(card => ({
+      id: card.id, label: card.label, date: isForecastDate(card.date) ? card.date : null,
+      amount: null, lane: "lost", missing: [],
+    } satisfies TrackedCard));
+    return <CardKanban month={month} cutoff={cutoff} cards={[...cards, ...lostCards]} simulation={simulation} />;
   }
   const savingsId = typeof params.cagnotte === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(params.cagnotte)
     ? params.cagnotte : undefined;

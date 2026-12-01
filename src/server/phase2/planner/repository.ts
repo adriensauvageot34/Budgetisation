@@ -3,6 +3,37 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parsePlanRevisionRow, parsePlanRow, type PlanRevision, type StoredPlan } from "@/domain/phase2/planner/plan-contract";
 import { plannerMonth, plannerUuid, plannerRecord, plannerKeys, plannerInteger } from "@/domain/phase2/planner/json";
 import type { ActivePlanPointer } from "@/domain/phase2/planner/official-comparison-contract";
+import { parsePlanSemanticState } from "@/domain/phase2/planner/semantic-state";
+import type { PlannerJsonObject } from "@/domain/phase2/planner/json";
+
+export async function readCancelledPlanCards(client: SupabaseClient, householdId: string, month: string) {
+  const active = new Map<string, { id: string; label: string; date: unknown }>();
+  const cancelled = new Map(active);
+  const size = 200;
+  for (let offset = 0; ; offset += size) {
+    const { data, error } = await client.from("phase2_month_plan_revisions").select("semantic_state,change_set")
+      .eq("household_id", plannerUuid(householdId)).eq("target_month", plannerMonth(month) + "-01")
+      .order("revision_number").range(offset, offset + size - 1);
+    if (error) throw error;
+    for (const revision of data) {
+      const changes = (revision.change_set as PlannerJsonObject[]).flatMap(change =>
+        change.kind === "SEMANTIC_CHANGE_BATCH" && Array.isArray(change.changes) ? change.changes as PlannerJsonObject[] : [change]);
+      for (const change of changes) if (change.kind === "CANCEL_CONTEXT" && typeof change.contextOccurrenceId === "string") {
+        const card = active.get(change.contextOccurrenceId);
+        if (card) cancelled.set(card.id, card);
+      }
+      active.clear();
+      for (const card of parsePlanSemanticState(revision.semantic_state).contexts) {
+        cancelled.delete(card.contextOccurrenceId);
+        if (card.parentContextOccurrenceId) continue;
+        const { label, plannedDate } = card.fields;
+        active.set(card.contextOccurrenceId, { id: card.contextOccurrenceId,
+          label: typeof label === "string" ? label : "Carte annulée", date: plannedDate });
+      }
+    }
+    if (data.length < size) return [...cancelled.values()];
+  }
+}
 
 export type ApplyPlanRevision = Omit<PlanRevision, "planRevisionId" | "planId" | "revisionNumber" | "parentRevisionId" | "createdBy" | "createdAt">
   & Readonly<{ expectedActiveRevisionId: string | null; expectedActiveRevisionNumber: number }>;

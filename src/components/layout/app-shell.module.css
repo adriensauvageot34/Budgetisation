@@ -144,6 +144,11 @@
   background: linear-gradient(128deg, #fcf7f2, #f5edf8 47%, #ede2f7);
 }
 .forecastName { display: none; font-weight: 850; }
+.clayShell > main:has([data-card-kanban]) { padding: 0; }
+@media (max-width: 899px) {
+  .clayShell:has([data-card-kanban]) { height: auto; min-height: 100dvh; }
+  .clayShell > main:has([data-card-kanban]) { overflow: visible; }
+}
 .forecastShell:has([data-forecast-workspace]) .appName { display: none; }
 .forecastShell:has([data-forecast-workspace]) .forecastName { display: inline; }
 .forecastShell:has([data-forecast-workspace]) .bar { gap: 5px 10px; padding-block: 4px; }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { difference, forecastBudgetReading, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
@@ -8,6 +9,9 @@ import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
+import type { CardTrackingSummary } from "@/server/phase2/card-tracking";
+import type { ForecastRange } from "@/server/phase2/month-forecast";
+import { composerKanbanHref } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -59,9 +63,10 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], nextAction, current, simulation, warning, actions }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, current, simulation, archived, warning, actions }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
-  resources?: readonly string[]; nextAction: { id: string; label: string; item?: string }; current: boolean; simulation?: boolean;
+  resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
+  current: boolean; simulation?: boolean; archived?: boolean;
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
@@ -71,7 +76,19 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
-      restaurant={decision.restaurantEstimate} action={nextAction} />
+      restaurant={decision.restaurantEstimate} action={{ id: "margin", label: "Tester un montant" }}
+      overview={<>
+        <Link className={styles.snapshotCounters} data-forecast-card-counts href={composerKanbanHref(month, simulation && month === "2026-11", archived)} prefetch={false}>
+          <span>Cartes du mois <span aria-hidden>↗</span></span>
+          <span><b>{tracking.future}</b> à venir <b>{tracking.overdue}</b> date passée <b>{tracking.validated}</b> validées</span>
+        </Link>
+        <div className={styles.snapshotSpending} data-forecast-spending>
+          <div><span>Dépenses estimées</span><strong>{spending.low !== null && spending.high !== null && spending.low !== spending.high
+            ? <>{forecastMoney(spending.low)} – {forecastMoney(spending.high)}</> : forecastMoney(spending.central)}</strong></div>
+          <div title="Montants déclarés réalisés, encore sans rapprochement"><span>Validées par vous</span><strong>{forecastMoney(tracking.humanAmount)}</strong></div>
+          <div><span>Confirmées en banque</span><strong>{forecastMoney(bankSpending)}</strong></div>
+        </div>
+      </>} />
     {actions && <ForecastHeaderPopover label="Options du mois">
       <div className={styles.headerOptions}>
         <small>{simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>

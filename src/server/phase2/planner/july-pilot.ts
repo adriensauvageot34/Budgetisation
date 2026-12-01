@@ -63,7 +63,7 @@ function projectCard(card: RealizedCard, paymentsById: ReadonlyMap<string, Reali
     } : undefined;
     return [{
       ...card, id: `${card.id}-pilot-${status}`, pilotSourceId: card.id, pilotStatus: status,
-      date, endDate, eventStatus: undefined, payments, occurrences,
+      date, endDate, eventStatus: showEvent && date && date <= JULY_PILOT_DATE ? card.eventStatus : undefined, payments, occurrences,
       keepPaymentsTogether: card.keepPaymentsTogether || event && !!card.date,
       work: card.work && (payments.length === card.payments.length ? card.work : { ...card.work, items: workDayItems(payments, []) }),
       places: event ? card.places : distinctRealizedPlaces([

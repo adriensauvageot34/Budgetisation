@@ -6,6 +6,7 @@ import type { EconomicReferenceEntry } from "./month-reference";
 import type { ObservationRef } from "./forecast-opportunities";
 
 export type BankObservation = Readonly<{ id: string; date: string; amount: string; direction: "IN" | "OUT" | "TRANSFER";
+  sourceSystem?: string | null;
   merchant: string | null; merchantId?: string | null; recurrenceSeriesId?: string | null;
   contractRef?: string | null; transferPeerId?: string | null }>;
 export const economicObservationIdentity = (row: EconomicReferenceEntry) => row.purchaseEventId ? `purchase:${row.purchaseEventId}` : `operation:${row.operationId}`;

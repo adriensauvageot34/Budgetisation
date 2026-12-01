@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { monthLabel } from "./composer/display";
 import { isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, ARCHIVED_REALIZED_MONTHS, IMPORTED_REALIZED_MONTHS } from "@/domain/phase2/planner/realized-month-entry";
 import { ComposerMonthNavigationContext } from "./composer/month-navigation-guard";
-import { forecastWindowMonths, isWorkspaceMonth, monthPlanningHref, workspacePeriodHref } from "./month-entry";
+import { composerKanbanHref, forecastWindowMonths, isWorkspaceMonth, monthPlanningHref, workspacePeriodHref } from "./month-entry";
 import material from "./month-material.module.css";
 import styles from "./forecast-dashboard.module.css";
 
@@ -34,7 +34,8 @@ export function MonthPicker() {
   };
   function choose(nextPeriod: string, forecast = false) {
     if (menu.current) menu.current.open = false;
-    const destination = forecast && forecastWindowMonths.includes(nextPeriod)
+    const destination = search.get("view") === "kanban" && isWorkspaceMonth(nextPeriod) ? composerKanbanHref(nextPeriod)
+      : forecast && forecastWindowMonths.includes(nextPeriod)
       ? monthPlanningHref(nextPeriod, "previsions") : workspacePeriodHref(nextPeriod, pathname);
     const href = destination.startsWith("/mois-a-venir/composer/bilan?") && pathname === "/mois-a-venir/composer/bilan" && search.get("charges") === "toutes"
       ? `${destination}&charges=toutes` : destination;
