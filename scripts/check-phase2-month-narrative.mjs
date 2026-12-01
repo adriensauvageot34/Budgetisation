@@ -219,7 +219,7 @@ const fixedOnly = presentForecastDecision({ ...sampleScenario, planningReference
 assert.equal(fixedOnly.commitments.pending, "0.00", "Fixed debits stay out of Composer commitments");
 assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to verify");
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
-assert.match(html, /Autres dépenses et réservations/);
+assert.match(html, /data-forecast-module="other-spending".*Loisirs et autres dépenses.*data-budget-step="leisure".*data-budget-step="projects"/);
 assert.match(html, /data-forecast-toolbar/);
 assert.match(html, /Fin de mois/);
 assert.match(html, /data-forecast-account/);
@@ -240,17 +240,18 @@ for (const key of ["groceries", "tobacco-vape"]) {
   assert.match(html, new RegExp(key === "groceries" ? "Courses alimentaires" : "Tabac et vape"));
 }
 assert.equal(stages.at(-1).remaining, budget.amounts.margin);
+assert.deepEqual(stages.slice(0, 3).map(stage => stage.id), ["resources", "fixed", "savings"]);
 assert(stages.findIndex(stage => stage.id === "work-adrien") > stages.findIndex(stage => stage.id === "vehicle"));
 assert(stages.findIndex(stage => stage.id === "leisure") > stages.findIndex(stage => stage.id === "work-adrien"));
 const partialStages = forecastBudgetReading({ ...budget.amounts, resources: null, margin: null });
 assert(partialStages.every(stage => stage.remaining === null));
 assert.equal(partialStages[1].amount, budget.amounts.fixed);
 const experiment = forecastBudgetReading(budget.amounts, { purchase: "15.00", savings: "25.00" });
-assert.equal(experiment.find(stage => stage.id === "optional").remaining, stages.find(stage => stage.id === "optional").remaining);
+assert.equal(total(experiment.find(stage => stage.id === "optional").remaining, "25.00"), stages.find(stage => stage.id === "optional").remaining);
 assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
 assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Dépenses plaisir", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Cagnottes réservées", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Loisirs et autres dépenses", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Épargne et cagnottes", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
 const emptyResiduals = stages.filter(stage => ["essential", "optional"].includes(stage.id) && stage.amount === "0.00").map(stage => stage.id);
 assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.filter(stage => !emptyResiduals.includes(stage.id)).map(stage => stage.id));
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));

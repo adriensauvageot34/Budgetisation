@@ -28,8 +28,8 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
   essential: { label: "Autre quotidien indispensable", icon: "housing", anchor: "necessary-title" },
   "work-adrien": { label: "Adrien", icon: "profiles" },
   "work-manon": { label: "Manon", icon: "profiles" },
-  leisure: { label: "Sorties, restos et loisirs", icon: "activity", anchor: "flexible-title" },
-  savings: { label: "Cagnottes réservées", icon: "savings" },
+  leisure: { label: "Sorties, restos et loisirs", icon: "restaurant", anchor: "flexible-title" },
+  savings: { label: "Épargne et cagnottes", icon: "savings" },
   optional: { label: "Activités et habitudes facultatives", icon: "activity", anchor: "flexible-title" },
   projects: { label: "Achats et sorties prévus", icon: "purchase" },
   margin: { label: "Tester un nouvel achat", icon: "overview" },
@@ -43,22 +43,21 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
     const { label, icon, anchor } = stageLabels[id];
     return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
-      illustration: icon, budget: steps.find(step => step.id === id),
+      illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
       note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], detail: details[id] };
   }
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
     { id: "funding", title: "Budget du mois", icon: "overview", variant: "plan",
-      rows: [row("resources"), row("fixed")] },
+      rows: [row("resources"), row("fixed"), row("savings")] },
     { id: "essentials", title: "Charges contraintes", icon: "housing", variant: "plan",
       rows: [row("groceries"), row("tobacco-vape"),
         ...(["vehicle", "license"] as const).filter(id => id in journey.amounts).map(row),
         ...(journey.amounts.essential !== "0.00" || journey.amounts.vehicle === undefined ? [row("essential")] : [])] },
     ...(work.length ? [{ id: "work", title: "Dépenses liées au travail", icon: "profiles", variant: "plan", rows: work.map(row) } satisfies ForecastModule] : []),
-    { id: "flex", title: specific ? "Dépenses plaisir" : "Activités et habitudes", icon: "activity", variant: "plan",
-      rows: [row(specific ? "leisure" : "optional")] },
-    { id: "commitments", title: specific ? "Autres dépenses et réservations" : "Déjà décidé", icon: "events", variant: "plan",
-      rows: [...(specific && journey.amounts.optional !== "0.00" ? [row("optional")] : []), row("projects"), row("savings")] },
+    { id: "other-spending", title: "Loisirs et autres dépenses", icon: "activity", variant: "plan",
+      rows: [...(specific ? [row("leisure")] : []),
+        ...(!specific || journey.amounts.optional !== "0.00" ? [row("optional")] : []), row("projects")] },
     ...(!modulating ? [{ id: "purchase", title: "Achats en plus", icon: "purchase", variant: "plan", rows: [row("margin")] } satisfies ForecastModule] : []),
   ];
 }

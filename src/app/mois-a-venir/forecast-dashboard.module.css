@@ -271,8 +271,41 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
 }
 .module[data-forecast-module="essentials"] { --forecast-group:#66519e; }
 .module[data-forecast-module="work"] { --forecast-group:#385d78; }
-.module[data-forecast-module="commitments"] { --forecast-group:#94643e; }
-.module[data-forecast-module="flex"] { --forecast-group:#765080; }
+.module[data-forecast-module="other-spending"] {
+  --forecast-group: #765080;
+  border: 1px solid #e0cdea;
+  border-radius: 12px;
+  background: linear-gradient(125deg, #f8f0fa, #fcf7fa);
+}
+.module[data-forecast-module="other-spending"] .moduleHeading {
+  padding-inline: var(--reading-pad);
+  margin-block-end: 2px;
+}
+.module[data-forecast-module="other-spending"] .line {
+  --spending-art: #e8def3;
+  --spending-paper: #faf6fc;
+  border-radius: 0;
+  background: linear-gradient(105deg, var(--spending-paper), #fffbff 84%);
+  box-shadow: inset 0 1px #fff9;
+}
+.module[data-forecast-module="other-spending"] [data-budget-step="leisure"] { --spending-art: #f0dbe8; --spending-paper: #faeff5; }
+.module[data-forecast-module="other-spending"] [data-budget-step="projects"] { --spending-art: #f1e0cf; --spending-paper: #fbf2e9; }
+.module[data-forecast-module="other-spending"] .line[data-row-open] {
+  background: linear-gradient(115deg, var(--spending-paper), #fcf7fe);
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--spending-art) 40%, #805598);
+}
+.module[data-forecast-module="other-spending"] .budgetRow:hover { background: #fff7; }
+.module[data-forecast-module="other-spending"] .budgetPost .rowArt {
+  height: calc(var(--icon) + 10px);
+  width: calc(var(--icon) + 20px);
+  padding: 2px 5px;
+  border-radius: 9px;
+  background: radial-gradient(ellipse at 42% 34%, #fff8, transparent 70%), var(--spending-art);
+}
+.module[data-forecast-module="other-spending"] .atom[data-density="1"] .budgetPost .rowArt {
+  height: calc(var(--icon) + 4px);
+  width: calc(var(--icon) + 10px);
+}
 .module[data-forecast-module="funding"] { --forecast-group:#345e88; }
 .module[data-forecast-module="modulation"] { --forecast-group:#633789; padding-inline:8px; border:1px solid #e0ccea; border-radius:12px;
   background:linear-gradient(150deg,#faf4fc,#f0e5f7); }
@@ -380,7 +413,10 @@ button.budgetRow:hover { background: #f2e6f9; }
 .budgetLeft[data-shortfall] { background: #f5e0e8; color: #8d2a52; }
 [data-budget-step="resources"] .budgetCost { font-size: 1.22em; font-weight: 850; color: #345e88; }
 [data-budget-step="resources"] .budgetLeft { background: #e8edf7; color: #345e88; font-weight: 760; }
-[data-budget-step="savings"] .budgetLeft { outline: 1px solid currentColor; outline-offset: -1px; }
+.module[data-forecast-module="funding"] .line[data-budget-step="savings"] { background: #f0eaf8; }
+.module[data-forecast-module="funding"] .line[data-budget-step="savings"][data-row-open] { background: #ede2f7; }
+[data-budget-step="savings"] .budgetLabel { color: #604084; }
+[data-budget-step="projects"] .budgetLeft { outline: 1px solid currentColor; outline-offset: -1px; }
 @media (min-width: 1200px) {
   .budgetPost > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; }
   .budgetPost .statusSet[data-status-compact] { inline-size: auto; margin-block-start: 0; }

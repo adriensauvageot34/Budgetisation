@@ -13,7 +13,7 @@ export const forecastWorkKeys = {
 } as const;
 const constraintDetails = ["vehicle", "license"] as const;
 const lifestyleDetails = ["work-adrien", "work-manon", "leisure"] as const;
-const budgetSteps = ["resources", "fixed", ...essentialStageKeys, ...constraintDetails, "essential", ...lifestyleDetails, "optional", "projects", "savings"] as const;
+const budgetSteps = ["resources", "fixed", "savings", ...essentialStageKeys, ...constraintDetails, "essential", ...lifestyleDetails, "optional", "projects"] as const;
 const forecastStages = [...budgetSteps, "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
 type Amounts = Record<Exclude<ForecastStage, typeof constraintDetails[number] | typeof lifestyleDetails[number]>, string | null>
