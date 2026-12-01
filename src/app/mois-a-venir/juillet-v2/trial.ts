@@ -24,7 +24,7 @@ export async function previewJulyMoves(raw: unknown, rawEdits?: unknown): Promis
   try {
     const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, JULY_COMPOSER_MONTH, "2026-07-16");
     const edits = readForecastEdits(rawEdits);
-    const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves, edits.reductions);
+    const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves, edits.reductions, "estimate");
     const window = julyBudgetWindow(budget);
     return { ok: true, before: baseline.final.central, after: afterForecastAddition(budget.final.central, edits),
       budgetAfter: forecastBudgetReading(presentJulyBudgetJourney(budget).amounts, edits),

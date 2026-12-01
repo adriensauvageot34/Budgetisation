@@ -35,7 +35,7 @@ export function readForecastReturn(value: unknown) {
   const query = new URLSearchParams(value.slice(separator + 1));
   const focus = readForecastFocus(Object.fromEntries(query));
   if (!focus) return undefined;
-  if (path === JULY_V2_HREF) return forecastFocusHref(JULY_COMPOSER_MONTH, focus);
+  if (path === JULY_V2_HREF) return forecastFocusHref(JULY_COMPOSER_MONTH, focus) + (query.get("base") === "estimation" ? "&base=estimation" : "");
   const month = query.get("month");
   if (!month || !monthKey.test(month)) return undefined;
   return forecastFocusHref(month, focus, month === "2026-11" && query.get("simulation") === "juillet-2026");

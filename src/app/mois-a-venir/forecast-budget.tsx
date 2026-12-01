@@ -36,12 +36,12 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
 };
 
 export function budgetModules(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>,
-  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean): ForecastModule[] {
+  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}): ForecastModule[] {
   const steps = forecastBudgetReading(journey.amounts);
   const specific = steps.some(step => step.id === "leisure");
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
-    return { id, label: id === "optional" && specific ? "Autres achats et dépenses" : label,
+    return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: icon, budget: steps.find(step => step.id === id),
       note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], detail: details[id] };
@@ -63,10 +63,12 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, current, simulation, archived, warning, actions }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
   resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
+  laterSpending?: string | null;
   current: boolean; simulation?: boolean; archived?: boolean;
+  bankMovement?: { net: string; transfers: string };
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
@@ -74,7 +76,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     <section className={styles.headerMetrics} data-forecast-toolbar aria-label="Synthèse des prévisions">
     <h2 className="sr-only">Prévisions <span>{monthLabel(month)}</span></h2>
     <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
-      cash={cash} bankEnd={decision.bankEnd}
+      cash={cash} bankEnd={decision.bankEnd} bankMovement={bankMovement}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
       restaurant={decision.restaurantEstimate} action={{ id: "margin", label: "Tester un montant" }}
       overview={<>
@@ -83,15 +85,16 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
           <span><b>{tracking.future}</b> à venir <b>{tracking.overdue}</b> date passée <b>{tracking.validated}</b> validées</span>
         </Link>
         <div className={styles.snapshotSpending} data-forecast-spending>
-          <div><span>Dépenses estimées</span><strong>{spending.low !== null && spending.high !== null && spending.low !== spending.high
+          <div><span>{bankMovement ? "Dépenses réelles du mois" : "Dépenses estimées"}</span><strong>{spending.low !== null && spending.high !== null && spending.low !== spending.high
             ? <>{forecastMoney(spending.low)} – {forecastMoney(spending.high)}</> : forecastMoney(spending.central)}</strong></div>
-          <div title="Montants déclarés réalisés, encore sans rapprochement"><span>Validées par vous</span><strong>{forecastMoney(tracking.humanAmount)}</strong></div>
-          <div><span>Confirmées en banque</span><strong>{forecastMoney(bankSpending)}</strong></div>
+          {bankMovement ? <div><span>Débitées après le 15</span><strong>{forecastMoney(laterSpending ?? null)}</strong></div>
+            : <div title="Montants déclarés réalisés, encore sans rapprochement"><span>Validées par vous</span><strong>{forecastMoney(tracking.humanAmount)}</strong></div>}
+          <div><span>{bankMovement ? "Débitées au 15 juil." : "Confirmées en banque"}</span><strong>{forecastMoney(bankSpending)}</strong></div>
         </div>
       </>} />
     {actions && <ForecastHeaderPopover label="Options du mois">
       <div className={styles.headerOptions}>
-        <small>{simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>
+        <small>{bankMovement ? "Relecture au" : simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>
           {warning && !simulation && <> · {warning}</>}</small>
         {actions}
       </div>
@@ -107,8 +110,8 @@ export function ForecastTryPurchase({ journey, decision, composerHref }: { journ
     previewAction={previewForecastExtra} />;
 }
 
-export function ForecastComparison({ reference, projected }: {
-  reference: { low: string | number | null; central: string | number | null; high: string | number | null }; projected: string;
+export function ForecastComparison({ reference, projected, realized = false }: {
+  reference: { low: string | number | null; central: string | number | null; high: string | number | null }; projected: string; realized?: boolean;
 }) {
   const delta = difference(projected, reference.central);
   if (delta === null) return null;
@@ -116,7 +119,7 @@ export function ForecastComparison({ reference, projected }: {
   const min = Math.min(low, current), max = Math.max(high, current);
   const at = (amount: number) => max === min ? 50 : 8 + (amount - min) / (max - min) * 84;
   return <figure className={styles.comparison}>
-    <figcaption><strong>{forecastMoney(projected)} projetés</strong><span>{Number(delta) === 0 ? "Au niveau du repère" : (Number(delta) > 0 ? "+" : "") + forecastMoney(delta) + " face au repère"}</span></figcaption>
+    <figcaption><strong>{forecastMoney(projected)} {realized ? "débités" : "projetés"}</strong><span>{Number(delta) === 0 ? "Au niveau du repère" : (Number(delta) > 0 ? "+" : "") + forecastMoney(delta) + " face au repère"}</span></figcaption>
     {max > min && <div aria-hidden="true" className={styles.referenceTrack}>
       <i style={{ left: at(low) + "%", width: (at(high) - at(low)) + "%" }} />
       <b style={{ left: at(current) + "%" }} />

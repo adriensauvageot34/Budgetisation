@@ -10,7 +10,7 @@ import { createMonthSourceCache } from "../month-source-cache";
 import { composerDraftAutosaveEnabledFor } from "./composer-draft-cutover";
 import { readActiveComposerDraft } from "./composer-draft-service";
 import { plannerComposerEnabled } from "./cutover";
-import { readJulyBudget, withJulySavings } from "./july-budget";
+import { readJulyBudget, withJulySavings, type JulyBudgetBasis } from "./july-budget";
 import { julyPilotForecast, projectJulyPilot } from "./july-pilot";
 import { readJulyRealizedBoard } from "./read-composer-realized-board";
 import { readMonthComposer } from "./read-model";
@@ -35,10 +35,13 @@ async function savedJulyComposer() {
     householdId, JULY_COMPOSER_MONTH, draft.semanticState);
 }
 
-export async function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
+export async function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient,
+  moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = [], requestedBasis: JulyBudgetBasis = "realized") {
   if (!context.household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const { householdId, timezone } = context.household;
-  const useSavedDraft = plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
+  const complete = context.periods.some(period => period.month === JULY_COMPOSER_MONTH + "-01" && period.financeStatus === "complete");
+  const basis = complete ? requestedBasis : "estimate";
+  const useSavedDraft = basis === "estimate" && plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
   const canonical = createCanonicalReadClient();
   const cache = createMonthSourceCache(supabase, context, JULY_COMPOSER_MONTH);
 
@@ -54,7 +57,7 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
       observation: evidence.manualBankBalanceObservation ?? null, today: JULY_PILOT_DATE,
       bank: evidence.bankObservations ?? [], intervals: evidence.bankCoverageIntervals,
     });
-    const baseline = readJulyBudget(source, board, evidence, draft);
+    const baseline = readJulyBudget(source, board, evidence, draft, [], [], basis);
     const plannedByRoot = Map.groupBy(baseline.planned, expense => expense.owner);
     const roots = draft ? forecastPlanContexts(draft.preview, draft.semanticState).map(root => {
       const lines = plannedByRoot.get(root.id);
@@ -63,12 +66,12 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
       return { ...root, date, endDate: root.endDate && (!date || root.endDate >= date) ? root.endDate : date,
         amount: total(...lines.map(line => line.amount)) };
     }) : [];
-    return { board, budget: moves.length || reductions.length ? readJulyBudget(source, board, evidence, draft, moves, reductions) : baseline,
+    return { board, budget: moves.length || reductions.length ? readJulyBudget(source, board, evidence, draft, moves, reductions, basis) : baseline,
       baseline, pilot: julyPilotForecast(board, balance?.amount ?? null),
       bankSpending: bankExpenseTotal(evidence, JULY_COMPOSER_MONTH, JULY_PILOT_DATE),
       trackedCards: trackRealizedCards(board, JULY_PILOT_DATE, roots, !!draft) };
   };
-  const planning = moves.length || reductions.length ? read() : cache.read(`july-planning:v5:${JULY_PILOT_DATE}`, read, async () => {
+  const planning = moves.length || reductions.length ? read() : cache.read(`july-planning:v6:${JULY_PILOT_DATE}:${basis}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),
       useSavedDraft ? supabase.rpc("composer_july_saved_revision_v1", { p_household: householdId }) : null,

@@ -18,7 +18,7 @@ const forecastStages = [...budgetSteps, "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
 type Amounts = Record<Exclude<ForecastStage, typeof constraintDetails[number] | typeof lifestyleDetails[number]>, string | null>
   & Partial<Record<typeof constraintDetails[number] | typeof lifestyleDetails[number], string | null>>;
-export type ForecastEvidence = { paid?: string | null; planned?: string | null; pending?: string | null; due?: string | null; estimated?: string | null };
+export type ForecastEvidence = { paid?: string | null; laterPaid?: string | null; planned?: string | null; pending?: string | null; due?: string | null; estimated?: string | null };
 export type ForecastDecision = {
   essentialRemaining: string | null;
   commitments: ForecastEvidence;

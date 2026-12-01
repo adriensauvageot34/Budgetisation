@@ -1,5 +1,5 @@
 import { plannerDigest } from "@/domain/phase2/planner/json";
-import { forecastCalendarDay, forecastFocusHref, readForecastFocus, returnToForecast } from "../forecast-links";
+import { forecastCalendarDay, forecastFocusHref, forecastPaymentHref, readForecastFocus, returnToForecast } from "../forecast-links";
 import { ForecastTiming } from "../forecast-connections";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -7,7 +7,7 @@ import { notFound } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { julyPilotLabels } from "@/domain/phase2/planner/july-pilot";
-import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_MONTH, JULY_PILOT_DATE } from "@/domain/phase2/planner/realized-month-entry";
+import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { difference, essentialStageKeys, total, type BudgetJourney, type ForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
@@ -39,11 +39,14 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const july = context.periods.find(period => period.month === JULY_COMPOSER_MONTH + "-01");
   const observed = july?.financeStatus === "complete" || july?.financeStatus === "partial";
   const composerEnabled = plannerComposerEnabled();
-  const initialFocus = readForecastFocus(await searchParams ?? {});
-  const planning = observed ? await withProductAuthentication(() => readJulyPlanning(context, session.supabase)) : null;
+  const params = await searchParams ?? {};
+  const basis = params.base === "estimation" ? "estimate" : "realized";
+  const initialFocus = readForecastFocus(params);
+  const planning = observed ? await withProductAuthentication(() => readJulyPlanning(context, session.supabase, [], [], basis)) : null;
   const { board, pilot, budget, savingsEntries = [], bankSpending = null, trackedCards = [] } = planning ?? {};
   const tracking = summarizeCardTracking(trackedCards);
   const journey = budget && presentJulyBudgetJourney(budget);
+  const actual = budget?.basis === "realized";
 
   return <div className={material.page + " " + styles.workspace}>
     <h1 className="sr-only">Prévisions · Juillet 2026</h1>
@@ -55,12 +58,15 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
         <span className={composerStyles.reconstructionLink} aria-current="page">Prévisions</span>
       </nav>
     </AppToolbarContent>
-    {budget && board && pilot && journey ? <ForecastDashboard trialAction={previewJulyMoves} initialFocus={initialFocus}
-      trialScope={plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
+    {budget && board && pilot && journey ? <ForecastDashboard key={budget.basis} trialAction={actual ? undefined : previewJulyMoves} initialFocus={initialFocus}
+      trialScope={actual ? undefined : plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
       datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, tracking.unpriced)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} tracking={tracking} spending={budget.totalExpenses} bankSpending={bankSpending}
+        bankMovement={budget.movement ?? undefined} laterSpending={actual ? difference(budget.totalExpenses.central, budget.recordedExpenses) : undefined}
         actions={<div className={styles.controls}>
+          {july?.financeStatus === "complete" && <Link href={actual ? JULY_V2_HREF + "?base=estimation" : JULY_V2_HREF} className={styles.headerLink} prefetch={false}>
+            {actual ? "Rejouer les estimations" : "Revoir les montants réels"}</Link>}
           <Link href="/historique/2026-07?view=balance" className={styles.headerLink}>Voir le bilan réel</Link>
           <Link href={novemberForecastSimulationHref} className={styles.headerLink}>{novemberForecastSimulationLabel}</Link>
         </div>} />} />
@@ -73,7 +79,7 @@ type JulyBudget = ReturnType<typeof readJulyBudget>;
 function julyDecision(budget: JulyBudget, unpriced: number): ForecastDecision {
   const variable = julyEvidence(budget.rows);
   return {
-    essentialRemaining: total(budget.fixedPlanned, julyEvidence(budget.rows.filter(row => row.essential)).estimated),
+    essentialRemaining: total(budget.fixedPlanned, julyEvidence(budget.rows.filter(row => row.essential)).estimated ?? null),
     commitments: { planned: variable.planned, pending: variable.pending },
     reserved: total(budget.fixedPending, variable.pending ?? null),
     savings: budget.savings,
@@ -83,27 +89,33 @@ function julyDecision(budget: JulyBudget, unpriced: number): ForecastDecision {
 }
 
 function julyDates(budget: JulyBudget) {
+  const variable = budget.basis === "realized"
+    ? budget.planned.filter(item => item.category !== "fixed").map(item => ({ ...item, note: "Débit confirmé" }))
+    : budget.plannedCalendar.map(item => ({ ...item, note: "Carte prévue" }));
   return [
     ...budget.fixedCalendar.filter(item => item.status === "planned").map(item => ({ ...item, note: "Charge fixe" })),
-    ...budget.plannedCalendar.map(item => ({ ...item, note: "Carte prévue" })),
+    ...variable,
   ].sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
 }
 
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, savingsEntries: readonly SavingsMonthEntry[],
   composerEnabled: boolean): [ForecastModule[], ForecastModule[]] {
+  const actual = budget.basis === "realized";
+  const originFor = (row: string, item?: string) => forecastFocusHref(JULY_COMPOSER_MONTH, { row, item }) + (actual ? "" : "&base=estimation");
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
     id: row.key, label: row.label, value: forecastMoney(row.total.central),
-    evidence: julyEvidence([row]), evidenceTotal: row.total.central,
-    detail: <VariableCard row={row} planned={budget.planned.filter(item => item.category === row.key)} />,
+    evidence: julyEvidence([row], budget.basis), evidenceTotal: row.total.central,
+    detail: <VariableCard row={row} basis={budget.basis} planned={budget.planned.filter(item => item.category === row.key)} />,
   }));
   const essentialRows = expenseRows(true);
   const essentialDetail = (key: typeof essentialStageKeys[number]) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
   const groupedDetail = (id: "vehicle" | "work-adrien" | "work-manon" | "leisure", keys: readonly JulyBudget["rows"][number]["key"][], children?: ReactNode) =>
-    <ForecastPost amount={journey.amounts[id] ?? null} evidence={journey.evidence?.[id] ?? {}}>
+    <ForecastPost amount={journey.amounts[id] ?? null} evidence={journey.evidence?.[id] ?? {}}
+      focus={actual ? ["Dépenses réelles du mois", journey.amounts[id] ?? null] : undefined}>
       <ForecastPostOperations title="Opérations de ce poste" rows={julyPostOperations(
         budget.rows.filter(row => keys.includes(row.key)),
-        id === "leisure" ? [] : budget.planned.filter(line => line.category !== "fixed" && keys.includes(line.category)))} />
+        id === "leisure" && !actual ? [] : budget.planned.filter(line => line.category !== "fixed" && keys.includes(line.category)), actual)} />
       {children}
     </ForecastPost>;
   const salaries = budget.receipts.filter(item => item.category?.includes("Salaire"));
@@ -111,18 +123,19 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const plannedCards = budget.plannedCards.filter(item => !essentialRows.some(row => row.id === item.category)).map(item => {
     const owner = item.owner;
     const lines = budget.planned.filter(line => line.owner === owner);
-    const canMove = item.date !== null && item.amount !== null && lines.every(line => line.category === item.category)
+    const canMove = !actual && item.date !== null && item.amount !== null && lines.every(line => line.category === item.category)
       && new Set(lines.map(line => line.date)).size === 1
       && lines.every(line => line.amount !== null && line.category !== "fixed");
     const pleasure = item.category === "household-restaurants" || item.category === "leisure";
-    const origin = forecastFocusHref(JULY_COMPOSER_MONTH, { row: pleasure ? "leisure" : "projects", item: canMove ? owner : item.id });
-    const edit = composerEnabled ? returnToForecast(JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner), origin) : undefined;
+    const origin = originFor(pleasure ? "leisure" : "projects", canMove ? owner : item.id);
+    const edit = composerEnabled && !actual ? returnToForecast(JULY_COMPOSER_EDIT_HREF + "&carte=" + encodeURIComponent(owner), origin) : undefined;
     const optional = canMove && pleasure;
     return { id: canMove ? owner : item.id, label: item.label,
       value: item.amount !== null ? forecastMoney(item.amount) : Number(item.knownAmount) > 0 ? "Au moins " + forecastMoney(item.knownAmount) : "À chiffrer",
       date: item.date, category: item.category, optional,
-      note: day(item.date) + " · Prévu",
-      detail: <>
+      note: day(item.date) + (actual ? " · Débit confirmé" : " · Prévu"),
+      detail: actual ? <Link href={returnToForecast(realizedComposerHref(JULY_COMPOSER_MONTH, owner) + "&view=bilan", origin)}
+        prefetch={false}>Voir la carte du mois réalisé</Link> : <>
         <ForecastTiming id={owner} date={item.date} dateKind="card" origin={origin} item={owner} />
         {canMove ? <ForecastDateTrial id={owner} label={item.label} month={JULY_COMPOSER_MONTH}
           cutoff="2026-07-16" date={item.date} composerHref={edit} /> : <p>Vérifie les montants et les dates de cette carte.</p>}
@@ -146,21 +159,22 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     "work-adrien": "Repas et cafés au travail",
     "work-manon": "Repas au travail",
     optional: "Dépenses hors travail, voiture et sorties",
-    projects: "Autres cartes qui s’ajoutent au budget",
-    savings: "Réservations retenues dans la simulation",
+    projects: actual ? "Montants rapprochés avec la banque" : "Autres cartes qui s’ajoutent au budget",
+    savings: actual ? "Sommes affectées aux cagnottes en juillet" : "Réservations retenues dans la simulation",
   }, {
     resources: <><ForecastFacts rows={[[ "Encaissé au 15", forecastMoney(budget.confirmedIncome) ],
-      [ "Encore attendu", forecastMoney(budget.plannedIncome) ], [ "Solde bancaire au 15", forecastMoney(cashAtCutoff) ],
+      [ actual ? "Encaissé après le 15" : "Encore attendu", forecastMoney(budget.plannedIncome) ], [ "Solde bancaire au 15", forecastMoney(cashAtCutoff) ],
       ...(salaryTotal !== null ? [["Salaires du mois", forecastMoney(salaryTotal)] as const] : [])]} />
       <ForecastLines rows={budget.receipts.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount),
-        note: [julyPilotLabels[item.status], item.category, day(item.date)].filter(Boolean).join(" · ") }))} /></>,
+        note: [actual ? item.status === "confirmed" ? "Encaissé au 15" : "Encaissé après le 15" : julyPilotLabels[item.status],
+          item.category, day(item.date)].filter(Boolean).join(" · ") }))} /></>,
     fixed: <ForecastPost amount={budget.fixedTotal} evidence={journey.evidence?.fixed ?? {}}
-      focus={["Charges encore à payer", budget.fixedPlanned]}
+      focus={[actual ? "Charges débitées après le 15" : "Charges encore à payer", budget.fixedPlanned]}
       context={Number(budget.fixedPending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
       <ForecastPostOperations title="Échéances du mois" rows={budget.fixedCalendar.map(item => ({
         id: item.id, label: item.label, date: item.date, amount: item.amount,
-        href: item.date ? forecastCalendarDay(item.date, forecastFocusHref(JULY_COMPOSER_MONTH, { row: "fixed" }), item.id) : undefined,
-        status: item.status === "planned" ? "due" : item.status === "pending" ? "pending" : "paid",
+        href: item.date ? forecastCalendarDay(item.date, originFor("fixed"), item.id) : undefined,
+        status: item.status === "planned" ? actual ? "laterPaid" : "due" : item.status === "pending" ? "pending" : "paid",
       }))} />
     </ForecastPost>,
     groceries: essentialDetail("groceries"),
@@ -173,7 +187,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     license: essentialRows.find(row => row.id === "license")?.detail,
     "work-adrien": groupedDetail("work-adrien", ["adrien-work-meals", "adrien-work-coffee"]),
     "work-manon": groupedDetail("work-manon", ["manon-work-meals"]),
-    leisure: groupedDetail("leisure", ["household-restaurants", "leisure"], pleasureCards.length > 0
+    leisure: groupedDetail("leisure", ["household-restaurants", "leisure"], !actual && pleasureCards.length > 0
       ? <ForecastBreakdown useFocus rows={pleasureCards} /> : undefined),
     savings: <>
       {savingsEntries.length ? <ForecastLines rows={savingsEntries.map(entry => ({ id: entry.id, label: entry.label,
@@ -182,15 +196,16 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
         : <p>Aucun versement de juillet n’est affecté à une cagnotte. Le montant cible d’un voyage et les virements sans affectation restent distincts des versements mensuels.</p>}
       <Link href="/cagnottes?project=travel">Voir les cagnottes Voyage</Link>
     </>,
-    optional: <ForecastPost amount={journey.amounts.optional} evidence={journey.evidence?.optional ?? {}}>
+    optional: <ForecastPost amount={journey.amounts.optional} evidence={journey.evidence?.optional ?? {}}
+      focus={actual ? ["Autres achats débités au 15", journey.amounts.optional] : undefined}>
       <ForecastPostOperations title="Autres dépenses" rows={julyPostOperations(budget.rows.filter(row => row.key === "other"), [])} />
     </ForecastPost>,
     projects: <>
-      {otherCards.length > 0 && <p>Montants des autres cartes, y compris celles dont la date reste à préciser.</p>}
+      {!actual && otherCards.length > 0 && <p>Montants des autres cartes, y compris celles dont la date reste à préciser.</p>}
       <ForecastBreakdown useFocus rows={otherCards} />
-      {composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
+      {!actual && composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
-  }, true);
+  }, true, actual ? { projects: "Autres achats après le 15", savings: "Épargne affectée à une cagnotte" } : undefined);
 
   const variations = budget.rows.flatMap(row => {
     const reference = row.habitualRange;
@@ -199,43 +214,54 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   }).sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2);
   const dates = julyDates(budget);
   return [left, [
-    modulation,
+    ...(actual ? [{
+      id: "realized", title: "Juillet réel, vu du 15", icon: "overview", variant: "plan", rows: [],
+      outlook: <ForecastFacts rows={[
+        ["Dépenses débitées au 15", forecastMoney(budget.recordedExpenses)],
+        ["Dépenses débitées du 16 au 31", forecastMoney(difference(budget.totalExpenses.central, budget.recordedExpenses))],
+        ["Dépenses réelles du mois", forecastMoney(budget.totalExpenses.central)],
+      ]} />,
+    } satisfies ForecastModule] : [modulation]),
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",
       rows: variations.map(({ row, reference, gap }) => ({ id: row.key, label: row.label,
         value: (Number(gap) > 0 ? "+" : "") + forecastMoney(gap),
-        detail: <><ForecastComparison reference={reference} projected={row.total.central} /><VariableCard row={row} planned={budget.planned.filter(item => item.category === row.key)} /></>,
+        detail: <><ForecastComparison reference={reference} projected={row.total.central} realized={actual} /><VariableCard row={row} basis={budget.basis} planned={budget.planned.filter(item => item.category === row.key)} /></>,
       })) } satisfies ForecastModule] : []),
-    { id: "deadlines", title: "Prochaines échéances", icon: "events", variant: "timeline",
+    { id: "deadlines", title: actual ? "Prélèvements et achats du 16 au 31" : "Prochaines échéances", icon: "events", variant: "timeline",
       calendar: { month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, dates: dates.map(item => item.date) },
       rows: dates.length ? [...dates.slice(0, 3).map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), dateLabel: day(item.date), date: item.date, note: item.note,
-        detail: <ForecastTiming id={item.id} date={item.date} dateKind={item.note === "Charge fixe" ? "fixed" : "card"}
-          origin={forecastFocusHref(JULY_COMPOSER_MONTH, { row: item.id })} item={item.id} /> })),
+        detail: actual && item.date ? <Link href={forecastPaymentHref(item.date, item.id, originFor(item.id)) ?? realizedComposerHref(JULY_COMPOSER_MONTH) + "&view=bilan"}
+          prefetch={false}>Voir l’opération dans les cartes réalisées</Link>
+          : <ForecastTiming id={item.id} date={item.date} dateKind={item.note === "Charge fixe" ? "fixed" : "card"}
+            origin={originFor(item.id)} item={item.id} /> })),
         ...(dates.length > 3 ? [{ id: "all-dates", label: "Toutes les échéances", value: String(dates.length),
           detail: <ForecastLines rows={dates.map(item => ({ id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · " + item.note }))} /> }] : [])]
         : [{ id: "no-date", label: "Aucune échéance à venir renseignée" }] },
   ]];
 }
 
-function VariableCard({ row, planned }: {
+function VariableCard({ row, planned, basis }: {
   row: JulyBudget["rows"][number];
   planned: JulyBudget["planned"];
+  basis: JulyBudget["basis"];
 }) {
+  const actual = basis === "realized";
   const remaining = row.balance?.central ?? null;
-  const focus = remaining === "0.00" && Number(row.priced) > 0
+  const focus = actual ? ["Dépenses réelles du mois", row.total.central] as const : remaining === "0.00" && Number(row.priced) > 0
     ? ["Déjà prévu pour la suite", row.priced] as const : ["Encore estimé", remaining] as const;
-  return <ForecastPost amount={row.total.central} focus={focus} evidence={julyEvidence([row])} benchmark={row.habitualRange ?? undefined} context={<>
-    {row.priced !== "0.00" && <span>Sur les cartes · <strong>{forecastMoney(row.covered)}</strong> couverts par l’enveloppe
+  return <ForecastPost amount={row.total.central} focus={focus} evidence={julyEvidence([row], basis)} benchmark={row.habitualRange ?? undefined} context={<>
+    {!actual && row.priced !== "0.00" && <span>Sur les cartes · <strong>{forecastMoney(row.covered)}</strong> couverts par l’enveloppe
       {row.additional !== "0.00" && <> · <strong>{forecastMoney(row.additional)}</strong> en plus</>}</span>}
     {row.unpriced > 0 && <span>{row.unpriced} {row.unpriced === 1 ? "montant à chiffrer" : "montants à chiffrer"}</span>}
     {row.partialEstimate && <span>Repère calculé sur les mois avec des pleins observés.</span>}
   </>}>
-    <ForecastPostOperations title="Achats du poste" rows={julyPostOperations([row], planned)} />
+    <ForecastPostOperations title="Achats du poste" rows={julyPostOperations([row], planned, actual)} />
   </ForecastPost>;
 }
 
-function julyPostOperations(rows: JulyBudget["rows"], planned: JulyBudget["planned"]) {
+function julyPostOperations(rows: JulyBudget["rows"], planned: JulyBudget["planned"], actual = false) {
   return [
-    ...planned.map(item => ({ ...item, status: "planned" as const })),
+    ...planned.map(item => ({ ...item, status: actual ? "laterPaid" as const : "planned" as const })),
     ...rows.flatMap(row => row.pendingItems.map(item => ({ ...item, status: "pending" as const }))),
     ...rows.flatMap(row => row.recordedItems.map(item => ({ ...item, status: "paid" as const }))),
   ];

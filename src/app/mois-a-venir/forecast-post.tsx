@@ -7,13 +7,14 @@ import styles from "./forecast-post.module.css";
 
 const states = {
   paid: { label: "Déjà observé", icon: CircleCheck },
+  laterPaid: { label: "Débité après le 15", icon: ReceiptText },
   planned: { label: "Prévu dans Composer", icon: CalendarDays },
   pending: { label: "À vérifier · réservé", icon: Clock3 },
   due: { label: "À payer", icon: ReceiptText },
   estimated: { label: "Encore estimé", icon: Sparkles },
 } as const;
 type Status = keyof typeof states;
-const order: readonly Status[] = ["paid", "planned", "pending", "due", "estimated"];
+const order: readonly Status[] = ["paid", "laterPaid", "planned", "pending", "due", "estimated"];
 
 export function ForecastPost({ amount, evidence, focus, benchmark, context, children }: {
   amount: string | null;
@@ -90,7 +91,7 @@ export type ForecastPostOperation = {
   href?: string;
 };
 
-const operationPriority = { due: 0, pending: 1, planned: 2, paid: 3 } as const;
+const operationPriority = { due: 0, pending: 1, planned: 2, laterPaid: 2, paid: 3 } as const;
 
 export function ForecastPostOperations({ rows, title }: { rows: readonly ForecastPostOperation[]; title: string }) {
   if (!rows.length) return null;

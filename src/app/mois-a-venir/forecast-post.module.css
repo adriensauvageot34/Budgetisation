@@ -8,6 +8,7 @@
 
 .post, .activity {
   --post-paid: #397c6e;
+  --post-laterPaid: #376a91;
   --post-planned: #7948a1;
   --post-pending: #a45e2b;
   --post-due: #475f9e;
@@ -109,6 +110,7 @@
 }
 
 .post [data-post-status="paid"], .activity [data-post-status="paid"] { --post-state: var(--post-paid); }
+.post [data-post-status="laterPaid"], .activity [data-post-status="laterPaid"] { --post-state: var(--post-laterPaid); }
 .post [data-post-status="planned"], .activity [data-post-status="planned"] { --post-state: var(--post-planned); }
 .post [data-post-status="pending"], .activity [data-post-status="pending"] { --post-state: var(--post-pending); }
 .post [data-post-status="due"], .activity [data-post-status="due"] { --post-state: var(--post-due); }
