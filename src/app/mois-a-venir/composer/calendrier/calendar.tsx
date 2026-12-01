@@ -12,6 +12,9 @@ import { CalendarEventIcon } from "../../month-calendar";
 import { calendarBudgetLabel, calendarDate, calendarPopoverPosition, calendarStateLabel } from "../../calendar-presentation";
 import type { CalendarItem } from "../../planned-expenses-projection";
 import type { readComposerCalendar } from "./calendar-data";
+import { monthGoalPosts, type MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
+import { forecastFocusHref } from "../../forecast-links";
+import { goalMoney } from "../../month-goal-display";
 import styles from "./calendar.module.css";
 
 type Model = Awaited<ReturnType<typeof readComposerCalendar>>;
@@ -57,8 +60,9 @@ function CalendarAtom({ name, priority, minimum = 0, className, children }: {
   </DensityAtom>;
 }
 
-export function ComposerCalendar({ calendar, month, today, initialDay, initialItem, proposedDate }: {
+export function ComposerCalendar({ calendar, month, today, initialDay, initialItem, proposedDate, targets = {} }: {
   calendar: Model; month: string; today: string; initialDay?: string; initialItem?: string; proposedDate?: string;
+  targets?: Partial<Record<MonthGoalPost, string>>;
 }) {
   const [preview, setPreview] = useState<{ day: Day; left: number; top: number } | null>(null);
   const [selected, setSelected] = useState<Selection | null>(() => {
@@ -161,7 +165,7 @@ export function ComposerCalendar({ calendar, month, today, initialDay, initialIt
     const items = selectedItem && !day.items.some(item => item.key === selectedItem.key) ? [selectedItem, ...day.items] : day.items;
     return <section className={styles.dayDetail} id={detailId} aria-labelledby={detailId + "-title"} data-budget-reveal>
       <h2 className="sr-only" tabIndex={-1} ref={detailHeading} id={detailId + "-title"}>{calendarDate(day.date)}</h2>
-      <CalendarDetailList items={items} selected={selectedItem} onSelect={toggleItem} label="Éléments du jour" />
+      <CalendarDetailList items={items} selected={selectedItem} onSelect={toggleItem} label="Éléments du jour" targets={targets} month={month} />
     </section>;
   }
 
@@ -268,7 +272,7 @@ export function ComposerCalendar({ calendar, month, today, initialDay, initialIt
           {undatedOpen && <CalendarAtom name="detail" priority={230} minimum={1}>
             <section className={styles.undatedDetail} id={detailId} aria-labelledby={detailId + "-title"} data-budget-reveal>
               <h2 className="sr-only" id={detailId + "-title"} ref={detailHeading} tabIndex={-1}>Éléments sans date précise</h2>
-              <CalendarDetailList items={calendar.undated} selected={selected?.item} onSelect={toggleItem} label="Éléments sans date précise" />
+              <CalendarDetailList items={calendar.undated} selected={selected?.item} onSelect={toggleItem} label="Éléments sans date précise" targets={targets} month={month} />
             </section>
           </CalendarAtom>}
         </div>
@@ -283,11 +287,13 @@ export function ComposerCalendar({ calendar, month, today, initialDay, initialIt
   </div>;
 }
 
-function CalendarDetailList({ items, selected, onSelect, label }: {
+function CalendarDetailList({ items, selected, onSelect, label, targets, month }: {
   items: readonly CalendarItem[];
   selected?: CalendarItem;
   onSelect: (item: CalendarItem) => void;
   label: string;
+  targets: Partial<Record<MonthGoalPost, string>>;
+  month: string;
 }) {
   const id = useId();
   return <ul className={styles.detailList} aria-label={label} data-calendar-detail-body>
@@ -295,6 +301,7 @@ function CalendarDetailList({ items, selected, onSelect, label }: {
       const expanded = selected?.key === item.key;
       const canExpand = Boolean(item.date || item.group || item.composerHref);
       const itemId = `${id}-${index}`;
+      const goal = item.goalPost;
       return <li key={item.key} className={styles.detailItem} data-selected-entry={expanded || undefined}>
         {canExpand ? <button type="button" className={styles.detailTrigger} data-calendar-entry-trigger aria-expanded={expanded}
           aria-controls={expanded ? itemId : undefined} onClick={() => onSelect(item)}>
@@ -303,6 +310,9 @@ function CalendarDetailList({ items, selected, onSelect, label }: {
         {expanded && canExpand && <div id={itemId} className={styles.entryDetail} data-budget-reveal>
           {item.date && <span>{calendarDate(item.date)}{item.endDate && item.endDate !== item.date ? " → " + calendarDate(item.endDate) : ""}{item.dateCertainty === "HISTORICAL_ESTIMATE" ? " · Jour de prélèvement estimé" : ""}</span>}
           {item.group && <span>{item.group}</span>}
+          {goal && targets[goal] != null && <Link prefetch={false} href={forecastFocusHref(month, { row: goal })}>
+            {monthGoalPosts[goal]} · objectif {goalMoney(targets[goal])}
+          </Link>}
           {item.composerHref && <Link prefetch={false} href={item.composerHref}>Ouvrir la carte</Link>}
         </div>}
       </li>;

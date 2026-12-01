@@ -1,3 +1,5 @@
+import type { MonthGoalReport } from "./month-goal-tracking";
+
 export type ForecastMove = { id: string; date: string };
 export type ForecastReduction = { key: string; amount: string; keep?: string };
 export type ForecastEdits = { reductions?: readonly ForecastReduction[]; purchase?: string; savings?: string };
@@ -20,7 +22,8 @@ export type ForecastTrialResult =
     rangeAfter?: ForecastBudgetRange;
     remainingAfter?: ForecastBudgetWindow;
     budgetAfter?: readonly ForecastBudgetStep[];
-    next: { month: string; moved: string; before: string | null; after: string | null } | null }
+    goals?: MonthGoalReport;
+    next: { month: string; moved: string; before: string | null; after: string | null; goalGap?: string | null } | null }
   | { ok: false; message: string };
 export const isForecastDate = (value: unknown): value is string => typeof value === "string"
   && /^\d{4}-\d{2}-\d{2}$/u.test(value) && Number.isFinite(Date.parse(value))

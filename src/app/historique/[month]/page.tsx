@@ -10,6 +10,10 @@ import { queryResourceKeys } from "@/query-api";
 import { executeAuthenticatedQueries } from "@/server/query/runtime";
 import { queryResultToState, withProductAuthentication } from "@/app/product-query";
 import { readHistoryBalance } from "@/app/history-balance-data";
+import { AppToolbarContent } from "@/components/layout/app-toolbar";
+import { MonthGoalReview } from "@/app/mois-a-venir/month-goal-display";
+import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
+import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import { HistoryV2Page, parseHistoryCalendarFilters, parseHistoryOverlaySearch, type HistoryV2InitialState } from "@/features/history-v2";
 
 export const metadata: Metadata = { title: "Historique" };
@@ -56,6 +60,7 @@ export default async function HistoryMonthRoute({
   const scopeMonth = view === "calendar" ? referenceMonth : month;
   const scope = { subject: { kind: "household" as const }, time: { kind: "month" as const, month: scopeMonth } };
   let initialState: HistoryV2InitialState;
+  let goals: MonthGoalReport = {};
   if (view === "calendar") {
     const resource = weekStart === undefined
       ? queryResourceKeys.historyMonthCalendar
@@ -69,8 +74,9 @@ export default async function HistoryMonthRoute({
       ? { kind: "calendar", state: queryResultToState<MonthCalendarReadModel>(results[0]!), overview }
       : { kind: "week", weekStart, state: queryResultToState<WeekReadModel>(results[0]!), overview };
   } else {
-    initialState = await readHistoryBalance(month);
+    [initialState, goals] = await Promise.all([readHistoryBalance(month), readMonthGoalReview(month).catch(() => ({}))]);
   }
 
-  return <HistoryV2Page month={scopeMonth} view={view} filters={parseHistoryCalendarFilters(rawSearch)} initialState={initialState} initialOverlay={parseHistoryOverlaySearch(rawSearch)} />;
+  return <>{Object.keys(goals).length > 0 && <AppToolbarContent><MonthGoalReview report={goals} /></AppToolbarContent>}
+    <HistoryV2Page month={scopeMonth} view={view} filters={parseHistoryCalendarFilters(rawSearch)} initialState={initialState} initialOverlay={parseHistoryOverlaySearch(rawSearch)} /></>;
 }

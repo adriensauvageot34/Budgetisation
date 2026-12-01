@@ -1022,7 +1022,7 @@ const slotForModule: Partial<Record<GlobalPrimaryModuleKey, AtomicSlot>> = {
   ECONOMIC: "spending", CATEGORIES_NEEDS: "categories", RHYTHM: "life", PERSONAS: "profiles",
 };
 
-export function GlobalV2Page({ bundle, transport, certifiedThrough }: { readonly bundle: GlobalV2PageBundle; readonly transport: GlobalV2UiTransport; readonly certifiedThrough: string }) {
+export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory }: { readonly bundle: GlobalV2PageBundle; readonly transport: GlobalV2UiTransport; readonly certifiedThrough: string; readonly goalHistory?: React.ReactNode }) {
   const runtime = useMemo(() => new GlobalV2VisitRuntime(bundle.initial.publicationMeta, transport, 2), [bundle.initial.publicationMeta, transport]);
   const visible = useMemo(() => new Set(bundle.initial.navigation.filter(({ visibility }) => visibility !== "HIDDEN").map(({ moduleKey }) => moduleKey)), [bundle.initial.navigation]);
   const motion = useGlobalLayoutMotion();
@@ -1257,6 +1257,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough }: { readonly
     if (event.key === "Escape" && focus) { event.preventDefault(); close(); }
   }}>
     <AppToolbarContent className={atomic.header}><h1>Analyse globale</h1><p>{period.label.replace("—", "→")}</p>
+      {goalHistory}
       {visible.has("ECONOMIC") && <button type="button" className={atomic.method} onClick={() => open({ kind: "query", slot: "spending", target: methodOverlayTarget("ECONOMIC") })}><Info aria-hidden size={15} /> Méthode</button>}
     </AppToolbarContent>
     {bundle.newerPublication && <aside className={atomic.banner} role="status"><strong>Une version plus récente est disponible.</strong><button type="button" onClick={() => window.location.reload()}><RefreshCw aria-hidden size={15} /> Actualiser</button></aside>}

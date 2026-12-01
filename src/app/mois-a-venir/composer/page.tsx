@@ -1,6 +1,7 @@
 import { readForecastReturn } from "../forecast-links";
 import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { readForecastExtra } from "@/domain/phase2/forecast-extra";
+import { readMonthGoalSettings } from "@/server/phase2/read-month-goals";
 import { notFound } from "next/navigation";
 import { createHash } from "node:crypto";
 import { withProductAuthentication } from "@/app/product-query";
@@ -56,15 +57,17 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
     if (!context.household) notFound();
     const { householdId, timezone } = context.household;
     const today = planningDate(timezone);
+    const goals = readMonthGoalSettings(session.supabase, householdId, month).catch(() => undefined);
     if (isReconstruction) {
-      const { trackedCards } = await withProductAuthentication(() => readJulyPlanning(context, session.supabase));
-      return <CardKanban month={month} cutoff={JULY_PILOT_DATE} cards={trackedCards} />;
+      const [{ trackedCards, budget }, goalSettings] = await Promise.all([withProductAuthentication(() => readJulyPlanning(context, session.supabase)), goals]);
+      return <CardKanban month={month} cutoff={JULY_PILOT_DATE} cards={trackedCards}
+        targets={budget.basis === "realized" ? goalSettings?.settings.categoryTargets : undefined} />;
     }
     const simulation = month === "2026-11" && params.simulation === "juillet-2026";
     const archive = month < today.slice(0, 7) && params.point === "archive" && !isArchivedRealizedMonth(month);
     if (!archive && (isArchivedRealizedMonth(month) || isImportedRealizedMonth(month))) {
-      const board = await withProductAuthentication(readBoard);
-      return <CardKanban month={month} cutoff={today} cards={trackRealizedCards(board, today)} />;
+      const [board, goalSettings] = await Promise.all([withProductAuthentication(readBoard), goals]);
+      return <CardKanban month={month} cutoff={today} cards={trackRealizedCards(board, today)} targets={goalSettings?.settings.categoryTargets} />;
     }
     const cutoff = simulation ? JULY_PILOT_DATE : archive ? archivedForecastCutoff(month) : today;
     const opened = simulation || archive ? null : withProductAuthentication(async () => {
@@ -72,10 +75,11 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
       return readComposerOpening(planner.deps, planner.householdId, month,
         () => composerDraftAutosaveEnabledFor(planner.userId) ? readComposerDrafts(planner, month) : Promise.resolve(null));
     });
-    const [opening, expenses, evidence, cancelled] = await Promise.all([
+    const [opening, expenses, evidence, cancelled, goalSettings] = await Promise.all([
       opened, readPlannedExpenses(session.supabase, householdId, month),
       readMonthPredictionEvidence(createCanonicalReadClient(), householdId, month, simulation || archive, { asOfDate: cutoff, timezone }),
       simulation || archive ? [] : readCancelledPlanCards(session.supabase, householdId, month),
+      goals,
     ]);
     const relevant = simulation || archive ? expenses.filter(card => card.status === "PLANNED" || card.updatedAt.slice(0, 10) <= cutoff) : expenses;
     const observed = reconcilePlannedObservations(relevant, evidence.currentEconomicEntries.filter(row => row.date <= cutoff), matchesForecastCategory, evidence.personNamesById);
@@ -86,7 +90,9 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
       id: card.id, label: card.label, date: isForecastDate(card.date) ? card.date : null,
       amount: null, lane: "lost", missing: [],
     } satisfies TrackedCard));
-    return <CardKanban month={month} cutoff={cutoff} cards={[...cards, ...lostCards]} simulation={simulation} />;
+    return <CardKanban month={month} cutoff={cutoff} cards={[...cards, ...lostCards]} simulation={simulation}
+      targets={simulation && (!goalSettings?.updatedAt || goalSettings.updatedAt.slice(0, 10) > cutoff)
+        ? undefined : goalSettings?.settings.categoryTargets} />;
   }
   const savingsId = typeof params.cagnotte === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(params.cagnotte)
     ? params.cagnotte : undefined;

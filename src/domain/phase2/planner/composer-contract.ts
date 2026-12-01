@@ -57,6 +57,7 @@ export type ComposerBudgetReading = Readonly<{
   monthUpdate?: Readonly<{ referencePublished: boolean; obligationKeys: readonly string[] }>;
 }>;
 export type MonthComposerReadModel = Readonly<{ version: string; semanticState: PlanSemanticStateV1;
+  goals?: import("../month-goal-tracking").MonthGoalReport;
   library: ComposerLibraryView; board: ComposerBoardView; dropCapabilities: readonly DropCapability[];
   cardKnowledge: Readonly<Record<string, CardKnowledgeRead>>;
   budgetReading?: ComposerBudgetReading;

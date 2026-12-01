@@ -15,6 +15,8 @@ import { jsonEnvelope } from "./compiler";
 import { mutatePlanSemanticState } from "./semantic-mutations";
 import { projectCardKnowledge } from "./card-knowledge";
 import { composerBudgetReading } from "./composer-budget-reading";
+import { planGoalFacts, projectGoalTrialFromScenario } from "../month-goals";
+import { slotReferenceKeys } from "./plan-slot-resolver";
 export const COMPOSER_READ_MODEL = "planner-composer@v1-headless";
 const contextAssetKey = (key: string) => `template:${key}`;
 const optionAssetKey = (template: string, slot: string, option: string) => `option:${template}:${slot}:${option}`;
@@ -142,7 +144,13 @@ export function composerFromDraftRead(read: Awaited<ReturnType<typeof readPlanne
   const board: MonthComposerReadModel["board"] = { targetMonth, baselineControls, discretionaryControls, contexts, savings,
     structuralObligations: prepared.baseline.structuralFacts.obligations, cockpit: preview.projection, diagnostics: preview.projection.diagnostics,
     draft: { dirty: semanticStateDigest(original) !== preview.semanticStateDigest, semanticStateDigest: preview.semanticStateDigest, undoCount: 0, redoCount: 0 } };
-  return { version: COMPOSER_READ_MODEL, semanticState: state, cardKnowledge: projectCardKnowledge(prepared, assets),
+  const settings = prepared.monthInputs.decision;
+  const goals = settings && (settings.goal !== null || Object.keys(settings.categoryTargets).length > 0)
+    ? projectGoalTrialFromScenario(targetMonth, preview.scenario, settings, prepared.forecast.referencePlan, prepared.externalIntents,
+      prepared.asOfDate, prepared.forecast.predictionEvidence?.currentEconomicEntries ?? [],
+      [...new Set(preview.compiled.planSlots.filter(slot => slot.owned).flatMap(slotReferenceKeys))],
+      preview.projection.plan.economicMonthEndRemainder, planGoalFacts(preview), false) : undefined;
+  return { version: COMPOSER_READ_MODEL, semanticState: state, cardKnowledge: projectCardKnowledge(prepared, assets), ...(goals ? { goals } : {}),
     library: { sections: [{ sectionKey: "contexts", assetKeys: assets.filter(a => a.kind === "CONTEXT_ASSET").map(a => a.assetKey) },
       { sectionKey: "options", assetKeys: assets.filter(a => a.kind === "SLOT_OPTION_ASSET").map(a => a.assetKey) },
       { sectionKey: "controls", assetKeys: assets.filter(a => a.kind === "PLAN_CONTROL" || a.kind === "RESERVATION_CONTROL").map(a => a.assetKey) }],

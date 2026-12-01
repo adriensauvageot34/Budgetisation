@@ -8,11 +8,13 @@ import { monthPlanningHref, novemberForecastSimulationHref, novemberForecastSimu
 import { MonthNavigation } from "./month-navigation";
 import type { LinkedSavingsPurchases } from "@/server/phase2/month-inputs";
 import type { PlannedExpenseCard } from "./planned-expenses-projection";
+import { defaultMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { MonthStory } from "./month-story";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
-export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref, trialAction, savingsPayments, initialFocus, trialScope }: {
+export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simulation = false, expenses = [], linkedSavingsPurchases, composerHref, trialAction, savingsPayments, initialFocus, trialScope, goalsKnownAtCutoff = false }: {
+  goalsKnownAtCutoff?: boolean;
   savingsPayments?: readonly ForecastSavingsPayment[]; initialFocus?: ForecastFocus; trialScope?: string;
   entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string; trialAction?: ForecastTrialAction;
 }) {
@@ -21,7 +23,7 @@ export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simul
     <MonthStory readOnly replayTrial={trialAction} simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
       linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={savingsPayments} initialFocus={initialFocus} trialScope={trialScope} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       predictionEvidence={forecast.predictionEvidence} calibration={forecast.calibration} observedEntries={forecast.predictionEvidence?.currentEconomicEntries}
-      settings={scenario.inputs.decision} header={<div className={styles.controls}>
+      settings={goalsKnownAtCutoff ? scenario.inputs.decision : defaultMonthDecisionSettings()} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
           : <MonthDataStatus entry={entry} compact />}
         {entry.targetMonth === "2026-11" && <a href={simulation ? monthPlanningHref(entry.targetMonth, "previsions") : novemberForecastSimulationHref}

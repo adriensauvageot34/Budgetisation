@@ -4,6 +4,7 @@ import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, typ
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarArrowUp, ChevronDown, CircleMinus, CirclePlus, Clock3 } from "lucide-react";
 import type { ForecastEvidence } from "@/server/phase2/forecast-budget-presentation";
 import type { ForecastBudgetStep } from "@/domain/phase2/forecast-trial";
+import type { MonthGoalReading } from "@/domain/phase2/month-goal-tracking";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
@@ -12,6 +13,7 @@ import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, us
 import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-connections";
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastFocus } from "./forecast-links";
+import { MonthGoalBadge } from "./month-goal-display";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
@@ -25,6 +27,8 @@ export type ForecastRow = {
   evidence?: ForecastEvidence;
   evidenceTotal?: string | null;
   budget?: ForecastBudgetStep;
+  goal?: MonthGoalReading;
+  goalAction?: boolean;
   illustration?: ClayIconName;
   choice?: { group: keyof typeof choiceGroups; action: string; state?: "estimated" | "protected" | "unknown" | "available" };
   detail?: ReactNode;
@@ -217,12 +221,16 @@ function ForecastBudgetEntry({ row, step, open }: { row: ForecastRow; step: Fore
   const trial = useForecastTrialResult();
   const projected = trial?.budgetAfter?.find(item => item.id === step.id) ?? step;
   const source = step.id === "resources";
+  const trialGoal = row.goal && trial?.goals?.[row.goal.key];
+  const goal = trialGoal && trialGoal.target === row.goal?.target ? trialGoal : row.goal;
   return <>
     <span className={styles.budgetPost}>
       {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
       <span>
         <span className={styles.budgetLabel}>{row.label}{row.detail && <ChevronDown size={12} aria-hidden />}</span>
         {row.note && <small>{row.note}</small>}
+        {!open && goal && (goal.target !== null ? <MonthGoalBadge goal={goal} showProjected={!goal.actual && projected.amount !== goal.projected} />
+          : row.goalAction && <small className={styles.setBudgetGoal}>Fixer un objectif</small>)}
         {!open && row.evidence && projected.amount === step.amount &&
           <ForecastStatuses evidence={row.evidence} compact labelsOnly />}
       </span>

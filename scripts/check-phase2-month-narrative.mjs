@@ -201,6 +201,28 @@ const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpe
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
 const { presentBudgetJourney, forecastBudgetReading, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
+const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts } = require("../src/server/phase2/month-goals.ts");
+const monthlyGoals = { version: "month-decision@v2", assumptions: {}, goal: "150.00",
+  categoryTargets: { groceries: "420.00", leisure: "200.00" } };
+const groceriesGoal = goalReading("groceries", "420.00", "455.00", { observed: "240.00", planned: "90.00", estimated: "125.00" });
+assert.equal(groceriesGoal.headroom, "-35.00");
+assert.equal(groceriesGoal.remainingAllowance, "90.00");
+assert.equal(goalReadingForTrial(goalReading("leisure", "200.00", "160.00"), "35.00").headroom, "5.00");
+assert.equal(goalReadingForTrial(goalReading("end", "150.00", "160.00"), "35.00").headroom, "-25.00");
+const goalCategory = { key: "groceries", projectedMonth: { central: "455.00" }, observedEconomic: "240.00",
+  declaredRealizedEconomic: "0.00", plannedEconomic: "90.00", remainingForecastEconomic: { central: "125.00" } };
+const goalCard = { familyKey: "food", subtypeKey: "groceries", status: "PLANNED", context: {},
+  costItems: [{ baselineKey: "groceries", quantity: "1", unitAmount: "90.00" }] };
+const projectedGoals = projectForecastGoals({ month: "2026-10", settings: monthlyGoals, cards: [{ ...goalCard, needsRealityConfirmation: true }],
+  prediction: { essential: [goalCategory], optional: [] }, observed: [], controlled: [], partial: false, margin: "160.00" });
+assert.equal(projectedGoals.groceries.projected, "455.00", "A target must not alter the projection");
+assert.equal(projectedGoals.groceries.planned, "0.00");
+assert.equal(projectedGoals.groceries.reserved, "90.00", "A dated card waiting on evidence moves to reserved once");
+assert.equal(projectedGoals.groceries.remainingAllowance, "90.00");
+const actualGoalRow = { operationId: "once", date: "2026-10-04", subcategory: "Activité / loisir", amount: "70.00" };
+const realizedGoals = projectRealizedGoalPosts(monthlyGoals, [actualGoalRow, actualGoalRow], true);
+assert.equal(realizedGoals.leisure.projected, "70.00");
+assert.equal(realizedGoals.leisure.partial, true);
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 const budget = presentBudgetJourney(sampleScenario, live.referencePlan);
 const stages = forecastBudgetReading(budget.amounts);

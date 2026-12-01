@@ -1,4 +1,6 @@
 import { forecastPlanContexts } from "@/server/phase2/forecast-plan-contexts";
+import { planGoalFacts } from "@/server/phase2/month-goals";
+import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
 import { readSavingsGoalSummaries } from "@/server/phase2/savings-goals";
 import { projectForecastSavings } from "@/server/phase2/forecast-savings";
 import { plannerDigest } from "@/domain/phase2/planner/json";
@@ -76,11 +78,12 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const julySimulation = targetMonth === "2026-11" && params.simulation === "juillet-2026" && params.vue === "previsions";
   const archivedForecast = julySimulation || showsArchivedForecast(targetMonth, currentMonth, params.vue);
   async function readPastReview(referenceAvailable = true) {
-    const [evidence, memory] = await Promise.all([
+    const [evidence, memory, goals] = await Promise.all([
       readMonthPredictionEvidence(client, householdId, targetMonth, true, { asOfDate: today, timezone, cache }),
       readForecastMemory(client, householdId, targetMonth),
+      readMonthGoalReview(targetMonth).catch(() => ({})),
     ]);
-    return <PastMonthView targetMonth={targetMonth} entry={entry} review={projectPastMonthReview(targetMonth, evidence, memory)} referenceAvailable={referenceAvailable} />;
+    return <PastMonthView targetMonth={targetMonth} entry={entry} review={projectPastMonthReview(targetMonth, evidence, memory)} referenceAvailable={referenceAvailable} goals={goals} />;
   }
   if (targetMonth < currentMonth && !archivedForecast) return readPastReview();
 
@@ -105,6 +108,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     const scenario = archived.evaluate();
     const { linkedSavingsPurchases } = stored;
     return <ArchivedMonthForecast entry={entry} forecast={archived.forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+      goalsKnownAtCutoff={stored.updatedAt !== null && stored.updatedAt.slice(0, 10) <= cutoff}
       trialAction={julySimulation ? previewNovemberReplayMoves : undefined}
       composerHref={julySimulation && plannerComposerEnabled() ? `/mois-a-venir/composer?month=${targetMonth}` : undefined}
       linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={stored.savingsPayments} initialFocus={initialFocus} trialScope={trialScope} expenses={projectPlannedExpenseCards(archived.expenses, cutoff, scenario.observationMatches)} />;
@@ -198,6 +202,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     initialSection={control?.section ?? null} initialFocus={control?.focus ?? null}
     plannedExpenses={cards} today={today} initialInteraction={initialInteraction}
     planCards={effective.preview && effective.semanticState ? forecastPlanContexts(effective.preview, effective.semanticState) : undefined}
+    goalPlan={effective.preview ? planGoalFacts(effective.preview) : undefined}
     savingsProjects={goals.map(goal => projectForecastSavings(goal, targetMonth))} forecastFocus={initialFocus} trialScope={trialScope}
     persons={persons} places={options.places} vehicle={options.vehicle} prices={[...options.prices, ...(() => { const estimate = groceryBasketEstimate(forecast.predictionEvidence?.history.economicEntries ?? []); return estimate ? [estimate] : []; })()]} wallets={options.wallets}
     inputError={params.inputError === "1"} />;

@@ -11,6 +11,8 @@ import { withProductAuthentication } from "@/app/product-query";
 import { composerCalendarHref, forecastWindowMonths } from "../../month-entry";
 import styles from "../composer.module.css";
 import balanceStyles from "@/features/history-v2/balance-dashboard.module.css";
+import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
+import { MonthGoalReview } from "../../month-goal-display";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bilan du mois · Composer" };
@@ -29,14 +31,16 @@ export default async function ComposerBalancePage({
   }
   const month = parseYearMonth(archivedMonth);
   const dailySeries = readBalanceDailySeries(month);
-  const [initialState, subcategories] = await Promise.all([
+  const [initialState, subcategories, goals] = await Promise.all([
     readHistoryBalance(month),
     withProductAuthentication(readAuthenticatedSubcategoryPresentation),
+    readMonthGoalReview(month).catch(() => ({})),
   ]);
   const button = styles.reconstructionLink;
 
   return <>
     <AppToolbarContent className={styles.compactToolbar}>
+      <MonthGoalReview report={goals} />
       <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>
         <Link className={button} href={realizedComposerHref(month)}>Cartes</Link>
         <Link className={button} href={composerCalendarHref(month)}>Calendrier</Link>

@@ -11,6 +11,7 @@
 .title h1 { font-size: 1.65rem; font-weight: 850; line-height: 1.12; }
 .title h1 span { color: #705091; font-size: .73em; text-transform: capitalize; }
 .title p { display: flex; align-items: center; gap: 5px; font-size: .76rem; color: #655574; }
+.board .goalLink { padding-block-start: 1px; color: #634282; font-size: .65rem; text-decoration: underline; text-underline-offset: 2px; }
 .lanes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(5px, .75vw, 12px); min-height: 0; }
 .lane { --lane-color: #78531f; --lane-tint: #f9efdd; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 3px solid var(--lane-color); border-radius: 9px; background: #fff7; }
 .lane[data-card-lane="ready"] { --lane-color: #4e55a1; --lane-tint: #eeedf9; }
