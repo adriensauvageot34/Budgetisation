@@ -11,7 +11,7 @@ import { JULY_COMPOSER_EDIT_HREF, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { difference, essentialStageKeys, total, type BudgetJourney, type ForecastDecision } from "@/server/phase2/forecast-budget-presentation";
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
-import { julyEvidence, julyForecastCash, presentJulyBudgetJourney, type readJulyBudget } from "@/server/phase2/planner/july-budget";
+import { julyBankBridge, julyEvidence, julyForecastCash, presentJulyBudgetJourney, type readJulyBudget } from "@/server/phase2/planner/july-budget";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
 import { projectJulyGoalReadings } from "@/server/phase2/month-goals";
 import { readMonthGoalSettings } from "@/server/phase2/read-month-goals";
@@ -53,6 +53,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const tracking = summarizeCardTracking(trackedCards);
   const journey = budget && presentJulyBudgetJourney(budget);
   const actual = budget?.basis === "realized";
+  const bridge = budget && julyBankBridge(budget);
   const goals = journey ? { month: JULY_COMPOSER_MONTH, mode: actual ? "read" as const : "trial" as const,
     report: projectJulyGoalReadings(journey, actual || storedGoals.updatedAt !== null && storedGoals.updatedAt.slice(0, 10) <= JULY_PILOT_DATE
       ? storedGoals.settings : defaultMonthDecisionSettings(), actual, july?.financeStatus !== "complete" || !actual && tracking.unpriced > 0) } : undefined;
@@ -69,10 +70,11 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
     </AppToolbarContent>
     {budget && board && pilot && journey ? <ForecastDashboard key={budget.basis} trialAction={actual ? undefined : previewJulyMoves} initialFocus={initialFocus}
       trialScope={actual ? undefined : plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
-      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals)}
+      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals, bridge)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, tracking.unpriced)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} tracking={tracking} spending={budget.totalExpenses} bankSpending={bankSpending}
-        bankMovement={budget.movement ?? undefined} laterSpending={actual ? difference(budget.totalExpenses.central, budget.recordedExpenses) : undefined} goals={goals}
+        bankMovement={bridge ? { net: bridge.net, adjustment: bridge.adjustment } : undefined}
+        laterSpending={actual ? difference(budget.totalExpenses.central, budget.recordedExpenses) : undefined} goals={goals}
         actions={<div className={styles.controls}>
           {july?.financeStatus === "complete" && <Link href={actual ? JULY_V2_HREF + "?base=estimation" : JULY_V2_HREF} className={styles.headerLink} prefetch={false}>
             {actual ? "Rejouer les estimations" : "Revoir les montants réels"}</Link>}
@@ -84,6 +86,43 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
 }
 
 type JulyBudget = ReturnType<typeof readJulyBudget>;
+type JulyBankBridge = NonNullable<ReturnType<typeof julyBankBridge>>;
+const signedEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", signDisplay: "exceptZero" });
+const signedMoney = (value: string) => signedEuros.format(Number(value));
+
+function julyBankModule(bridge: JulyBankBridge): ForecastModule {
+  const other = Number(bridge.other) !== 0;
+  const incomplete = Number(bridge.unreconciled) !== 0;
+  const label = other || incomplete ? "Virements et autres écarts" : "Virements nets à ajouter";
+  const origin = forecastFocusHref(JULY_COMPOSER_MONTH, { row: "bank-transfers" });
+  return {
+    id: "bank-bridge", title: "Du budget au compte courant", icon: "overview", variant: "plan",
+    rows: [{ id: "bank-transfers", label, readout: <span className={styles.bankBridgeReadout} data-july-bank-bridge>
+      <span><span>Budget après épargne</span><strong>{signedMoney(bridge.margin)}</strong></span>
+      <span data-positive={Number(bridge.adjustment) > 0 || undefined}><span>{label}</span><strong>{signedMoney(bridge.adjustment)}</strong></span>
+      <span><span>Variation du compte</span><strong>{signedMoney(bridge.net)}</strong></span>
+    </span>, detail: <>
+      <ForecastFacts rows={[
+        ...(bridge.breakdown ? [
+          ["Virements reçus sur le compte", signedMoney(bridge.breakdown.incoming)],
+          ["Virements sortis du compte", signedMoney(bridge.breakdown.outgoing)],
+        ] as const : []),
+        ["Ensemble des virements · net", signedMoney(bridge.transfers)],
+        ["Épargne déjà déduite dans le budget", forecastMoney(bridge.savings)],
+        ["Virements nets à ajouter", signedMoney(bridge.transferAdjustment)],
+        ...(other ? [["Autres mouvements bancaires", signedMoney(bridge.other)] as const] : []),
+        ...(incomplete ? [["Écart entre les sources", signedMoney(bridge.unreconciled)] as const] : []),
+      ]} />
+      <p>Le calcul reprend les virements du compte et réintègre l’épargne déjà déduite dans le budget pour éviter de la compter deux fois. Il reste à connaître le solde de départ pour retrouver le solde final.</p>
+      {bridge.breakdown && bridge.breakdown.lines.length > 0 && <div className={styles.bankBridgeLineList}>
+        <ForecastLines rows={bridge.breakdown.lines.map(item => ({
+          id: item.id, label: item.label, note: day(item.date), value: signedMoney(item.amount),
+        }))} />
+        <Link prefetch={false} href={returnToForecast(realizedComposerHref(JULY_COMPOSER_MONTH) + "&view=bilan", origin)}>Voir les opérations bancaires de juillet</Link>
+      </div>}
+    </> }],
+  };
+}
 
 function julyDecision(budget: JulyBudget, unpriced: number): ForecastDecision {
   const variable = julyEvidence(budget.rows);
@@ -108,7 +147,7 @@ function julyDates(budget: JulyBudget) {
 }
 
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, savingsEntries: readonly SavingsMonthEntry[],
-  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5]): [ForecastModule[], ForecastModule[]] {
+  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5], bridge?: JulyBankBridge | null): [ForecastModule[], ForecastModule[]] {
   const actual = budget.basis === "realized";
   const originFor = (row: string, item?: string) => forecastFocusHref(JULY_COMPOSER_MONTH, { row, item }) + (actual ? "" : "&base=estimation");
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
@@ -222,7 +261,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
     return reference && gap !== null && Math.abs(Number(gap)) >= 15 ? [{ row, reference, gap }] : [];
   }).sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2);
   const dates = julyDates(budget);
-  return [left, [
+  return [bridge ? [...left, julyBankModule(bridge)] : left, [
     ...(actual ? [{
       id: "realized", title: "Juillet réel, vu du 15", icon: "overview", variant: "plan", rows: [],
       outlook: <ForecastFacts rows={[

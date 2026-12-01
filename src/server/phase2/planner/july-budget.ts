@@ -52,6 +52,39 @@ function aboveZero(value: Big) {
   return value.lt(0) ? new Big(0) : value;
 }
 
+function julyBankMovement(source: RealizedBoard) {
+  const transfers = source.totals.transfer;
+  const byId = new Map<string, Pick<RealizedPayment, "id" | "label" | "date" | "amount">>();
+  for (const card of source.cards) for (const payment of card.payments) {
+    if (payment.flow !== "transfer" || !payment.date.startsWith(JULY_COMPOSER_MONTH)) continue;
+    byId.set(payment.id, { id: payment.id, label: payment.label, date: payment.date, amount: payment.amount });
+  }
+  const lines = [...byId.values()].sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label, "fr"));
+  const complete = lines.length === transfers.count && new Big(sum(lines.map(payment => payment.amount))).eq(transfers.amount);
+  return {
+    net: sum(Object.values(source.totals).map(bucket => bucket.amount)),
+    transfers: transfers.amount,
+    other: source.totals.other.amount,
+    breakdown: complete ? {
+      incoming: sum(lines.filter(payment => new Big(payment.amount).gt(0)).map(payment => payment.amount)),
+      outgoing: sum(lines.filter(payment => new Big(payment.amount).lt(0)).map(payment => payment.amount)),
+      lines,
+    } : null,
+  };
+}
+
+export function julyBankBridge(budget: ReturnType<typeof readJulyBudget>) {
+  const movement = budget.movement;
+  if (!movement) return null;
+  const margin = budget.final.central;
+  const transferAdjustment = sum([movement.transfers, budget.savings]);
+  return {
+    ...movement, margin, savings: budget.savings, transferAdjustment,
+    adjustment: difference(movement.net, margin)!,
+    unreconciled: difference(movement.net, sum([margin, transferAdjustment, movement.other]))!,
+  };
+}
+
 function futureDate(value: unknown): value is string {
   return typeof value === "string" && value.startsWith(`${JULY_COMPOSER_MONTH}-`) && value > JULY_PILOT_DATE;
 }
@@ -266,8 +299,7 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   return {
     movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCards, plannedCalendar,
     basis, receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending, savings: "0.00",
-    movement: realized ? { net: sum(Object.values(source.totals).map(bucket => bucket.amount)),
-      transfers: source.totals.transfer.amount, other: source.totals.other.amount } : null,
+    movement: realized ? julyBankMovement(source) : null,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
 }

@@ -346,7 +346,7 @@ assert.match(pilotHtml, /Filtrer par type d’opération/u);
 assert.match(pilotHtml, /Montant à confirmer/u);
 assert.match(pilotHtml, /Éléments budgétés/u);
 assert.doesNotMatch(pilotHtml, /Bancaire Repas/u);
-const { readJulyBudget, presentJulyBudgetJourney, withJulySavings } = require("@/server/phase2/planner/july-budget");
+const { julyBankBridge, readJulyBudget, presentJulyBudgetJourney, withJulySavings } = require("@/server/phase2/planner/july-budget");
 const { forecastBudgetReading } = require("@/server/phase2/forecast-budget-presentation");
 const { reconstructedId } = require("@/domain/phase2/planner/realized-month-entry");
 const { reconstructJulyDraft } = require("@/server/phase2/planner/reconstruct-july-draft");
@@ -409,6 +409,22 @@ assert.deepEqual(realJuly.totalExpenses, { low: "113.00", central: "113.00", hig
 const replayJourney = presentJulyBudgetJourney(withJulySavings(realJuly, "100.00"));
 assert.equal(replayJourney.evidence.fixed.laterPaid, "25.00");
 assert.equal(forecastBudgetReading(replayJourney.amounts).at(-1).remaining, replayJourney.amounts.margin);
+const transferIn = { ...julyPayment("Virement reçu", "2026-07-22", "35.00"), flow: "transfer" };
+const transferOut = { ...julyPayment("Virement sortant", "2026-07-22", "-100.00"), flow: "transfer" };
+const transferSource = {
+  ...julySource,
+  totals: { expense: { amount: "-113.00", count: 3 }, income: { amount: realJuly.projectedIncome, count: 1 },
+    refund: { amount: "0.00", count: 0 }, transfer: { amount: "-65.00", count: 2 }, other: { amount: "0.00", count: 0 } },
+  cards: [...julySource.cards, { id: "fixture-transfers", section: "flows", payments: [transferIn, transferOut, transferIn] }],
+};
+const transferReplay = readJulyBudget(transferSource, july, julyEvidence, null, [], [], "realized");
+const bridge = julyBankBridge(withJulySavings(transferReplay, "100.00"));
+assert.equal(bridge.breakdown.incoming, "35.00");
+assert.equal(bridge.breakdown.outgoing, "-100.00");
+assert.equal(bridge.breakdown.lines.length, 2, "Regrouped transfers count once");
+assert.equal(bridge.adjustment, "35.00", "Savings already deducted by the budget are counted once");
+assert.equal(bridge.unreconciled, "0.00");
+assert.equal(julyBankBridge(julyGlass), null, "Later bank transfers never leak into the estimate");
 const reviewedJulySource = { ...julySource, cards: julySource.cards.map(card => card.id === "fixed" ? {
   ...card, id: "review-fixed", payments: card.payments.map(payment => ({ ...payment, julyOriginalCardId: card.id })),
 } : card) };

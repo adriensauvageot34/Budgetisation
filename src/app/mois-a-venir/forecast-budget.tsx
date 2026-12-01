@@ -81,7 +81,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
   resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
   laterSpending?: string | null;
   current: boolean; simulation?: boolean; archived?: boolean;
-  bankMovement?: { net: string; transfers: string };
+  bankMovement?: { net: string; adjustment: string };
   goals?: GoalScope;
   warning?: string; actions?: ReactNode;
 }) {

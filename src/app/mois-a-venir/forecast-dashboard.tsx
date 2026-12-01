@@ -27,6 +27,7 @@ export type ForecastRow = {
   evidence?: ForecastEvidence;
   evidenceTotal?: string | null;
   budget?: ForecastBudgetStep;
+  readout?: ReactNode;
   goal?: MonthGoalReading;
   goalAction?: boolean;
   illustration?: ClayIconName;
@@ -136,7 +137,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     const StatusIcon = module.id === "verification" && row.detail ? Clock3
       : module.id === "changes" && row.value?.startsWith("+") ? ArrowUpRight
       : module.id === "changes" && (row.value?.startsWith("-") || row.value?.startsWith("−")) ? ArrowDownRight : undefined;
-    const trigger = row.budget ? <ForecastBudgetEntry row={row} step={row.budget} open={open} /> : row.choice ? <>
+    const trigger = row.readout ? <>{row.readout}{row.detail && <ChevronDown aria-hidden size={14} />}</>
+      : row.budget ? <ForecastBudgetEntry row={row} step={row.budget} open={open} /> : row.choice ? <>
       <span className={styles.choiceLabel}>
         {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
         <span>{row.label}</span>
@@ -153,7 +155,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {row.value && <strong>{row.value}</strong>}
       {row.detail && <ChevronDown aria-hidden size={14} />}
     </>;
-    const triggerClass = row.budget ? styles.budgetRow : row.choice ? styles.choiceTile : styles.row;
+    const triggerClass = row.readout ? styles.row + " " + styles.bankBridgeRow
+      : row.budget ? styles.budgetRow : row.choice ? styles.choiceTile : styles.row;
     const preview = !open && module.variant === "timeline" && !!row.dateLabel && module.rows.some(item => item.id === "all-dates");
     return <DensityAtom key={row.id} name={row.id} minimum={preview ? 0 : 1}
       priority={open ? 220 : preview ? 40 - rowIndex : 112 - Math.min(rowIndex, 28) * 3} className={styles.atom} motionClassName={styles.atomBody}>

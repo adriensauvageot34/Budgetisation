@@ -165,7 +165,7 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
   simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
-  bankMovement?: { net: string; transfers: string };
+  bankMovement?: { net: string; adjustment: string };
   goal?: MonthGoalReading; goalEditor?: ReactNode; goalEditable?: boolean;
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -197,7 +197,8 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
     return <div className={styles.snapshot} data-forecast-diagnosis data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
       {bankMovement ? <ForecastHeaderPopover label="Variation du compte" value={signedEuros.format(Number(bankMovement.net))}>
         <p>Écart entre le 1er et le 31 juillet, d’après les opérations importées.</p>
-        <p>Virements internes inclus · {signedEuros.format(Number(bankMovement.transfers))} nets.</p>
+        <p>Rapprochement avec le budget après épargne · {signedEuros.format(Number(bankMovement.adjustment))}.</p>
+        <ForecastJump row="bank-transfers">Voir les virements</ForecastJump>
         <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
       </ForecastHeaderPopover> : <ForecastHeaderPopover label={underway ? "Compte · " + labelDate(cutoff) : "Compte en début de mois"}
         value={underway && displayedCash.opening !== null ? euros.format(Number(displayedCash.opening)) : underway ? "Solde inconnu" : "À confirmer"}>
