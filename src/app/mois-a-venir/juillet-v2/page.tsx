@@ -205,7 +205,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       <ForecastBreakdown useFocus rows={otherCards} />
       {!actual && composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
-  }, true, actual ? { projects: "Autres achats après le 15", savings: "Épargne affectée à une cagnotte" } : undefined);
+  }, true, actual ? { projects: "Autres achats après le 15" } : undefined);
 
   const variations = budget.rows.flatMap(row => {
     const reference = row.habitualRange;
