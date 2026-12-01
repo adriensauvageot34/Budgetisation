@@ -10,12 +10,17 @@ import { createMonthSourceCache } from "../month-source-cache";
 import { composerDraftAutosaveEnabledFor } from "./composer-draft-cutover";
 import { readActiveComposerDraft } from "./composer-draft-service";
 import { plannerComposerEnabled } from "./cutover";
-import { readJulyBudget } from "./july-budget";
+import { readJulyBudget, withJulySavings } from "./july-budget";
 import { julyPilotForecast, projectJulyPilot } from "./july-pilot";
 import { readJulyRealizedBoard } from "./read-composer-realized-board";
 import { readMonthComposer } from "./read-model";
 import type { RealizedBootstrap } from "./realized-month";
 import { authorizedPlanner } from "./runtime";
+import { readSavingsMonthActivity, projectSavingsReservations } from "../savings-goals";
+import { total } from "../forecast-budget-presentation";
+import { bankExpenseTotal } from "../forecast-spending-summary";
+import { forecastPlanContexts } from "../forecast-plan-contexts";
+import { trackRealizedCards } from "../card-tracking";
 
 function validRevision(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
@@ -30,7 +35,7 @@ async function savedJulyComposer() {
     householdId, JULY_COMPOSER_MONTH, draft.semanticState);
 }
 
-export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
+export async function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
   if (!context.household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const { householdId, timezone } = context.household;
   const useSavedDraft = plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
@@ -50,11 +55,20 @@ export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseC
       bank: evidence.bankObservations ?? [], intervals: evidence.bankCoverageIntervals,
     });
     const baseline = readJulyBudget(source, board, evidence, draft);
+    const plannedByRoot = Map.groupBy(baseline.planned, expense => expense.owner);
+    const roots = draft ? forecastPlanContexts(draft.preview, draft.semanticState).map(root => {
+      const lines = plannedByRoot.get(root.id);
+      if (!lines?.length) return root;
+      const date = lines.flatMap(line => line.date ?? []).sort()[0] ?? root.date;
+      return { ...root, date, endDate: root.endDate && (!date || root.endDate >= date) ? root.endDate : date,
+        amount: total(...lines.map(line => line.amount)) };
+    }) : [];
     return { board, budget: moves.length || reductions.length ? readJulyBudget(source, board, evidence, draft, moves, reductions) : baseline,
-      baseline, pilot: julyPilotForecast(board, balance?.amount ?? null) };
+      baseline, pilot: julyPilotForecast(board, balance?.amount ?? null),
+      bankSpending: bankExpenseTotal(evidence, JULY_COMPOSER_MONTH, JULY_PILOT_DATE),
+      trackedCards: trackRealizedCards(board, JULY_PILOT_DATE, roots, !!draft) };
   };
-  if (moves.length || reductions.length) return read();
-  return cache.read(`july-planning:v4:${JULY_PILOT_DATE}`, read, async () => {
+  const planning = moves.length || reductions.length ? read() : cache.read(`july-planning:v5:${JULY_PILOT_DATE}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),
       useSavedDraft ? supabase.rpc("composer_july_saved_revision_v1", { p_household: householdId }) : null,
@@ -64,4 +78,9 @@ export function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseC
     return plannerDigest({ evidence: evidence.data, saved: saved?.data ?? null,
       optionsDay: useSavedDraft ? new Date().toISOString().slice(0, 10) : null });
   });
+  const [result, { entries }] = await Promise.all([
+    planning, readSavingsMonthActivity(supabase, householdId, JULY_COMPOSER_MONTH, JULY_PILOT_DATE),
+  ]);
+  const savings = total(...projectSavingsReservations(entries).map(entry => entry.amount))!;
+  return { ...result, savingsEntries: entries, baseline: withJulySavings(result.baseline, savings), budget: withJulySavings(result.budget, savings) };
 }

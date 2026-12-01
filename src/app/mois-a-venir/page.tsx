@@ -41,6 +41,7 @@ import { effectiveChoiceContext, type EffectiveMonthSimulation } from "@/server/
 import { plannerComposerEnabled, legacyPlanOwnership } from "@/server/phase2/planner/cutover";
 import { composerDraftAutosaveEnabledFor } from "@/server/phase2/planner/composer-draft-cutover";
 import { readActiveComposerDraft } from "@/server/phase2/planner/composer-draft-service";
+import { readMonthComposer } from "@/server/phase2/planner/read-model";
 
 export const metadata = { title: "Notre mois à venir" };
 export const dynamic = "force-dynamic";
@@ -142,7 +143,14 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const stored=simulation?{...storedRead,inputs:simulation.inputs}:storedRead;
   const plannedExpenses=simulation?.expenses??expensesRead;
   const scenario = effective.scenario;
-  const ownership = await legacyPlanOwnership(planner.deps.repository, planner.householdId, targetMonth);
+  const [ownership, draftBoard] = await Promise.all([
+    legacyPlanOwnership(planner.deps.repository, planner.householdId, targetMonth),
+    draft ? readMonthComposer({ ...planner.deps, readWorld: planner.deps.readComposerWorld ?? planner.deps.readWorld },
+      planner.householdId, targetMonth, draft.semanticState).catch(error => {
+        console.warn("FORECAST_CARD_TRACKING_DRAFT_UNAVAILABLE", error instanceof Error ? error.name : "unknown");
+        return null;
+      }) : null,
+  ]);
   const placeLabel = (ref: import("@/domain/phase2/planned-contract").ProspectivePlaceRef | undefined) =>
     ref?.kind === "TEXT" ? ref.label : ref?.kind === "KNOWN" ? options.places.find((place) => place.placeId === ref.placeId)?.name : undefined;
   const cards = projectPlannedExpenseCards(plannedExpenses, today, scenario.observationMatches).map((card) => {
@@ -186,6 +194,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
     appliedEvidenceStatus={effective.evidenceStatus} historicalRemainder={historicalRemainder}
     composerEnabled={composerEnabled} planOwnership={ownership} activePlan={effective.owner === "PLAN_V1"} activeRevisionId={effective.revision?.planRevisionId}
     draftRootCount={draft?.semanticState.contexts.filter(context => !context.parentContextOccurrenceId).length}
+    draftCards={draftBoard ? forecastPlanContexts(draftBoard.preview, draftBoard.semanticState) : undefined}
     initialSection={control?.section ?? null} initialFocus={control?.focus ?? null}
     plannedExpenses={cards} today={today} initialInteraction={initialInteraction}
     planCards={effective.preview && effective.semanticState ? forecastPlanContexts(effective.preview, effective.semanticState) : undefined}

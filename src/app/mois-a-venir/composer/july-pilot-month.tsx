@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import type { JulyPilotStatus } from "@/domain/phase2/planner/july-pilot";
 import type { RealizedBoard } from "@/server/phase2/planner/realized-month";
-import { composerCalendarHref } from "../month-entry";
+import { composerCalendarHref, composerKanbanHref } from "../month-entry";
 import { RealizedFinancialTotals } from "./realized-financial-totals";
 import { JulyEditLink } from "./july-edit-link";
 import { RealizedComposerMonth } from "./realized-month";
@@ -19,6 +19,7 @@ export function JulyPilotMonth({ board, initialStatus, initialCardId, editableSo
       <nav className={styles.reconstructionModes} aria-label="Mode de juillet">
         <Link href={composerCalendarHref(board.month)} className={styles.reconstructionLink}>Calendrier</Link>
         <span className={styles.reconstructionLink} aria-current="page">Au 15 juillet</span>
+        <Link className={styles.reconstructionLink} href={composerKanbanHref(board.month)} prefetch={false}>Kanban</Link>
         <JulyEditLink className={styles.reconstructionLink}>Édition</JulyEditLink>
       </nav>
     </AppToolbarContent>

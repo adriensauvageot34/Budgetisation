@@ -158,9 +158,9 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
   </details>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, simulation, compact, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, resourceNames, unpriced, reserved, restaurant, action }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
-  simulation?: boolean; compact?: boolean;
+  simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -189,32 +189,20 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, margin, 
     : "Vérifie l’effet du montant sur le mois.";
   if (compact) {
     const underway = cutoff.startsWith(month);
-    const flags = [unpriced ? unpriced + " à chiffrer" : null,
-      Number(reserved) > 0 && reserved !== null ? euros.format(Number(reserved)) + " réservés" : null].filter(Boolean);
     return <div className={styles.snapshot} data-forecast-diagnosis data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
       <ForecastHeaderPopover label={underway ? "Compte · " + labelDate(cutoff) : "Compte en début de mois"}
         value={underway && displayedCash.opening !== null ? euros.format(Number(displayedCash.opening)) : underway ? "Solde inconnu" : "À confirmer"}>
         <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
       </ForecastHeaderPopover>
-      <ForecastHeaderPopover label="Achats en plus" value={noRoom ? "0 € de marge" : purchaseAvailable ? money(value) + " côté budget" : "À vérifier"}>
-        <p>{purchaseNote}</p>
-        <button type="button" onClick={() => openRow("margin")}>Tester un montant <ArrowRight size={13} aria-hidden /></button>
-      </ForecastHeaderPopover>
-      <ForecastHeaderPopover label={result ? "Essai en cours" : flags.length ? "À vérifier" : "Repères"} value={result ? "Voir les changements" : flags.join(" · ") || undefined}>
-        {result ? <><p>Avant l’essai · <b>{balanceText(result.before)}</b></p>
-          {result.next && <p>{money(result.next.moved)} déplacés en {monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))}</p>}
-          <button type="button" onClick={trial.reset}>Revenir au programme actuel</button>
-        </> : <>
-          {flags.length > 0 && <p>{flags.join(" · ")}</p>}
-          {Number(restaurant) > 0 && restaurant !== null && <p>{money(restaurant)} de restaurants et livraisons déjà dans la projection</p>}
-          <button type="button" onClick={() => openRow(action.id, action.item)}>{action.label} <ArrowRight size={13} aria-hidden /></button>
-        </>}
-      </ForecastHeaderPopover>
+      {overview}
       <ForecastHeaderPopover label={(result ? "Essai au " : simulation ? "Fin simulée · " : "Fin de mois · ") + labelDate(last)}
         value={balanceText(value)} outcome risk={shortfall}>
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
         {value === null && <p>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</p>}
-        {result && <p>Avant l’essai · <b>{balanceText(result.before)}</b></p>}
+        {result && <><p>Avant l’essai · <b>{balanceText(result.before)}</b></p>
+          {result.next && <p>{money(result.next.moved)} déplacés en {monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))}</p>}
+          <button type="button" onClick={trial.reset}>Revenir au programme actuel</button>
+        </>}
       </ForecastHeaderPopover>
     </div>;
   }

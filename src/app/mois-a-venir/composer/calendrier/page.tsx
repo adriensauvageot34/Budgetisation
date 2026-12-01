@@ -9,7 +9,7 @@ import { getAuthenticatedBootstrapClient } from "@/server/bootstrap/auth";
 import { getBootstrapContextFromHousehold, getBootstrapHousehold } from "@/server/bootstrap/context";
 import { planningDate } from "@/server/phase2/planning-date";
 import { ARCHIVED_REALIZED_MONTHS, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
-import { composerBalanceHref, composerCalendarHref, forecastWindowMonths, monthPlanningHref } from "../../month-entry";
+import { composerBalanceHref, composerCalendarHref, composerKanbanHref, forecastWindowMonths, monthPlanningHref } from "../../month-entry";
 import { monthLabel } from "../display";
 import { ComposerCalendar } from "./calendar";
 import { readComposerCalendar } from "./calendar-data";
@@ -55,7 +55,7 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
       {imported && <small>Données bancaires partielles</small>}
       {returnHref && <Link className={button} href={returnHref} prefetch={false}>Revenir à la fiche Prévisions</Link>}
       <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>
-        {mode !== "pilot" && <Link className={button} href={realizedComposerHref(month)}>Cartes</Link>}
+        <Link className={button} href={composerKanbanHref(month)} prefetch={false}>Cartes</Link>
         <span className={`${button} ${clay.activeView}`} aria-current="page">
           <Image src="/analyse-globale/clay/events.webp" alt="" width={22} height={22} unoptimized />Calendrier
         </span>

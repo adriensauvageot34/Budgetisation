@@ -17,9 +17,10 @@ export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simul
   entry: MonthEntry; forecast: MonthForecastSnapshot; scenario: MonthScenario; cutoff: string; simulation?: boolean; expenses?: readonly PlannedExpenseCard[]; linkedSavingsPurchases?: LinkedSavingsPurchases; composerHref?: string; trialAction?: ForecastTrialAction;
 }) {
   return <div data-planned-page className={`${material.page} ${styles.workspace}`}>
-    <MonthNavigation targetMonth={entry.targetMonth} />
+    <MonthNavigation targetMonth={entry.targetMonth} simulation={simulation} archived />
     <MonthStory readOnly replayTrial={trialAction} simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
       linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={savingsPayments} initialFocus={initialFocus} trialScope={trialScope} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
+      predictionEvidence={forecast.predictionEvidence} calibration={forecast.calibration} observedEntries={forecast.predictionEvidence?.currentEconomicEntries}
       settings={scenario.inputs.decision} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
           : <MonthDataStatus entry={entry} compact />}

@@ -229,7 +229,10 @@ assert.deepEqual(await previewForecastExtra("250.00", null, "080,25"), { margin:
 assert.deepEqual(await previewForecastExtra("50.00", "20.00", "80"), { margin: "-30.00", bank: "-60.00" });
 assert.deepEqual(await previewForecastExtra(null, null, "80"), { margin: null, bank: null });
 assert.deepEqual(await previewForecastExtra("250.00", "125.00", "0"), { margin: null, bank: null });
-assert.match(html, /restaurants et livraisons déjà dans la projection/);
+assert.match(html, /data-forecast-card-counts/);
+assert.match(html, /Dépenses estimées/);
+assert.match(html, /Validées par vous/);
+assert.match(html, /Confirmées en banque/);
 assert.equal(total(budget.amounts.groceries, budget.amounts["tobacco-vape"], budget.amounts.vehicle ?? "0.00", budget.amounts.essential), sampleScenario.economicPlan.necessaryVariables.total.central);
 assert.equal(total(budget.amounts["work-adrien"] ?? "0.00", budget.amounts["work-manon"] ?? "0.00", budget.amounts.leisure ?? "0.00", budget.amounts.optional), sampleScenario.economicPlan.flexibleVariables.total.central);
 for (const key of ["groceries", "tobacco-vape"]) {
@@ -253,14 +256,26 @@ assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => 
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
 assert(html.indexOf('data-forecast-module="modulation"') < html.indexOf('data-forecast-module="deadlines"'));
 assert.match(html, /data-choice-group="reduce".*data-choice-group="move".*data-choice-group="add"/);
-assert(html.indexOf("Achats en plus") < html.indexOf("Fin de mois"));
+assert(html.indexOf("Cartes du mois") < html.indexOf("Fin de mois"));
+assert.doesNotMatch(html, /Achats en plus|data-forecast-module="verification"/);
+const { trackPlannedCards, summarizeCardTracking } = require("../src/server/phase2/card-tracking.ts");
+const card = { title: "Sortie", grossCost: "20.00", context: {}, status: "PLANNED" };
+const tracked = trackPlannedCards("2026-10", "2026-10-15", [
+  { ...card, id: "incomplete", plannedDate: null },
+  { ...card, id: "ready", plannedDate: "2026-10-16" },
+  { ...card, id: "overdue", plannedDate: "2026-10-14" },
+  { ...card, id: "human", plannedDate: "2026-10-14", status: "DECLARED_REALIZED" },
+  { ...card, id: "bank", plannedDate: "2026-10-12", status: "DECLARED_REALIZED", observedMatch: { bankObserved: true } },
+], []);
+assert.deepEqual(tracked.map(card => card.lane), ["incomplete", "ready", "overdue", "human", "evidence"]);
+assert.deepEqual(summarizeCardTracking(tracked), { future: 2, overdue: 1, validated: 2, unpriced: 0, humanAmount: "20.00" });
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
 assert.equal(partial.economicPlan,null);
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Voir les ressources à renseigner"])
+for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Dépenses estimées"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
 assert.match(partialHtml,/Marge à confirmer/);

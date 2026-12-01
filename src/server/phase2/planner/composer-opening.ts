@@ -20,6 +20,7 @@ export async function readComposerOpening(deps: PlannerDependencies, householdId
     if (household !== householdId || targetMonth !== month) throw new TypeError("COMPOSER_OPENING_SCOPE_MISMATCH");
     return world;
   } };
-  return { model: await composerUiModel(openingDeps, householdId,
-    await readMonthComposer(openingDeps, householdId, month, drafts?.active?.semanticState ?? await initialDraft?.())), drafts };
+  const readModel = await readMonthComposer(openingDeps, householdId, month,
+    drafts?.active?.semanticState ?? await initialDraft?.());
+  return { model: await composerUiModel(openingDeps, householdId, readModel), drafts, readModel };
 }

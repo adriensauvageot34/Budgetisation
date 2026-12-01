@@ -40,6 +40,8 @@ import { canMoveForecastExpense, monthCashPath } from "@/server/phase2/forecast-
 import { total } from "@/server/phase2/forecast-budget-presentation";
 import { forecastModulation } from "./forecast-modulation";
 import { forecastAdjustableRemainder } from "@/server/phase2/forecast-adjustments";
+import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-tracking";
+import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
 
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const exactEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
@@ -79,9 +81,12 @@ function statisticalRow(part: StatisticalComponent): ForecastRow {
   };
 }
 
-export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, header, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], observedEntries = [], controlledCategories = [] }: {
+export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, header, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], draftCards, observedEntries = [], controlledCategories = [], predictionEvidence, calibration }: {
   controlledCategories?: readonly string[];
   planCards?: readonly ForecastPlanContext[];
+  draftCards?: readonly ForecastPlanContext[];
+  predictionEvidence?: MonthForecastSnapshot["predictionEvidence"];
+  calibration?: MonthForecastSnapshot["calibration"];
   initialFocus?: ForecastFocus; trialScope?: string; savingsProjects?: readonly ForecastSavingsProject[]; savingsPayments?: readonly ForecastSavingsPayment[];
   scenario: MonthScenario; reference: MonthForecastSnapshot["referencePlan"]; targetMonth: string;
   settings?: MonthDecisionSettings; memory?: readonly ForecastCheckpoint[]; applied?: ReactNode;
@@ -106,6 +111,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const decision = plan ? projectMonthDecision(plan, parseMonthDecisionSettings(rawSettings), targetMonth, today, plannedExpenses, memory) : null;
   const journey = presentBudgetJourney(scenario, reference, plannedExpenses);
   const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
+  const tracking = summarizeCardTracking(trackPlannedCards(targetMonth, today, plannedExpenses, draftCards ?? planCards));
+  const spending = estimatedMonthSpending(scenario, { referencePlan: reference, predictionEvidence, calibration }, plannedExpenses, today);
   const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
   const categories = (optional: boolean): ForecastRow[] => prediction && decision
     ? (optional ? prediction.optional : prediction.essential).map(category => {
@@ -301,8 +308,6 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const deadlines = certainOutflows.items.filter(item => item.state !== "OBSERVED")
     .filter(item => !current || !item.date || item.date >= today)
     .toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
-  const pendingCards = plannedExpenses.filter(card => card.needsRealityConfirmation);
-  const pendingFixed = certainOutflows.items.filter(item => item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION");
   const daily = adjustable(true);
   const right: ForecastModule[] = modulating ? [forecastModulation({
     daily: daily.some(row => row.key === "groceries") ? daily : [{ key: "groceries", label: "Courses alimentaires", available: null }, ...daily],
@@ -311,18 +316,6 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     savingsHref: !readOnly ? returnToForecast("/cagnottes?month=" + targetMonth, originFor("modulation-savings")) : undefined,
     purchaseHref: !readOnly ? composerHref : undefined,
   })] : [];
-  if (current && (pendingCards.length || pendingFixed.length)) {
-    right.push({ id: "verification", title: "À vérifier", icon: "events", variant: "attention", rows: [
-      { id: "pending", label: "Paiements et cartes à confirmer", value: String(pendingCards.length + pendingFixed.length),
-        note: "Prévisions déjà réservées selon les données disponibles",
-        detail: <><ForecastLines rows={pendingFixed.map(item => ({
-          id: item.key, label: item.label, value: forecastMoney(item.amount), note: day(item.date) + " · débit attendu",
-        }))} />
-          {pendingCards.length > 0 && <ForecastBreakdown rows={cardRows.filter(row => pendingCards.some(card => card.id === row.id))} useFocus />}
-        </> },
-    ] });
-  }
-
   const changes = decision?.change;
   const deviations = current && prediction ? [...prediction.essential, ...prediction.optional]
     .filter(category => category.usualAtThisPoint !== null && Number(category.observedEconomic) !== 0)
@@ -394,19 +387,12 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   right.push(deadlineModule);
 
   const missing = resources.filter(resource => resource.amount === null).map(resource => resource.label);
-  const urgentGoal = activeGoals.find(goal => goal.fundingDate?.startsWith(targetMonth + "-") && Number(goal.gap) > 0)
-    ?? activeGoals.find(goal => goal.fundingDate?.startsWith(targetMonth + "-") && goal.gap === null && goal.reserved > 0);
-  const nextAction = missing.length ? { id: "resources", label: "Voir les ressources à renseigner" }
-    : current && (pendingCards.length || pendingFixed.length) ? { id: "pending", label: "Vérifier les dépenses réservées" }
-    : urgentGoal ? { id: "savings", item: urgentGoal.id, label: "Vérifier le financement · " + urgentGoal.label }
-    : cardRows.length ? { id: "projects", label: "Comparer les achats et sorties prévus" }
-    : { id: "margin", label: "Tester un nouvel achat" };
   return <ForecastDashboard key={targetMonth + today} columns={[left, right]} initialFocus={initialFocus} trialScope={trialScope}
     datedEntries={moments.flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount),
       estimated: item.note === "Date estimée" }] : [])}
     fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)} plannedRow={readOnly ? undefined : applied ? "plan" : "planned"}
-    header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation}
-      cash={monthCashPath(scenario)} resources={missing} nextAction={nextAction}
+    header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
+      cash={monthCashPath(scenario)} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
       actions={header} />} />;
 }

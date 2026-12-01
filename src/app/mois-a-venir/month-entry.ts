@@ -21,6 +21,10 @@ export function composerCalendarHref(month: string) {
   return `/mois-a-venir/composer/calendrier?month=${month}`;
 }
 
+export function composerKanbanHref(month: string, simulation = false, archived = false) {
+  return `/mois-a-venir/composer?month=${month}&view=kanban${simulation ? "&simulation=juillet-2026" : archived ? "&point=archive" : ""}`;
+}
+
 export function composerBalanceHref(month: string) {
   return `/mois-a-venir/composer/bilan?month=${month}`;
 }

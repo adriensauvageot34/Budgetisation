@@ -203,7 +203,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
     economicEntries: rows.filter(r => r.date.slice(0, 7) <= endMonth),
     incompleteMobilityLegs: legs.filter(l => l.estimated_fuel_cost === null && l.travel_date.slice(0, 7) <= endMonth).map(l => ({ id: l.mobility_leg_id, date: l.travel_date, origin: l.origin_source_label, destination: l.destination_source_label })), mobilityLegs: mobility.filter(l => l.date.slice(0, 7) <= endMonth) },
     currentEconomicEntries: rows.filter(r => r.date.startsWith(targetMonth)), currentMobilityLegs: mobility.filter(l => l.date.startsWith(targetMonth)),
-    bankObservations: operations.map(o => ({ id: o.operation_id, date: o.date_bancaire, amount: String(o.montant),
+    bankObservations: operations.map(o => ({ id: o.operation_id, date: o.date_bancaire, amount: String(o.montant), sourceSystem: o.source_system,
       direction: o.flux === "Revenu" ? "IN" as const : o.flux === "Dépense" ? "OUT" as const : "TRANSFER" as const,
       merchant: o.marchand, merchantId: o.merchant_id, recurrenceSeriesId: o.recurrence_series_id,
       contractRef: o.reference_contrat, transferPeerId: o.transfert_associe_operation_id })),

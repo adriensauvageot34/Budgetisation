@@ -244,9 +244,15 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   const plannedCalendar = plannedCards.flatMap(item => item.date ? [{ ...item, date: item.date }] : []);
   return {
     movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCards, plannedCalendar,
-    receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending,
+    receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending, savings: "0.00",
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
+}
+
+export function withJulySavings(budget: ReturnType<typeof readJulyBudget>, savings: string) {
+  return { ...budget, savings,
+    final: range(key => new Big(budget.final[key]).minus(savings)),
+    afterMinimum: new Big(budget.afterMinimum).minus(savings).toFixed(2) };
 }
 
 export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"]) {
@@ -269,7 +275,7 @@ export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudge
       "work-adrien": categoryAmount("adrien-work-meals", "adrien-work-coffee"),
       "work-manon": categoryAmount("manon-work-meals"),
       leisure: categoryAmount("household-restaurants", "leisure"),
-      optional: difference(residual.total.central, residual.additional), savings: "0.00", projects: residual.additional, margin: budget.final.central },
+      optional: difference(residual.total.central, residual.additional), savings: budget.savings, projects: residual.additional, margin: budget.final.central },
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
     observed: budget.recordedExpenses,
     evidence: {

@@ -15,10 +15,13 @@ export function forecastPlanContexts(preview: PlanScenarioPreview, state: PlanSe
     const source = raw.get(context.contextOccurrenceId);
     if (!source || source.status !== "ACTIVE" || context.externalIntentId !== null || context.parentContextOccurrenceId) return [];
     const components = byRoot.get(context.contextOccurrenceId) ?? [];
-    if (!components.length && typeof source.fields.label !== "string") return [];
+    const fields = source.fields;
+    const physical = ["restaurant", "activity", "family-visit", "night-out", "short-stay"].includes(source.templateKey);
     return [{ id: context.contextOccurrenceId, label: typeof source.fields.label === "string" ? source.fields.label
-      : components[0]?.label ?? "Carte du Plan",
-      date: isForecastDate(source.fields.plannedDate) ? source.fields.plannedDate : null,
+      : components[0]?.label ?? "Carte à compléter",
+      date: isForecastDate(fields.plannedDate) ? fields.plannedDate : null,
+      endDate: isForecastDate(fields.endDate) ? fields.endDate : null,
+      missingPlace: physical && !fields.placeRef && !fields.establishmentRef && !fields.address && !fields.city && !fields.place,
       amount: components.length ? total(...components.map(component => component.evaluation.economicAmount)) : null }];
   });
 }
