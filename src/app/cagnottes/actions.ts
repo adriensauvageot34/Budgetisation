@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { withProductAuthentication } from "@/app/product-query";
-import { forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
+import { forecastWindowMonths, isWorkspaceMonth } from "@/app/mois-a-venir/month-entry";
 import { parseLocalDate } from "@/core/time";
 import { plannerDigest, plannerUuid } from "@/domain/phase2/planner/json";
 import { effectiveSavingsAllocations, parseSavingsCents, savingsBudgetKinds, savingsGoalProgress, savingsPriorities, savingsProjects, savingsStatuses, savingsTemplates, savingsTravelTopics, seasonalSavingsProject,
@@ -106,8 +106,17 @@ export async function saveSavingsGoal(form: FormData) {
       await updateGoal(owner, plannerUuid(id), Number(field(form, "revision")), values);
       return id;
     }
+    const savedAmount = field(form, "savedAmount"), savedMonth = field(form, "savedMonth");
+    const allocations: SavingsGoalAllocation[] = [];
+    if (savedAmount || savedMonth) {
+      if (!isWorkspaceMonth(savedMonth) || savedMonth > owner.currentMonth) throw new TypeError("month");
+      const saved = cents(savedAmount);
+      if (values.target_cents !== null && saved > values.target_cents) throw new TypeError("allocation");
+      values.target_cents ??= saved;
+      allocations.push({ id: randomUUID(), month: savedMonth, cents: saved, status: "saved", accounted: false });
+    }
     const { data, error } = await owner.client.from("phase2_savings_goals")
-      .insert({ ...values, household_id: owner.householdId }).select("goal_id").single();
+      .insert({ ...values, allocations, household_id: owner.householdId }).select("goal_id").single();
     if (error) throw error;
     return String(data.goal_id);
   });

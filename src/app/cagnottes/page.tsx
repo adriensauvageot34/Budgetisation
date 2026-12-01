@@ -158,7 +158,9 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       {forecastReturn}
       <details className={styles.newGoal}>
         <summary className={styles.primary}><Plus size={17} aria-hidden /> Nouvelle cagnotte</summary>
-        <GoalForm month={month} year={requestedSeason ?? year} />
+        <GoalForm month={month} year={requestedSeason ?? year}
+          savedMonths={[...new Set([today.slice(0, 7), ...linkableMonths, ...forecastWindowMonths])]
+            .filter(value => value <= today.slice(0, 7)).sort().reverse()} />
       </details>
     </header>
     {!initialProject && notification}
@@ -453,7 +455,7 @@ function GoalFields({ goal, month }: { goal?: SavingsGoal; month?: string }) {
       {goal.season && <input type="hidden" name="returnSeason" value={goal.season} />}</>}</>;
 }
 
-function GoalForm({ goal, month, year }: { goal?: SavingsGoal; month?: string; year: number }) {
+function GoalForm({ goal, month, year, savedMonths = [] }: { goal?: SavingsGoal; month?: string; year: number; savedMonths?: readonly string[] }) {
   return <form action={saveSavingsGoal} className={styles.form}>
     <GoalFields goal={goal} month={month} />
     <label>Nom de la cagnotte<input name="label" required maxLength={100} defaultValue={goal?.label} placeholder="Ex. cadeau de Noël pour…" /></label>
@@ -469,6 +471,15 @@ function GoalForm({ goal, month, year }: { goal?: SavingsGoal; month?: string; y
     <label>Priorité<select name="priority" defaultValue={goal?.priority ?? "normal"}>
       {Object.entries(savingsPriorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </select></label>
+    {!goal && savedMonths.length > 0 && <fieldset className={styles.form}>
+      <legend>Versement déjà effectué</legend>
+      <label>Mois du versement<select name="savedMonth" defaultValue="">
+        <option value="">Choisir un mois</option>
+        {savedMonths.map(value => <option key={value} value={value}>{monthLabel(value)}</option>)}
+      </select></label>
+      <label>Montant déjà sur le livret<input name="savedAmount" inputMode="decimal" /></label>
+      <p className={styles.footnote}>Si l’objectif est vide, le montant versé sert d’objectif initial.</p>
+    </fieldset>}
     <button className={styles.primary}>{goal ? "Enregistrer l’objectif" : "Créer la cagnotte"}</button>
   </form>;
 }
