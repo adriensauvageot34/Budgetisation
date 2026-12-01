@@ -6,6 +6,12 @@ import { getBootstrapContext } from "@/server/bootstrap/context";
 import type { BootstrapHousehold } from "@/server/bootstrap/types";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
+import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
+import { goalPostForCard } from "@/server/phase2/month-goals";
+import { forecastPlanContexts } from "@/server/phase2/forecast-plan-contexts";
+import { createPlanRepository } from "@/server/phase2/planner/repository";
+import { assertRevisionEvidence } from "@/server/phase2/planner/revision-evidence";
+import type { CompiledSemanticPlanV1 } from "@/domain/phase2/planner/compiler-contract";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { projectFixedForecastSchedule } from "@/server/phase2/month-scenario";
 import type { MonthSourceCache } from "@/server/phase2/month-source-cache";
@@ -17,7 +23,7 @@ import { commerceBadgeImages } from "@/ui/media/commerce-illustrations";
 import { composerCalendarArtwork } from "../../calendar-artwork";
 import { calendarMetadata } from "../../calendar-metadata";
 import { calendarDaySummary, calendarItemsOnDate, calendarRibbonWeeks, orderCalendarItems } from "../../calendar-presentation";
-import { projectFixedCalendarItem, type CalendarEntry, type CalendarItem } from "../../planned-expenses-projection";
+import { projectFixedCalendarItem, projectMonthCalendar, projectPlannedExpenseCards, type CalendarEntry, type CalendarItem } from "../../planned-expenses-projection";
 
 type Bootstrap = Awaited<ReturnType<typeof getBootstrapContext>>;
 type CalendarRead =
@@ -89,18 +95,41 @@ async function fixedForecastItems({ household, supabase, cache }: Extract<Calend
   // In the Composer timeline these months are forecasts, as viewed from the July pilot.
   const now = planningDate(timezone);
   const cutoff = month <= now.slice(0, 7) ? addDays(parseLocalDate(`${month}-01`), -1) : now;
-  const [forecast, { inputs }] = await Promise.all([
+  const [forecast, { inputs }, expenses, active] = await Promise.all([
     readPlanningMonthForecast(client, householdId, month, undefined, "reference", cache), readMonthInputs(supabase, householdId, month),
+    readPlannedExpenses(supabase, householdId, month),
+    month >= now.slice(0, 7) ? createPlanRepository(supabase).readActivePlan(householdId, month) : null,
   ]);
-  return projectFixedForecastSchedule(forecast, inputs, cutoff).map(charge => {
+  const fixed = projectFixedForecastSchedule(forecast, inputs, cutoff).map(charge => {
     const item = projectFixedCalendarItem(charge);
     const label = item.label;
     const key = /google one/iu.test(label) ? "google-one" : item.brandKey;
     const badge = key && commerceBadgeImages({ identityKey: key })[0]?.src;
     const family = item.group === "Maison" ? "home" : item.group === "Télécom" ? "telecom"
       : item.group === "Assurances" ? "insurance" : item.group === "Banque" ? "bank" : "professional-services";
-    return { ...item, composerStatus: "planned", artwork: { src: badge || `${categories}/${family}.webp`, kind: "badge" } };
+    return { ...item, composerStatus: "planned", artwork: { src: badge || `${categories}/${family}.webp`, kind: "badge" } } satisfies CalendarItem;
   });
+  const cards = projectMonthCalendar([], projectPlannedExpenseCards(expenses, now));
+  const revision = active?.activeRevision;
+  const roots = revision && (() => {
+    assertRevisionEvidence(revision);
+    const compiled = revision.compiledManifest as unknown as Pick<CompiledSemanticPlanV1, "contexts" | "components">;
+    return forecastPlanContexts({ compiled }, revision.semanticState).map(root => ({
+      ...calendarMetadata(root.label), key: "plan-context-" + root.id, label: root.label, fullLabel: root.label,
+      date: root.date, endDate: root.endDate ?? undefined, amount: root.amount, goalPost: root.goalPost,
+      planContextId: root.id, nature: "PLAN_MOMENT", dateCertainty: root.date ? "DECLARED" : "UNKNOWN",
+      composerStatus: root.date && root.date < now ? "pending" : "planned",
+      composerHref: "/mois-a-venir/composer?" + new URLSearchParams({ month, view: "edition", carte: root.id }),
+    } satisfies CalendarItem));
+  })();
+  return [...fixed, ...roots ?? [], ...[...cards.entries, ...cards.undated].flatMap(item => {
+    const card = item.expense;
+    if (!card) return [];
+    const pending = card.needsRealityConfirmation || card.status === "DECLARED_REALIZED";
+    return [{ ...item, goalPost: goalPostForCard(card), composerStatus: pending ? "pending" : "planned",
+      amount: card.context.project?.unpricedComponents?.length ? null : item.amount,
+      composerHref: "/mois-a-venir/composer?" + new URLSearchParams({ month, view: "edition", carte: card.id }) } satisfies CalendarItem];
+  })];
 }
 
 async function realizedItems(input: Extract<CalendarRead, { mode: "realized" }>, month: string) {

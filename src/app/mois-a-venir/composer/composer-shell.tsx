@@ -56,6 +56,9 @@ import { money } from "./display";
 import { finishComparison, type ComparisonSnapshot } from "./comparison";
 import { AtomicPopover } from "./atomic-popover";
 import { forecastExtraLabels, type ForecastExtra } from "@/domain/phase2/forecast-extra";
+import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
+import { MonthGoalBadge } from "../month-goal-display";
+import { forecastFocusHref } from "../forecast-links";
 import { stageForecastPurchase, stageLocalDecision, visualDraftModel, restaurantLocalRefusalMessage } from "./local-draft";
 import { ComposerPreviewScheduler, composerInteractionReuseEnabled, type PreviewStatus } from "./preview-scheduler";
 import { composerPreviewHttp } from "./preview-http";
@@ -1385,6 +1388,11 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
         retry={previewStatus === "FAILED" && !busy ? retryPreview : undefined} /></div>}
       <div className={styles.toolbar}>
         {returnHref && <a className={styles.secondary} href={returnHref}>Revenir à la fiche Prévisions</a>}
+        {!reconstruction && previewStatus === "FRESH" && Object.entries((hoverModel ?? model).goals ?? {}).flatMap(([key, goal]) =>
+          key !== "end" && goal?.target != null ? [<a key={key} href={forecastFocusHref(targetMonth, { row: key === "household-restaurants" ? "leisure" : key })}
+            className={styles.secondary} data-composer-goal={key} aria-label={monthGoalPosts[key as keyof typeof monthGoalPosts]}>
+            {monthGoalPosts[key as keyof typeof monthGoalPosts]} <MonthGoalBadge goal={goal} showProjected />
+          </a>] : [])}
         {offeredReport && <div className={styles.forecastExtra} data-forecast-report>
           <span><strong>{offeredReport.label}</strong> · Report proposé au {plannedDayLabel(offeredReport.date)} {offeredReport.date.slice(0, 4)}</span>
           {offeredReport.externalId ? <a className={styles.secondary}

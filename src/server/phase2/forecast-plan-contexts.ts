@@ -1,10 +1,16 @@
 import "server-only";
 import { isForecastDate } from "@/domain/phase2/forecast-trial";
-import type { PlanScenarioPreview } from "@/domain/phase2/planner/compiler-contract";
+import type { CompiledSemanticPlanV1 } from "@/domain/phase2/planner/compiler-contract";
 import type { PlanSemanticStateV1 } from "@/domain/phase2/planner/semantic-state";
 import { total } from "./forecast-budget-presentation";
+import type { MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 
-export function forecastPlanContexts(preview: PlanScenarioPreview, state: PlanSemanticStateV1) {
+export function plannedContextGoal(template: string, budgetDomain?: unknown): MonthGoalPost | undefined {
+  if (budgetDomain === "groceries") return "groceries";
+  if (["restaurant", "fast-food", "delivery", "activity", "night-out", "party"].includes(template)) return "leisure";
+}
+
+export function forecastPlanContexts(preview: { compiled: Pick<CompiledSemanticPlanV1, "contexts" | "components"> }, state: PlanSemanticStateV1) {
   const raw = new Map(state.contexts.map(context => [context.contextOccurrenceId, context]));
   const byRoot = Map.groupBy(preview.compiled.components.filter(component => component.contextOccurrenceId && component.externalEntryId === null), component => {
     let parent = raw.get(component.contextOccurrenceId!);
@@ -22,6 +28,7 @@ export function forecastPlanContexts(preview: PlanScenarioPreview, state: PlanSe
       date: isForecastDate(fields.plannedDate) ? fields.plannedDate : null,
       endDate: isForecastDate(fields.endDate) ? fields.endDate : null,
       missingPlace: physical && !fields.placeRef && !fields.establishmentRef && !fields.address && !fields.city && !fields.place,
+      goalPost: plannedContextGoal(source.templateKey, fields.budgetDomain),
       amount: components.length ? total(...components.map(component => component.evaluation.economicAmount)) : null }];
   });
 }

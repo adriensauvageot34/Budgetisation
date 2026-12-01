@@ -12,6 +12,9 @@ import { readSavingsGoalSummaries, readSavingsProjectPurchases } from "@/server/
 import type { BootstrapSession } from "@/server/bootstrap/auth";
 import type { BootstrapHousehold, BootstrapHouseholdRevision, BootstrapPerson } from "@/server/bootstrap/types";
 import { readSavingsMargin } from "@/server/phase2/savings-margin";
+import { readClosingGoal } from "@/server/phase2/read-month-goals";
+import { goalReading } from "@/server/phase2/month-goals";
+import { MonthGoalBadge } from "../mois-a-venir/month-goal-display";
 import { effectiveSavingsAllocations, savingsBudgetKinds, savingsEuros, savingsGoalProgress, savingsLivretUsed, savingsMoney, savingsPriorities, savingsProgressPercent, savingsProjects, savingsReconciledReservations, savingsStatuses, savingsTemplates, summarizeSavingsGoals,
   type SavingsGoal, type SavingsGoalAllocation, type SavingsStatus } from "@/domain/phase2/savings-goals";
 import { savingsDeadlineGap, savingsFundingDate, savingsFundingMonths } from "@/domain/phase2/savings-schedule";
@@ -105,8 +108,9 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
     ...(project ? { project } : {}), ...(goal ? { goal } : {}),
     ...(returnHref ? { retour: returnHref } : {}),
   })}`;
-  const assigned = goals.flatMap(effectiveSavingsAllocations).filter(row => row.month === month && !row.accounted)
-    .reduce((sum, row) => sum + row.cents, 0);
+  const monthEntries = goals.flatMap(effectiveSavingsAllocations).filter(row => row.month === month);
+  const assigned = monthEntries.filter(row => row.status === "planned" && !row.accounted).reduce((sum, row) => sum + row.cents, 0);
+  const saved = monthEntries.filter(row => row.status === "saved").reduce((sum, row) => sum + row.cents, 0);
   const notice = typeof params.notice === "string" && Object.hasOwn(notices, params.notice) ? notices[params.notice] : undefined;
   const notification = notice && <p className={styles.notice} data-error={params.notice !== "saved"} role="status">{notice}</p>;
   const hasNewTemplates = savingsTemplates.some(template => !goals.some(goal => goal.templateKey === template.key));
@@ -188,7 +192,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
           </form>}
         </div>
         {month ? <Suspense key={month} fallback={<p className={styles.muted}>Calcul de la marge du mois…</p>}>
-          <MonthBalance month={month} reserved={assigned} />
+          <MonthBalance month={month} reserved={assigned} saved={saved} />
         </Suspense> : <p className={styles.muted}>Aucun mois de prévision disponible.</p>}
       </section>}
       filters={<div className={styles.listBar}>
@@ -239,12 +243,15 @@ async function SavingsProjectGoals({ session, household, revision, people, cards
   })}</div>;
 }
 
-async function MonthBalance({ month, reserved }: { month: string; reserved: number }) {
-  const { cents: balance, limits } = await readSavingsMargin(month);
+async function MonthBalance({ month, reserved, saved }: { month: string; reserved: number; saved: number }) {
+  const [{ cents: balance, limits }, monthGoal] = await Promise.all([readSavingsMargin(month), readClosingGoal(month).catch(() => null)]);
+  const reading = goalReading("end", monthGoal, balance === null ? null : savingsEuros(balance));
   return <div className={styles.monthBalance}>
-    <p><span>Réservé dans ce mois</span><strong>{savingsMoney(reserved)}</strong></p>
+    <p><span>Versements réservés ce mois</span><strong>{savingsMoney(reserved)}</strong></p>
+    <p><span>Déjà mis de côté ce mois</span><strong>{savingsMoney(saved)}</strong></p>
     <p data-negative={balance !== null && balance < 0}><span>Après dépenses et réservations</span>
       <strong>{balance === null ? "Marge à confirmer" : savingsMoney(balance)}</strong></p>
+    {reading.target !== null && <p><span>Minimum à garder en fin de mois</span><MonthGoalBadge goal={reading} /></p>}
     {!!limits.length && <details className={styles.marginLimits}><summary>Ce qui reste à confirmer</summary>
       <p>{limits.join(" · ")}</p></details>}
     {balance !== null && balance < 0 && <details className={styles.marginLimits}><summary>Voir les reports possibles</summary>

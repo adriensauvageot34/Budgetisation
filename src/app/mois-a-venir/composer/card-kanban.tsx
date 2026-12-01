@@ -3,6 +3,8 @@ import { CalendarCheck2, CalendarClock, CalendarDays, CalendarX2, CircleCheckBig
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { cardLanes, type CardLane, type TrackedCard } from "@/server/phase2/card-tracking";
 import { forecastMoney } from "../forecast-budget";
+import { monthGoalPosts, type MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
+import { forecastFocusHref } from "../forecast-links";
 import { composerBalanceHref, composerCalendarHref, monthPlanningHref, novemberForecastSimulationHref } from "../month-entry";
 import { isArchivedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { monthLabel, plannedDayLabel } from "./display";
@@ -18,7 +20,9 @@ const lanes = {
   lost: { label: "Perdues", icon: CalendarX2, hint: "Annulées ou non réalisées" },
 } satisfies Record<CardLane, { label: string; icon: typeof CalendarDays; hint: string }>;
 
-export function CardKanban({ month, cutoff, cards, simulation }: { month: string; cutoff: string; cards: readonly TrackedCard[]; simulation?: boolean }) {
+export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: { month: string; cutoff: string; cards: readonly TrackedCard[]; simulation?: boolean;
+  targets?: Partial<Record<MonthGoalPost, string>>;
+}) {
   const grouped = Map.groupBy(cards, card => card.lane);
   const forecast = month === JULY_COMPOSER_MONTH ? JULY_V2_HREF : simulation ? novemberForecastSimulationHref : monthPlanningHref(month, "previsions");
   return <section className={styles.board} data-card-kanban aria-labelledby="card-kanban-title">
@@ -55,7 +59,13 @@ export function CardKanban({ month, cutoff, cards, simulation }: { month: string
                 {(card.proof || (card.lane === "incomplete" || card.lane === "overdue") && card.missing.length > 0) &&
                   <span className={styles.tags}>{card.proof ? <span>{card.proof}</span> : card.missing.map(field => <span key={field}>{field} à préciser</span>)}</span>}
               </>;
-              return <li key={card.id}>{card.href ? <Link href={card.href} prefetch={false}>{content}</Link> : <div>{content}</div>}</li>;
+              const goal = card.goalPost;
+              return <li key={card.id}>{card.href ? <Link href={card.href} prefetch={false}>{content}</Link> : <div>{content}</div>}
+                {goal && targets[goal] != null && card.lane !== "lost" && <Link className={styles.goalLink} data-card-goal={goal}
+                  href={forecastFocusHref(month, { row: goal }, simulation)} prefetch={false}>
+                  {monthGoalPosts[goal]} · objectif {forecastMoney(targets[goal])}
+                </Link>}
+              </li>;
             })}
           </ul> : <p className={styles.empty}>Aucune carte</p>}
         </section>;

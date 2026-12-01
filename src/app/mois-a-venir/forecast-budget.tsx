@@ -11,8 +11,10 @@ import { ForecastRoom } from "./forecast-room";
 import { previewForecastExtra } from "./forecast-extra-action";
 import type { CardTrackingSummary } from "@/server/phase2/card-tracking";
 import type { ForecastRange } from "@/server/phase2/month-forecast";
+import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import { composerKanbanHref } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
+import { MonthGoalEditor, MonthGoalOuting } from "./month-goal-controls";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const forecastMoney = (amount: string | number | null) => amount === null ? "À confirmer" : euros.format(Number(amount));
@@ -35,16 +37,28 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
   margin: { label: "Tester un nouvel achat", icon: "overview" },
 };
 
+type GoalScope = { month: string; report: MonthGoalReport; mode: "edit" | "trial" | "read"; composerHref?: string };
+
 export function budgetModules(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>,
-  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}): ForecastModule[] {
+  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope): ForecastModule[] {
   const steps = forecastBudgetReading(journey.amounts);
   const specific = steps.some(step => step.id === "leisure");
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
+    const goal = id === "groceries" || id === "tobacco-vape" || id === "leisure" ? goals?.report[id] : undefined;
+    const showGoal = goals && goal && (goals.mode !== "read" || goal.target !== null);
+    const end = goals?.report.end;
     return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
-      note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], detail: details[id] };
+      note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
+      detail: showGoal ? <>
+        <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
+          actionRow={modulating ? id === "leisure" ? "modulation-activities" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />
+        {id === "leisure" && end && goals.mode === "edit" && <MonthGoalOuting leisure={goal} end={end}
+          composerHref={goals.composerHref} savings={journey.amounts.savings} />}
+        {details[id]}
+      </> : details[id] };
   }
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
@@ -62,12 +76,13 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement, goals }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
   resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
   laterSpending?: string | null;
   current: boolean; simulation?: boolean; archived?: boolean;
   bankMovement?: { net: string; transfers: string };
+  goals?: GoalScope;
   warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
@@ -77,6 +92,10 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd} bankMovement={bankMovement}
       resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
+      goal={goals?.report.end}
+      goalEditable={goals?.mode === "edit"}
+      goalEditor={goals?.report.end && (goals.mode !== "read" || goals.report.end.target !== null) && <MonthGoalEditor month={month}
+        label="Objectif de fin de mois" reading={goals.report.end} mode={goals.mode} compact />}
       restaurant={decision.restaurantEstimate} action={{ id: "margin", label: "Tester un montant" }}
       overview={<>
         <Link className={styles.snapshotCounters} data-forecast-card-counts href={composerKanbanHref(month, simulation && month === "2026-11", archived)} prefetch={false}>

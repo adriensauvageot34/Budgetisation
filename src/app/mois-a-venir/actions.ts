@@ -31,6 +31,7 @@ import { projectMonthDecision } from "@/server/phase2/month-decision-projection"
 import { parseBenefitProvider, benefitResourceKey, type BenefitProvider, type MonthlyBenefitWalletInputs } from "@/domain/phase2/benefit-wallets";
 import { parseSavingsMetadata } from "@/domain/phase2/savings-allocations";
 import { makeMonthChoiceUndo, restoreMonthChoiceUndo } from "@/server/phase2/month-choice-undo";
+import { planGoalFacts, projectGoalTrialFromScenario } from "@/server/phase2/month-goals";
 
 const field = (form: FormData, key: string): string => String(form.get(key) ?? "").trim();
 const optionalMoney = (form: FormData, key: string): string | null => field(form, key) || null;
@@ -275,7 +276,9 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
         const before = receiving.evaluate();
         const after = receiving.evaluate(receiving.inputs, [...receiving.expenses, ...shifted]);
         await receiving.assertCurrent();
-        next = { ...next, before: margin(before), after: margin(after) };
+        const remaining = margin(after);
+        next = { ...next, before: margin(before), after: remaining, goalGap: remaining === null || receiving.inputs.decision?.goal == null
+          ? null : total(remaining, "-" + receiving.inputs.decision.goal) };
       } catch (error) {
         if (!(error instanceof TypeError) && !(error instanceof Error && error.message === "FORECAST_TARGET_MONTH_NOT_FUTURE")) throw error;
         // The moved amount remains known when the other month's estimate cannot be derived.
@@ -283,7 +286,11 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
     }
     const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
     const amounts = presentBudgetJourney(variant.scenario, official.forecast.referencePlan).amounts;
-    return { ok: true, before: margin(initial), after: afterForecastAddition(margin(variant), edits),
+    const after = afterForecastAddition(margin(variant), edits);
+    const goals = projectGoalTrialFromScenario(targetMonth, variant.scenario, official.inputs.decision, official.forecast.referencePlan,
+      expenses, ctx.asOf, official.forecast.predictionEvidence?.currentEconomicEntries ?? [], official.ownership.categoryKeys, after,
+      variant.preview ? planGoalFacts(variant.preview) : undefined);
+    return { ok: true, before: margin(initial), after, goals,
       budgetAfter: forecastBudgetReading(variant.economicKnown ? amounts : { ...amounts, resources: null }, edits),
       rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
       cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits), next };

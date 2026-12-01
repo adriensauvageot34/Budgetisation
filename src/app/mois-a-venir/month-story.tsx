@@ -1,4 +1,5 @@
 import type { ForecastPlanContext } from "@/server/phase2/forecast-plan-contexts";
+import { projectForecastGoals, type PlanGoalFacts } from "@/server/phase2/month-goals";
 import { savingsGoalRef } from "@/domain/phase2/savings-goals";
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastSavingsPayment } from "@/server/phase2/savings-goals";
@@ -81,7 +82,8 @@ function statisticalRow(part: StatisticalComponent): ForecastRow {
   };
 }
 
-export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, header, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], draftCards, observedEntries = [], controlledCategories = [], predictionEvidence, calibration }: {
+export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, header, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], draftCards, observedEntries = [], controlledCategories = [], predictionEvidence, calibration, goalPlan }: {
+  goalPlan?: PlanGoalFacts;
   controlledCategories?: readonly string[];
   planCards?: readonly ForecastPlanContext[];
   draftCards?: readonly ForecastPlanContext[];
@@ -112,6 +114,14 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const journey = presentBudgetJourney(scenario, reference, plannedExpenses);
   const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
   const tracking = summarizeCardTracking(trackPlannedCards(targetMonth, today, plannedExpenses, draftCards ?? planCards));
+  const monthGoals = { month: targetMonth, report: projectForecastGoals({
+    month: targetMonth, settings: rawSettings, prediction, reference, cards: plannedExpenses,
+    observed: observedEntries.filter(row => row.date.startsWith(targetMonth) && row.date <= today),
+    margin: journey.amounts.margin, partial: !!prediction?.currentImportsMissing || tracking.unpriced > 0,
+    controlled: controlledCategories, history: predictionEvidence?.history.economicEntries,
+    completeMonths: predictionEvidence?.completeMonths,
+    goalPlan,
+  }), mode: !readOnly ? "edit" as const : simulation ? "trial" as const : "read" as const, composerHref };
   const spending = estimatedMonthSpending(scenario, { referencePlan: reference, predictionEvidence, calibration }, plannedExpenses, today);
   const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
   const categories = (optional: boolean): ForecastRow[] => prediction && decision
@@ -303,7 +313,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       </> : !readOnly ? <MonthControlLink section="update">Compléter les ressources</MonthControlLink>
         : <p>Les montants manquants sont indiqués à l’étape « Ressources du mois ».</p>}
     </>,
-  }, modulating);
+  }, modulating, undefined, monthGoals);
 
   const deadlines = certainOutflows.items.filter(item => item.state !== "OBSERVED")
     .filter(item => !current || !item.date || item.date >= today)
@@ -394,5 +404,5 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
       cash={monthCashPath(scenario)} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
-      actions={header} />} />;
+      actions={header} goals={monthGoals} />} />;
 }

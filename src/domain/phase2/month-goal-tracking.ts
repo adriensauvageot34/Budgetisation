@@ -1,0 +1,36 @@
+export const monthGoalPosts = {
+  groceries: "Courses alimentaires",
+  "tobacco-vape": "Tabac et vape",
+  leisure: "Sorties, restos et loisirs",
+  "household-restaurants": "Restaurants et livraisons",
+} as const;
+
+export type MonthGoalPost = keyof typeof monthGoalPosts;
+export type MonthGoalKey = MonthGoalPost | "end";
+
+export const isMonthGoalKey = (key: string): key is MonthGoalKey => key === "end" || Object.hasOwn(monthGoalPosts, key);
+
+export type MonthGoalReading = {
+  key: MonthGoalKey;
+  target: string | null;
+  projected: string | null;
+  /** Positive means room under a spending target or above the closing floor. */
+  headroom: string | null;
+  observed?: string;
+  confirmedByUser?: string;
+  planned?: string;
+  reserved?: string;
+  estimated?: string;
+  remainingAllowance?: string | null;
+  comparable?: { low: string; central: string; high: string };
+  contributors?: readonly { label: string; amount: string }[];
+  partial?: boolean;
+  actual?: boolean;
+};
+
+export type MonthGoalReport = Partial<Record<MonthGoalKey, MonthGoalReading>>;
+
+export type MonthGoalTrial = {
+  end: MonthGoalReading;
+  leisure: MonthGoalReading;
+};

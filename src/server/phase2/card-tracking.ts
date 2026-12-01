@@ -7,6 +7,9 @@ import type { ForecastPlanContext } from "./forecast-plan-contexts";
 import type { RealizedBoard } from "./planner/realized-month";
 import { total } from "./forecast-budget-presentation";
 import { detailedRealizedCards } from "@/app/mois-a-venir/composer/realized-card-view";
+import { goalPostForCard, matchesLeisureSubcategory } from "./month-goals";
+import { RESTAURANT_SUBCATEGORIES, TOBACCO_SUBCATEGORIES } from "./month-reference";
+import type { MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 
 export const cardLanes = ["incomplete", "ready", "overdue", "human", "evidence", "lost"] as const;
 export type CardLane = typeof cardLanes[number];
@@ -14,7 +17,7 @@ type Missing = "Date" | "Lieu" | "Prix";
 type Proof = "Banque" | "GPS" | "Achat rapproché";
 export type TrackedCard = Readonly<{
   id: string; label: string; date: string | null; amount: string | null; lane: CardLane;
-  missing: readonly Missing[]; proof?: Proof; href?: string;
+  missing: readonly Missing[]; proof?: Proof; href?: string; goalPost?: MonthGoalPost;
 }>;
 
 const lost = (status?: string) => /^(?:annul[ée]e?|non r[ée]alis[ée]e?|perdue?|cancelled)$/iu.test(status ?? "");
@@ -36,14 +39,14 @@ export function trackPlannedCards(month: string, cutoff: string, expenses: reado
   return [
     ...expenses.map(card => {
       const { startDate, endDate } = getPlannedExpenseDateRange(card);
-      return tracked({ id: card.id, label: card.title, date: startDate, amount: card.grossCost, href: base + encodeURIComponent(card.id),
+      return tracked({ id: card.id, label: card.title, date: startDate, amount: card.grossCost, href: base + encodeURIComponent(card.id), goalPost: goalPostForCard(card),
         proof: card.observedMatch ? card.observedMatch.bankObserved ? "Banque" : "Achat rapproché" : undefined }, cutoff,
       { endDate, human: card.status === "DECLARED_REALIZED", missingPrice: !!card.context.project?.unpricedComponents?.length,
         missingPlace: (card.context.purchaseMode === "IN_STORE" || ["visit_trip", "night_out", "activity"].includes(card.familyKey))
           && !card.context.place && !card.context.route?.stops.length && !card.context.housePartyPlaceMode
           && !Object.keys(card.context.childLocalPlaceRefs ?? {}).length });
     }),
-    ...roots.map(root => tracked({ id: root.id, label: root.label, date: root.date, amount: root.amount,
+    ...roots.map(root => tracked({ id: root.id, label: root.label, date: root.date, amount: root.amount, goalPost: root.goalPost,
       href: base + encodeURIComponent(root.id) }, cutoff, { missingPlace: root.missingPlace, endDate: root.endDate })),
   ];
 }
@@ -65,8 +68,14 @@ export function trackRealizedCards(board: RealizedBoard, cutoff: string, roots: 
     const proof: Proof | undefined = bank ? "Banque" : gps ? "GPS" : undefined;
     const date = card.date ?? expense.map(payment => payment.activityDate ?? payment.date).sort()[0] ?? null;
     const amount = expense.length ? total(...expense.map(payment => payment.amount.replace(/^-/u, ""))) : null;
+    const goalPosts = new Set(expense.map(payment => {
+      const label = payment.category ?? "";
+      if (label === "Courses alimentaires") return "groceries";
+      if (TOBACCO_SUBCATEGORIES.some(item => item === label)) return "tobacco-vape";
+      if (RESTAURANT_SUBCATEGORIES.some(item => item === label) || matchesLeisureSubcategory(label)) return "leisure";
+    }));
     return [tracked({ id: card.id, label: card.label, date: isForecastDate(date) ? date : null, amount,
-      proof, href: base + "&carte=" + encodeURIComponent(card.id) }, cutoff, {
+      proof, href: base + "&carte=" + encodeURIComponent(card.id), goalPost: goalPosts.size === 1 ? [...goalPosts][0] : undefined }, cutoff, {
       cancelled: lost(card.eventStatus), endDate: card.endDate,
       human: isPast && card.eventStatus === "Confirmé",
       missingPlace: card.section === "events" && !card.places?.length && !card.carTrip,

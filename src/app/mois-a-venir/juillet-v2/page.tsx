@@ -13,6 +13,9 @@ import { difference, essentialStageKeys, total, type BudgetJourney, type Forecas
 import { plannerComposerEnabled } from "@/server/phase2/planner/cutover";
 import { julyEvidence, julyForecastCash, presentJulyBudgetJourney, type readJulyBudget } from "@/server/phase2/planner/july-budget";
 import { readJulyPlanning } from "@/server/phase2/planner/read-july-planning";
+import { projectJulyGoalReadings } from "@/server/phase2/month-goals";
+import { readMonthGoalSettings } from "@/server/phase2/read-month-goals";
+import { defaultMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { summarizeCardTracking } from "@/server/phase2/card-tracking";
 import { savingsEuros, type SavingsMonthEntry } from "@/domain/phase2/savings-goals";
 import { monthLabel } from "../composer/display";
@@ -42,11 +45,17 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const params = await searchParams ?? {};
   const basis = params.base === "estimation" ? "estimate" : "realized";
   const initialFocus = readForecastFocus(params);
-  const planning = observed ? await withProductAuthentication(() => readJulyPlanning(context, session.supabase, [], [], basis)) : null;
+  const [planning, storedGoals] = await Promise.all([
+    observed ? withProductAuthentication(() => readJulyPlanning(context, session.supabase, [], [], basis)) : null,
+    readMonthGoalSettings(session.supabase, context.household.householdId, JULY_COMPOSER_MONTH),
+  ]);
   const { board, pilot, budget, savingsEntries = [], bankSpending = null, trackedCards = [] } = planning ?? {};
   const tracking = summarizeCardTracking(trackedCards);
   const journey = budget && presentJulyBudgetJourney(budget);
   const actual = budget?.basis === "realized";
+  const goals = journey ? { month: JULY_COMPOSER_MONTH, mode: actual ? "read" as const : "trial" as const,
+    report: projectJulyGoalReadings(journey, actual || storedGoals.updatedAt !== null && storedGoals.updatedAt.slice(0, 10) <= JULY_PILOT_DATE
+      ? storedGoals.settings : defaultMonthDecisionSettings(), actual, july?.financeStatus !== "complete" || !actual && tracking.unpriced > 0) } : undefined;
 
   return <div className={material.page + " " + styles.workspace}>
     <h1 className="sr-only">Prévisions · Juillet 2026</h1>
@@ -60,10 +69,10 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
     </AppToolbarContent>
     {budget && board && pilot && journey ? <ForecastDashboard key={budget.basis} trialAction={actual ? undefined : previewJulyMoves} initialFocus={initialFocus}
       trialScope={actual ? undefined : plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
-      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled)}
+      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, tracking.unpriced)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} tracking={tracking} spending={budget.totalExpenses} bankSpending={bankSpending}
-        bankMovement={budget.movement ?? undefined} laterSpending={actual ? difference(budget.totalExpenses.central, budget.recordedExpenses) : undefined}
+        bankMovement={budget.movement ?? undefined} laterSpending={actual ? difference(budget.totalExpenses.central, budget.recordedExpenses) : undefined} goals={goals}
         actions={<div className={styles.controls}>
           {july?.financeStatus === "complete" && <Link href={actual ? JULY_V2_HREF + "?base=estimation" : JULY_V2_HREF} className={styles.headerLink} prefetch={false}>
             {actual ? "Rejouer les estimations" : "Revoir les montants réels"}</Link>}
@@ -99,7 +108,7 @@ function julyDates(budget: JulyBudget) {
 }
 
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, savingsEntries: readonly SavingsMonthEntry[],
-  composerEnabled: boolean): [ForecastModule[], ForecastModule[]] {
+  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5]): [ForecastModule[], ForecastModule[]] {
   const actual = budget.basis === "realized";
   const originFor = (row: string, item?: string) => forecastFocusHref(JULY_COMPOSER_MONTH, { row, item }) + (actual ? "" : "&base=estimation");
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
@@ -205,7 +214,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
       <ForecastBreakdown useFocus rows={otherCards} />
       {!actual && composerEnabled && <Link href={JULY_COMPOSER_EDIT_HREF}>Ajuster dans Composer</Link>}
     </>,
-  }, true, actual ? { projects: "Autres achats après le 15" } : undefined);
+  }, true, actual ? { projects: "Autres achats après le 15" } : undefined, goals);
 
   const variations = budget.rows.flatMap(row => {
     const reference = row.habitualRange;

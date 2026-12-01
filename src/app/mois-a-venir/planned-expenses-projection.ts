@@ -5,6 +5,7 @@ import { needsRealityConfirmation } from "@/domain/phase2/planned-mutations";
 import { calendarMetadata, type CalendarMetadata } from "./calendar-metadata";
 import { getPlannedExpenseDateRange, getPlannedExpenseCalendarLabel } from "@/domain/phase2/planned-dates";
 import type { PlannedObservationMatch } from "@/server/phase2/planned-observation-reconciliation";
+import type { MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 
 export type PlannedExpenseCard = Pick<PlannedExpense, "id" | "familyKey" | "subtypeKey" | "title" | "plannedDate" | "status" | "costItems" | "context" | "updatedAt" | "targetMonth"> & {
   grossCost: string; needsRealityConfirmation: boolean;
@@ -18,6 +19,7 @@ export type CalendarItem = Readonly<{ key: string; label: string; amount: string
   nature: "CERTAIN_OUTFLOW" | "PLANNED_EXPENSE" | "DECLARED_REALIZED" | "PLAN_MOMENT";
   fixedState?: CalendarOutflow["state"];
   planContextId?: string;
+  goalPost?: MonthGoalPost;
   endDate?: string;
   composerStatus?: "confirmed" | "pending" | "planned" | "observed";
   composerHref?: string;

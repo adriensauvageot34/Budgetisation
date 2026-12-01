@@ -10,6 +10,7 @@ const behavioral = (label: string, occurrence = false): CategoryDecisionCapabili
 export const MONTH_CATEGORY_CAPABILITIES: Readonly<Record<string, CategoryDecisionCapabilities>> = {
   groceries: behavioral("Courses"), "tobacco-vape": behavioral("Tabac & vape"),
   "household-restaurants": behavioral("Restaurants du foyer", true),
+  leisure: { label: "Sorties, restos et loisirs", role: "BEHAVIORAL", targetAllowed: true, adjustability: "FIXED", strategies: [] },
   "adrien-work-meals": behavioral("Repas travail · Adrien"), "manon-work-meals": behavioral("Repas travail · Manon"),
   "adrien-work-coffee": behavioral("Café travail · Adrien"),
   "manon-work-mobility": { label: "Trajets travail · Manon", role: "CONSTRAINED", targetAllowed: true, adjustability: "FIXED", strategies: [] },

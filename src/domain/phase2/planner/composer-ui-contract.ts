@@ -102,6 +102,7 @@ export type ComposerUiModel = Omit<MonthComposerReadModel, "preview"> & Readonly
   controlEditors: readonly Readonly<{ targetRef: string; fields: readonly ComposerField[] }>[];
   sectionLabels: Readonly<Record<string, string>>;
   presentation: ComposerPresentation;
+  goals?: import("../month-goal-tracking").MonthGoalReport;
 }>;
 /** A committed revision is evidence of Apply even when the subsequent World read fails. */
 export type ComposerApplyReceipt = Readonly<{

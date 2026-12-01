@@ -1,4 +1,5 @@
 import { readForecastReturn } from "../../forecast-links";
+import { readMonthGoalSettings } from "@/server/phase2/read-month-goals";
 import { isForecastDate } from "@/domain/phase2/forecast-trial";
 import Link from "next/link";
 import Image from "next/image";
@@ -32,7 +33,7 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
   if (params.month !== month) redirect(composerCalendarHref(month));
   const imported = isImportedRealizedMonth(month);
   const mode = month === JULY_COMPOSER_MONTH ? "pilot" : !imported && forecastWindowMonths.includes(month) ? "forecast" : "realized";
-  const calendar = await withProductAuthentication(async () => {
+  const calendarRead = withProductAuthentication(async () => {
     if (mode === "forecast") {
       // Published forecasts already use their own snapshot. Bootstrap the cache
       // scope only if this calendar has to resolve a forecast from live sources.
@@ -46,6 +47,7 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
     if (mode === "pilot") return readComposerCalendar({ mode, context, supabase: session.supabase }, month);
     return readComposerCalendar({ mode, context, cache: createMonthSourceCache(session.supabase, context, month) }, month);
   });
+  const [calendar, goals] = await Promise.all([calendarRead, readMonthGoalSettings(session.supabase, household.householdId, month).catch(() => undefined)]);
   const button = styles.reconstructionLink;
   const returnHref = readForecastReturn(params.retour);
   const proposedDate = returnHref && isForecastDate(params["date-proposee"]) ? params["date-proposee"] : undefined;
@@ -67,7 +69,7 @@ export default async function ComposerCalendarPage({ searchParams }: { searchPar
         {(mode !== "realized" || imported) && <Link className={button} href={mode === "pilot" ? JULY_V2_HREF : monthPlanningHref(month, imported ? "previsions" : undefined)}>Prévisions</Link>}
       </nav>
     </AppToolbarContent>
-    <ComposerCalendar key={month} calendar={calendar} month={month} today={mode === "pilot" ? JULY_PILOT_DATE : now}
+    <ComposerCalendar key={month} calendar={calendar} month={month} today={mode === "pilot" ? JULY_PILOT_DATE : now} targets={goals?.settings.categoryTargets}
       initialDay={isForecastDate(params.jour) ? params.jour : undefined}
       initialItem={typeof params.carte === "string" ? params.carte : undefined} proposedDate={proposedDate} />
   </div>;

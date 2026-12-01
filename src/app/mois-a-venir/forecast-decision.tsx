@@ -5,6 +5,8 @@ import { AlertCircle, ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, Che
 import type { ForecastBudgetRange, ForecastBudgetWindow, ForecastCashPath, ForecastEdits, ForecastMove, ForecastTrialResult } from "@/domain/phase2/forecast-trial";
 import { hasForecastEdits, isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { plannerDigest } from "@/domain/phase2/planner/json";
+import type { MonthGoalReading } from "@/domain/phase2/month-goal-tracking";
+import { MonthGoalBadge } from "./month-goal-display";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastTrialAction = (moves: readonly ForecastMove[], edits?: ForecastEdits) => Promise<ForecastTrialResult>;
@@ -46,7 +48,7 @@ export const forecastDateLabel = labelDate;
 
 function forecastTrialBasis(result: SuccessfulTrial) {
   return plannerDigest({ before: result.before, after: result.after, next: result.next,
-    range: result.rangeAfter ?? null, remaining: result.remainingAfter ?? null,
+    range: result.rangeAfter ?? null, remaining: result.remainingAfter ?? null, goals: result.goals ?? null,
     opening: result.cashBefore.opening, points: result.cashBefore.points, missing: result.cashBefore.missing });
 }
 
@@ -140,8 +142,8 @@ function OutcomeRange({ value, range }: { value: string; range: ForecastBudgetRa
   </figure>;
 }
 
-export function ForecastHeaderPopover({ label, value, children, outcome = false, risk = false }: {
-  label: string; value?: string; children: ReactNode; outcome?: boolean; risk?: boolean;
+export function ForecastHeaderPopover({ label, value, children, outcome = false, risk = false, caption }: {
+  label: string; value?: string; children: ReactNode; outcome?: boolean; risk?: boolean; caption?: string;
 }) {
   return <details name="forecast-header" className={styles.snapshotItem} data-snapshot-outcome={outcome || undefined} data-snapshot-risk={risk || undefined}
     onBlur={event => {
@@ -151,18 +153,20 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
       event.currentTarget.open = false;
       event.currentTarget.querySelector("summary")?.focus();
     }}>
-    <summary data-forecast-outcome={outcome || undefined}><span>{label}</span>{value && <strong aria-live={outcome ? "polite" : undefined}>{value}</strong>}<ChevronDown size={12} aria-hidden /></summary>
+    <summary data-forecast-outcome={outcome || undefined}><span>{label}</span>{value && <strong aria-live={outcome ? "polite" : undefined}>{value}</strong>}{caption && <small>{caption}</small>}<ChevronDown size={12} aria-hidden /></summary>
     <div className={styles.snapshotPopover} onClick={event => {
-      if ((event.target as Element).closest("a, button")) event.currentTarget.parentElement?.removeAttribute("open");
+      const target = event.target as Element;
+      if (target.closest("a, button") && !target.closest("[data-month-goal-editor]")) event.currentTarget.parentElement?.removeAttribute("open");
     }}>{children}</div>
   </details>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, resourceNames, unpriced, reserved, restaurant, action }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, resourceNames, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
   simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
   bankMovement?: { net: string; transfers: string };
+  goal?: MonthGoalReading; goalEditor?: ReactNode; goalEditable?: boolean;
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
   const trial = useContext(TrialContext);
@@ -201,14 +205,20 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
       </ForecastHeaderPopover>}
       {overview}
       <ForecastHeaderPopover label={bankMovement ? "Budget après épargne" : (result ? "Essai au " : simulation ? "Fin simulée · " : "Fin de mois · ") + labelDate(last)}
-        value={bankMovement && value !== null ? signedEuros.format(Number(value)) : balanceText(value)} outcome risk={shortfall}>
+        value={bankMovement && value !== null ? signedEuros.format(Number(value)) : balanceText(value)} outcome risk={shortfall}
+        caption={goal?.target != null ? "Objectif " + euros.format(Number(goal.target)) : goalEditable ? "Fixer un objectif" : undefined}>
         {bankMovement && <p>Recettes de juillet moins dépenses réelles et épargne affectée. Le solde bancaire dépend aussi du montant déjà présent sur le compte.</p>}
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
         {value === null && <p>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</p>}
+        {goal?.target != null && <MonthGoalBadge goal={result?.goals?.end?.target === goal.target ? result.goals.end : goal} />}
         {result && <><p>Avant l’essai · <b>{balanceText(result.before)}</b></p>
           {result.next && <p>{money(result.next.moved)} déplacés en {monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))}</p>}
+          {result.next?.goalGap != null && <small>{Number(result.next.goalGap) < 0
+            ? money(result.next.goalGap) + " à retrouver pour l’objectif du mois d’arrivée"
+            : money(result.next.goalGap) + " au-delà du minimum du mois d’arrivée"}</small>}
           <button type="button" onClick={trial.reset}>Revenir au programme actuel</button>
         </>}
+        {goalEditor}
       </ForecastHeaderPopover>
     </div>;
   }
@@ -291,7 +301,11 @@ export function ForecastDateTrial({ id, label, month, cutoff, date, composerHref
         {euros.format(Number(trial.result.cashAfter.lowest.amount))} le {labelDate(trial.result.cashAfter.lowest.date)}</b></span>}
       {trial.result.next && <span>{monthFormat.format(new Date(trial.result.next.month + "-01T12:00:00Z"))} <b>
         {trial.result.next.after === null ? money(trial.result.next.moved) + " déplacés · marge à confirmer"
-          : balanceText(trial.result.next.after)}</b></span>}
+          : balanceText(trial.result.next.after)}</b>
+        {trial.result.next.goalGap != null && <small>{Number(trial.result.next.goalGap) < 0
+          ? money(trial.result.next.goalGap) + " à retrouver pour l’objectif"
+          : money(trial.result.next.goalGap) + " au-delà du minimum prévu"}</small>}
+      </span>}
     </div>}
     {trial.refreshed && moved && <small role="status">Le programme a changé depuis ton retour. La comparaison a été recalculée.</small>}
     {trial.error && <small role="alert">{trial.error}</small>}
