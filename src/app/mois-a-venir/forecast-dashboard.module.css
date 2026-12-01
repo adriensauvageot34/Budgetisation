@@ -419,6 +419,30 @@ button.budgetRow:hover { background: #f2e6f9; }
 .module[data-forecast-module="funding"] .line[data-budget-step="savings"][data-row-open] { background: #ede2f7; }
 [data-budget-step="savings"] .budgetLabel { color: #604084; }
 [data-budget-step="projects"] .budgetLeft { outline: 1px solid currentColor; outline-offset: -1px; }
+.column:has([data-forecast-module="bank-bridge"]) [data-budget-step="projects"] .budgetLeft { outline: none; }
+.module[data-forecast-module="bank-bridge"] .line { background: #f7f2fc; }
+.bankBridgeRow.row { grid-template-columns: minmax(0, 1fr) 14px; padding: calc(var(--row-padding) + 2px) var(--reading-pad); }
+.bankBridgeRow.row > svg { grid-column: 2; }
+.bankBridgeReadout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
+}
+.bankBridgeReadout > span {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  gap: 2px;
+  padding: clamp(3px, .7dvh, 7px) 6px;
+  border-radius: 6px;
+  background: #efe7f6;
+}
+.bankBridgeReadout > span[data-positive] { background: #e8f2eb; color: #295442; }
+.bankBridgeReadout > span:last-child { background: #e8dff1; color: #4a2d65; }
+.bankBridgeReadout > span > span { font-size: .67rem; line-height: 1.15; }
+.bankBridgeReadout strong { font-weight: 850; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bankBridgeLineList { margin-block-start: 5px; }
 @media (min-width: 1200px) {
   .budgetPost > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; }
   .budgetPost .statusSet[data-status-compact] { inline-size: auto; margin-block-start: 0; }

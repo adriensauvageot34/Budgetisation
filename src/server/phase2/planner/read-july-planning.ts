@@ -71,7 +71,7 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
       bankSpending: bankExpenseTotal(evidence, JULY_COMPOSER_MONTH, JULY_PILOT_DATE),
       trackedCards: trackRealizedCards(board, JULY_PILOT_DATE, roots, !!draft) };
   };
-  const planning = moves.length || reductions.length ? read() : cache.read(`july-planning:v6:${JULY_PILOT_DATE}:${basis}`, read, async () => {
+  const planning = moves.length || reductions.length ? read() : cache.read(`july-planning:v7:${JULY_PILOT_DATE}:${basis}`, read, async () => {
     const [evidence, saved] = await Promise.all([
       canonical.rpc("composer_july_planning_revision_v1", { p_household: householdId }),
       useSavedDraft ? supabase.rpc("composer_july_saved_revision_v1", { p_household: householdId }) : null,
