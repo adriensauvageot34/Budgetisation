@@ -399,6 +399,16 @@ assert.equal(revisedGlass.fixedPlanned, "40.00");
 assert.equal(revisedGlass.rows.find(row => row.key === "other").priced, "12.00");
 assert.equal(Number(revisedGlass.strictMinimum) - Number(julyGlass.strictMinimum), 15);
 assert.equal(Number(revisedGlass.totalExpenses.central) - Number(julyGlass.totalExpenses.central), 27);
+const realJuly = readJulyBudget(julySource, july, julyEvidence, savedDraft, [], [], "realized");
+assert.equal(realJuly.recordedExpenses, "60.00");
+assert.equal(realJuly.fixedPlanned, "25.00", "The booked amount replaces the draft amount");
+assert.equal(realJuly.planned.find(line => line.label === "Repas").date, "2026-07-17");
+assert.ok(!realJuly.planned.some(line => line.label === "Nouvel achat"), "Unpaid draft-only rows do not raise realized expenses");
+assert.ok(realJuly.rows.every(row => row.balance === null && row.reserved === "0.00"));
+assert.deepEqual(realJuly.totalExpenses, { low: "113.00", central: "113.00", high: "113.00" });
+const replayJourney = presentJulyBudgetJourney(withJulySavings(realJuly, "100.00"));
+assert.equal(replayJourney.evidence.fixed.laterPaid, "25.00");
+assert.equal(forecastBudgetReading(replayJourney.amounts).at(-1).remaining, replayJourney.amounts.margin);
 const reviewedJulySource = { ...julySource, cards: julySource.cards.map(card => card.id === "fixed" ? {
   ...card, id: "review-fixed", payments: card.payments.map(payment => ({ ...payment, julyOriginalCardId: card.id })),
 } : card) };

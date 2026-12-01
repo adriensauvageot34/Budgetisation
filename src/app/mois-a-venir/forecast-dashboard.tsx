@@ -290,6 +290,7 @@ export function ForecastLines({ rows }: { rows: readonly { id: string; label: st
 
 const forecastStatusLabels = {
   paid: ["Déjà observé", "Observé"],
+  laterPaid: ["Débité après le 15", "Débité après le 15"],
   planned: ["Sur des cartes prévues", "Prévu"],
   pending: ["À vérifier · réservé", "Réservé"],
   due: ["Charges à payer", "À payer"],

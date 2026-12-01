@@ -156,6 +156,7 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
 .statusSet > span > span { flex:1; min-width:0; }
 .statusSet > span::before { content:""; flex:none; align-self:center; width:6px; height:6px; border-radius:50%; background:var(--status-dot); }
 .statusSet [data-forecast-status="paid"] { --status-dot:#437b61; }
+.statusSet [data-forecast-status="laterPaid"] { --status-dot:#376a91; }
 .statusSet [data-forecast-status="planned"] { --status-dot:#73529a; }
 .statusSet [data-forecast-status="pending"] { --status-dot:#a76a29; }
 .statusSet :is([data-forecast-status="estimated"], [data-forecast-status="due"]) { --status-dot:#617bab; }

@@ -30,6 +30,7 @@ const categories = [
   { key: "other", label: "Autres achats et dépenses", essential: false },
 ] as const;
 type Category = typeof categories[number]["key"];
+export type JulyBudgetBasis = "estimate" | "realized";
 type BudgetLine = {
   id: string; owner: string; label: string; family: string;
   category: Category | "fixed"; date: string | null; amount: string | null; extra?: boolean;
@@ -88,6 +89,19 @@ function expenseLines(board: RealizedBoard, status: "confirmed" | "pending" | "p
     } satisfies BudgetLine)));
 }
 
+function realizedExpenseLines(board: RealizedBoard) {
+  const operations = new Map<string, BudgetLine>();
+  for (const card of board.cards) for (const payment of card.payments) {
+    if (payment.flow !== "expense" || !payment.date.startsWith(JULY_COMPOSER_MONTH) || operations.has(payment.id)) continue;
+    operations.set(payment.id, {
+      id: payment.id, owner: card.id, label: payment.label, family: card.label,
+      category: paymentCategory(payment, card), date: payment.date, amount: new Big(payment.amount).abs().toFixed(2),
+      artwork: payment.art ?? card.art, badge: payment.badge,
+    });
+  }
+  return [...operations.values()];
+}
+
 function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: MonthComposerReadModel | null): BudgetLine[] {
   const planned = expenseLines(board, "planned");
   if (!model) return planned;
@@ -138,10 +152,13 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
   });
 }
 
-export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null, moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = []) {
-  const confirmed = expenseLines(board, "confirmed");
-  const pending = expenseLines(board, "pending");
-  const original = draftExpenses(source, board, model);
+export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null,
+  moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = [], basis: JulyBudgetBasis = "estimate") {
+  const realized = basis === "realized";
+  const actual = realized ? realizedExpenseLines(source) : [];
+  const confirmed = realized ? actual.filter(line => line.date! <= JULY_PILOT_DATE) : expenseLines(board, "confirmed");
+  const pending = realized ? [] : expenseLines(board, "pending");
+  const original = realized ? actual.filter(line => line.date! > JULY_PILOT_DATE) : draftExpenses(source, board, model);
   const byOwner = new Map(moves.map(move => [move.id, move.date]));
   for (const owner of byOwner.keys()) {
     const lines = original.filter(line => line.owner === owner);
@@ -160,8 +177,8 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   });
   const reference = buildMonthReference(evidence.history, JULY_COMPOSER_MONTH, [], { allowPartial: true });
   // The 15th is complete in the simulation. The remaining window starts the next morning.
-  const forecast = forecastRemainingMonth(reference, evidence, "2026-07-16", [], {}, {}, "AS_OF_TEMPORAL");
-  const intervals = new Map([...forecast.essential, ...forecast.optional].filter(item => item.observationCount > 0)
+  const forecast = realized ? null : forecastRemainingMonth(reference, evidence, "2026-07-16", [], {}, {}, "AS_OF_TEMPORAL");
+  const intervals = new Map([...(forecast?.essential ?? []), ...(forecast?.optional ?? [])].filter(item => item.observationCount > 0)
     .map(item => [item.key, item]));
   const fuelRows = evidence.history.economicEntries.filter(entry => entry.subcategory === "Carburant"
     && entry.date.slice(0, 7) <= evidence.history.endMonth && Number(entry.amount) > 0);
@@ -183,7 +200,7 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     const intentions = planned.filter(line => line.category === definition.key);
     const priced = sum(intentions.map(line => line.amount));
     const habitual = sum(intentions.filter(line => !line.extra).map(line => line.amount));
-    const estimate = intervals.get(definition.key)?.remainingForecastEconomic
+    const estimate = realized ? null : intervals.get(definition.key)?.remainingForecastEconomic
       ?? (definition.key === "fuel" && fuelReference ? range(key => aboveZero(new Big(fuelReference[key]).minus(recorded))) : null);
     // The remaining habit excludes the confirmed transactions. The compatible part of Composer consumes this allowance.
     const remainingBeforeCards = estimate ? range(key => aboveZero(new Big(estimate[key]).minus(reserved))) : null;
@@ -216,11 +233,15 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   const recordedExpenses = new Big(board.totals.expense.amount).abs().toFixed(2);
   const strictMinimum = new Big(recordedExpenses).plus(fixedPlanned).plus(fixedPending).plus(sum(rows.filter(row => row.essential)
     .map(row => new Big(row.total.low).minus(row.recorded).toFixed(2)))).toFixed(2);
-  const receipts = board.cards.flatMap(card => card.pilotStatus === "confirmed" || card.pilotStatus === "planned" ? card.payments
-    .filter(payment => payment.flow === "income" || payment.flow === "refund").map(payment => ({
-      id: payment.id, label: payment.label, category: payment.category, amount: payment.amount, status: card.pilotStatus!,
-      date: card.pilotStatus === "confirmed" ? payment.date : payment.activityDate ?? payment.date,
-    })) : []).sort((a, b) => a.date.localeCompare(b.date));
+  const receipts = (realized ? source.cards : board.cards).flatMap(card => card.payments.flatMap(payment => {
+    if (payment.flow !== "income" && payment.flow !== "refund") return [];
+    const status = realized
+      ? !payment.date.startsWith(JULY_COMPOSER_MONTH) ? undefined : payment.date <= JULY_PILOT_DATE ? "confirmed" : "planned"
+      : card.pilotStatus;
+    if (status !== "confirmed" && status !== "planned") return [];
+    return [{ id: payment.id, label: payment.label, category: payment.category, amount: payment.amount, status,
+      date: realized || status === "confirmed" ? payment.date : payment.activityDate ?? payment.date }];
+  })).sort((a, b) => a.date.localeCompare(b.date));
   const confirmedIncome = sum(receipts.filter(item => item.status === "confirmed").map(item => item.amount));
   const plannedIncome = sum(receipts.filter(item => item.status === "planned").map(item => item.amount));
   const projectedIncome = sum([confirmedIncome, plannedIncome]);
@@ -244,7 +265,9 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
   const plannedCalendar = plannedCards.flatMap(item => item.date ? [{ ...item, date: item.date }] : []);
   return {
     movedToNext: sum(shifted), rows, totalExpenses, strictMinimum, afterMinimum, recordedExpenses, fixedConfirmed, fixedPlanned, fixedPending, fixedTotal, fixedCalendar, plannedCards, plannedCalendar,
-    receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending, savings: "0.00",
+    basis, receipts, confirmedIncome, plannedIncome, projectedIncome, final, planned, pending, savings: "0.00",
+    movement: realized ? { net: sum(Object.values(source.totals).map(bucket => bucket.amount)),
+      transfers: source.totals.transfer.amount, other: source.totals.other.amount } : null,
     hasSavedDraft: !!model, mobilityUsage: mobility?.projectedMonth ?? null, trainingThrough: evidence.history.endMonth,
   };
 }
@@ -255,7 +278,8 @@ export function withJulySavings(budget: ReturnType<typeof readJulyBudget>, savin
     afterMinimum: new Big(budget.afterMinimum).minus(savings).toFixed(2) };
 }
 
-export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"]) {
+export function julyEvidence(rows: ReturnType<typeof readJulyBudget>["rows"], basis: JulyBudgetBasis = "estimate"): import("../forecast-budget-presentation").ForecastEvidence {
+  if (basis === "realized") return { paid: total(...rows.map(row => row.recorded)), laterPaid: total(...rows.map(row => row.priced)) };
   const estimates = rows.filter(row => row.balance !== null);
   return { paid: total(...rows.map(row => row.recorded)), planned: total(...rows.map(row => row.priced)),
     pending: total(...rows.map(row => row.reserved)),
@@ -268,6 +292,8 @@ export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudge
   const residual = rowsFor("other")[0]!;
   const vehicle = categoryAmount("fuel", "vehicle-maintenance");
   const license = categoryAmount("license");
+  const actual = budget.basis === "realized";
+  const evidence = (rows: typeof budget.rows) => julyEvidence(rows, budget.basis);
   return {
     amounts: { resources: budget.projectedIncome, fixed: budget.fixedTotal,
       vehicle, ...(Number(license) > 0 ? { license } : {}), essential: "0.00",
@@ -279,14 +305,15 @@ export function presentJulyBudgetJourney(budget: ReturnType<typeof readJulyBudge
     range: { quiet: budget.final.high, usual: budget.final.central, expensive: budget.final.low },
     observed: budget.recordedExpenses,
     evidence: {
-      fixed: { paid: budget.fixedConfirmed, pending: budget.fixedPending, due: budget.fixedPlanned },
-      groceries: julyEvidence(budget.rows.filter(row => row.key === "groceries")),
-      "tobacco-vape": julyEvidence(budget.rows.filter(row => row.key === "tobacco-vape")),
-      vehicle: julyEvidence(rowsFor("fuel", "vehicle-maintenance")), license: julyEvidence(rowsFor("license")),
-      "work-adrien": julyEvidence(rowsFor("adrien-work-meals", "adrien-work-coffee")),
-      "work-manon": julyEvidence(rowsFor("manon-work-meals")),
-      leisure: julyEvidence(rowsFor("household-restaurants", "leisure")),
-      optional: { ...julyEvidence([residual]), planned: difference(residual.priced, residual.additional) },
+      fixed: { paid: budget.fixedConfirmed, ...(actual ? { laterPaid: budget.fixedPlanned } : { pending: budget.fixedPending, due: budget.fixedPlanned }) },
+      groceries: evidence(rowsFor("groceries")),
+      "tobacco-vape": evidence(rowsFor("tobacco-vape")),
+      vehicle: evidence(rowsFor("fuel", "vehicle-maintenance")), license: evidence(rowsFor("license")),
+      "work-adrien": evidence(rowsFor("adrien-work-meals", "adrien-work-coffee")),
+      "work-manon": evidence(rowsFor("manon-work-meals")),
+      leisure: evidence(rowsFor("household-restaurants", "leisure")),
+      optional: actual ? { paid: residual.recorded } : { ...evidence([residual]), planned: difference(residual.priced, residual.additional) },
+      projects: actual ? { laterPaid: residual.additional } : undefined,
     },
   };
 }

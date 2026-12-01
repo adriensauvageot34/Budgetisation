@@ -64,7 +64,8 @@ async function julyItems({ context, supabase }: Extract<CalendarRead, { mode: "p
   const items = observedCalendarItems(pilot, true);
   for (const charge of budget.fixedCalendar) if (charge.status === "planned") items.push({
     key: charge.id, label: charge.label, calendarLabel: calendarMetadata(charge.label).calendarLabel, amount: charge.amount, date: charge.date,
-    nature: "CERTAIN_OUTFLOW", composerStatus: "planned", fixedState: "UPCOMING", dateCertainty: charge.date ? "HISTORICAL_ESTIMATE" : "UNKNOWN",
+    nature: "CERTAIN_OUTFLOW", composerStatus: "planned", fixedState: "UPCOMING",
+    dateCertainty: !charge.date ? "UNKNOWN" : budget.basis === "realized" ? "DECLARED" : "HISTORICAL_ESTIMATE",
     artwork: composerCalendarArtwork({ label: charge.label, art: charge.artwork, badge: charge.badge }),
   });
   for (const entry of budget.plannedCalendar) items.push({
