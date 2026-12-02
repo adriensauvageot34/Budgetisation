@@ -1,0 +1,117 @@
+.overview {
+  display: grid;
+  gap: 4px;
+  color: #302241;
+}
+
+.cards, .fundingDetails {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.card {
+  --wallet-ink: #594096;
+  display: grid;
+  gap: 4px;
+  padding: clamp(5px, 1vw, 10px);
+  background: linear-gradient(130deg, #f8f2ff, #ece2f7);
+  border: 1px solid #dbc9ee;
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.card[data-benefit-provider="EDENRED"] {
+  --wallet-ink: #853954;
+  background: linear-gradient(130deg, #fff5f7, #f6e5ec);
+  border-color: #eacbd8;
+}
+
+.cardName, .cardBalance, .cardNumbers > span, .fundingDetails section > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1px 5px;
+}
+
+.cardName { justify-content: flex-start; align-items: center; color: var(--wallet-ink); }
+.cardName > span { margin-inline-start: auto; font-size: .68rem; }
+.cardBalance > strong { color: var(--wallet-ink); font-size: 1.07rem; }
+.cardBalance > span, .cardNumbers, .hint { font-size: .71rem; }
+.cardNumbers { display: grid; gap: 2px; padding-block-start: 4px; border-block-start: 1px solid #71578a26; }
+.cardNumbers b, .cardBalance strong { white-space: normal; }
+.hint { color: #583886; padding-inline: 3px; }
+
+.simulator {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.inputs, .merchant { min-width: 0; border: 0; margin: 0; padding: 0; }
+.inputs > legend { font-weight: 780; margin-block-end: 4px; }
+.choices { display: flex; flex-wrap: wrap; gap: 4px; margin-block-end: 6px; }
+.choices button {
+  padding: 4px 7px;
+  font-size: .73rem;
+  border: 1px solid #d5bee9;
+  color: #53317b;
+  border-radius: 7px;
+}
+.choices button[aria-pressed="true"] { background: #e8dbf5; border-color: #a986d0; font-weight: 750; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.fields label:first-child { grid-column: 1 / -1; }
+.fields label { min-width: 0; font-size: .72rem; }
+.fields input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid #d5bee9;
+  background: #fffafd;
+  font-variant-numeric: tabular-nums;
+}
+.fields input[aria-invalid="true"] { border-color: #a43561; }
+.confirm { display: grid; justify-items: start; gap: 6px; margin-block-start: 4px; }
+.merchant { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.merchant legend { font-weight: 700; }
+.merchant label { display: inline-flex; align-items: center; gap: 3px; padding-block: 3px; }
+.merchant input { accent-color: #7147a5; }
+.textButton, .update { color: #583886; text-decoration: underline; font-size: .72rem; }
+.textButton:disabled { opacity: .58; }
+
+.ticket {
+  min-width: 0;
+  color: #302241;
+  background: #fffafd;
+  border: 1px solid #dec9ed;
+  border-radius: 8px 8px 0 0;
+  filter: drop-shadow(0 3px 4px #47316110);
+  font-variant-numeric: tabular-nums;
+}
+.ticket header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 7px; font-size: .76rem; font-weight: 740; }
+.ticket header strong { margin-inline-start: auto; font-size: 1rem; }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); position: relative; }
+.split::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(to right, #318369 var(--titles-share, 0%), #9370bb var(--titles-share, 0%));
+}
+.split > div { display: grid; justify-items: start; align-content: start; gap: 2px; padding: 8px 6px; background: #f0e8fa; color: #533381; font-size: .70rem; }
+.split > div:first-child { background: #e8f4ee; color: #265f4d; border-inline-end: 1px dashed #aa98ba; }
+.split strong { font-size: clamp(.9rem, 1.5vw, 1.25rem); }
+.ticket footer { display: grid; gap: 2px; padding: 5px 7px; font-size: .71rem; border-block-start: 1px dashed #ceb8e1; }
+.ticket footer small { color: #655572; }
+.fundingDetails { margin-block-start: 6px; font-size: .73rem; }
+.fundingDetails:empty { display: none; }
+.fundingDetails section { display: grid; align-content: start; gap: 2px; border-block-start: 1px solid #dfcfeb; padding: 4px 2px 0; }
+.update { justify-self: start; text-align: start; }
+
+@media (max-width: 620px) {
+  .simulator { grid-template-columns: minmax(0, 1fr); }
+}

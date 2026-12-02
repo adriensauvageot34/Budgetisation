@@ -155,7 +155,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {row.value && <strong>{row.value}</strong>}
       {row.detail && <ChevronDown aria-hidden size={14} />}
     </>;
-    const triggerClass = row.readout ? styles.row + " " + styles.bankBridgeRow
+    const triggerClass = row.readout ? styles.row + " " + styles.readoutRow
       : row.budget ? styles.budgetRow : row.choice ? styles.choiceTile : styles.row;
     const preview = !open && module.variant === "timeline" && !!row.dateLabel && module.rows.some(item => item.id === "all-dates");
     return <DensityAtom key={row.id} name={row.id} minimum={preview ? 0 : 1}

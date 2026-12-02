@@ -185,6 +185,12 @@ function draftExpenses(source: RealizedBoard, board: RealizedBoard, model: Month
   });
 }
 
+export function julyRemainingForecast(reference: ReturnType<typeof buildMonthReference>, evidence: MonthPredictionEvidence,
+  expenses: Parameters<typeof forecastRemainingMonth>[3] = []) {
+  // The replay closes on the evening of the 15th.
+  return forecastRemainingMonth(reference, evidence, "2026-07-16", expenses, {}, {}, "AS_OF_TEMPORAL");
+}
+
 export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evidence: MonthPredictionEvidence, model: MonthComposerReadModel | null,
   moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = [], basis: JulyBudgetBasis = "estimate") {
   const realized = basis === "realized";
@@ -209,8 +215,7 @@ export function readJulyBudget(source: RealizedBoard, board: RealizedBoard, evid
     return date.startsWith(JULY_COMPOSER_MONTH) ? [{ ...line, date }] : [];
   });
   const reference = buildMonthReference(evidence.history, JULY_COMPOSER_MONTH, [], { allowPartial: true });
-  // The 15th is complete in the simulation. The remaining window starts the next morning.
-  const forecast = realized ? null : forecastRemainingMonth(reference, evidence, "2026-07-16", [], {}, {}, "AS_OF_TEMPORAL");
+  const forecast = realized ? null : julyRemainingForecast(reference, evidence);
   const intervals = new Map([...(forecast?.essential ?? []), ...(forecast?.optional ?? [])].filter(item => item.observationCount > 0)
     .map(item => [item.key, item]));
   const fuelRows = evidence.history.economicEntries.filter(entry => entry.subcategory === "Carburant"

@@ -10,7 +10,7 @@ import { createMonthSourceCache } from "../month-source-cache";
 import { composerDraftAutosaveEnabledFor } from "./composer-draft-cutover";
 import { readActiveComposerDraft } from "./composer-draft-service";
 import { plannerComposerEnabled } from "./cutover";
-import { readJulyBudget, withJulySavings, type JulyBudgetBasis } from "./july-budget";
+import { julyRemainingForecast, readJulyBudget, withJulySavings, type JulyBudgetBasis } from "./july-budget";
 import { julyPilotForecast, projectJulyPilot } from "./july-pilot";
 import { readJulyRealizedBoard } from "./read-composer-realized-board";
 import { readMonthComposer } from "./read-model";
@@ -21,6 +21,13 @@ import { total } from "../forecast-budget-presentation";
 import { bankExpenseTotal } from "../forecast-spending-summary";
 import { forecastPlanContexts } from "../forecast-plan-contexts";
 import { trackRealizedCards } from "../card-tracking";
+import { projectMonthlyBenefitWallets } from "../benefit-wallet-funding";
+import { addCalendarDays, makeAsOfContext } from "../forecast-opportunities";
+import { buildMonthReference } from "../month-reference";
+import { readMonthInputs } from "../month-inputs";
+import { readPlannedExpenses, type PlannedExpenseScenarioEntry } from "../planned-expenses";
+import { reconcilePlannedObservations } from "../planned-observation-reconciliation";
+import { matchesForecastCategory } from "../remaining-month-forecast";
 
 function validRevision(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
@@ -36,7 +43,8 @@ async function savedJulyComposer() {
 }
 
 export async function readJulyPlanning(context: RealizedBootstrap, supabase: SupabaseClient,
-  moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = [], requestedBasis: JulyBudgetBasis = "realized") {
+  moves: readonly ForecastMove[] = [], reductions: readonly ForecastReduction[] = [], requestedBasis: JulyBudgetBasis = "realized",
+  includeMealWallets = false) {
   if (!context.household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const { householdId, timezone } = context.household;
   const complete = context.periods.some(period => period.month === JULY_COMPOSER_MONTH + "-01" && period.financeStatus === "complete");
@@ -44,13 +52,38 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
   const useSavedDraft = basis === "estimate" && plannerComposerEnabled() && composerDraftAutosaveEnabledFor(context.user.id);
   const canonical = createCanonicalReadClient();
   const cache = createMonthSourceCache(supabase, context, JULY_COMPOSER_MONTH);
+  let evidenceRead: ReturnType<typeof readMonthPredictionEvidence> | undefined;
+  const readEvidence = () => evidenceRead ??= readMonthPredictionEvidence(canonical, householdId, JULY_COMPOSER_MONTH, true,
+    { asOfDate: JULY_PILOT_DATE, timezone, cache });
+  let draftRead: ReturnType<typeof savedJulyComposer> | undefined;
+  const readDraft = () => useSavedDraft ? draftRead ??= savedJulyComposer() : null;
+
+  const readMealWallets = async () => {
+    const [evidence, stored, intentions, draft] = await Promise.all([readEvidence(),
+      readMonthInputs(supabase, householdId, JULY_COMPOSER_MONTH),
+      readPlannedExpenses(supabase, householdId, JULY_COMPOSER_MONTH), readDraft()]);
+    const entries: readonly PlannedExpenseScenarioEntry[] = [
+      ...intentions.filter(expense => expense.updatedAt.slice(0, 10) <= JULY_PILOT_DATE),
+      ...(draft?.preview.compiled.financialAdapterInput.plannedExpenseEntries ?? []),
+    ];
+    const uniqueEntries = [...new Map(entries.map(expense => [expense.id, expense])).values()];
+    const active = reconcilePlannedObservations(uniqueEntries, evidence.currentEconomicEntries.filter(row => row.date <= JULY_PILOT_DATE),
+      matchesForecastCategory, evidence.personNamesById ?? {}).unmatchedExpenses;
+    const reference = buildMonthReference(evidence.history, JULY_COMPOSER_MONTH, [], { allowPartial: true });
+    const prediction = julyRemainingForecast(reference, evidence, uniqueEntries);
+    const asOf = makeAsOfContext(JULY_COMPOSER_MONTH, JULY_PILOT_DATE, timezone);
+    const next = addCalendarDays(JULY_PILOT_DATE, 1);
+    const wallets = projectMonthlyBenefitWallets({ wallets: stored.inputs.benefitWallets!,
+      resourceOverrides: stored.inputs.resourceOverrides, evidence: evidence.benefitWalletEvidence,
+      context: { ...asOf, monthStart: next }, personNamesById: evidence.personNamesById ?? {}, expenses: active,
+      categories: [...prediction.essential, ...prediction.optional] }).wallets;
+    return { wallets, personNames: evidence.personNamesById ?? {} };
+  };
 
   const read = async () => {
     const [source, evidence, draft] = await Promise.all([
       readJulyRealizedBoard(context, cache),
-      readMonthPredictionEvidence(canonical, householdId, JULY_COMPOSER_MONTH, true,
-        { asOfDate: JULY_PILOT_DATE, timezone, cache }),
-      useSavedDraft ? savedJulyComposer() : null,
+      readEvidence(), readDraft(),
     ]);
     const board = projectJulyPilot(source);
     const balance = resolveRealBankBalance({
@@ -81,9 +114,10 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
     return plannerDigest({ evidence: evidence.data, saved: saved?.data ?? null,
       optionsDay: useSavedDraft ? new Date().toISOString().slice(0, 10) : null });
   });
-  const [result, { entries }] = await Promise.all([
+  const [result, { entries }, mealWallets] = await Promise.all([
     planning, readSavingsMonthActivity(supabase, householdId, JULY_COMPOSER_MONTH, JULY_PILOT_DATE),
+    includeMealWallets ? readMealWallets() : null,
   ]);
   const savings = total(...projectSavingsReservations(entries).map(entry => entry.amount))!;
-  return { ...result, savingsEntries: entries, baseline: withJulySavings(result.baseline, savings), budget: withJulySavings(result.budget, savings) };
+  return { ...result, mealWallets, savingsEntries: entries, baseline: withJulySavings(result.baseline, savings), budget: withJulySavings(result.budget, savings) };
 }

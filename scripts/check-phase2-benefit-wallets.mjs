@@ -9,7 +9,8 @@ import { planningHarness, item, value } from "./lib/planned-actions-harness.mjs"
 import { fixtureCase } from "./lib/phase2-temporal-fixture.mjs";
 
 const { parseMonthlyBenefitWallets, validateWalletMonth } = require("@/domain/phase2/benefit-wallets.ts");
-const { HOUSEHOLD_BENEFIT_USAGE_POLICY: policy } = require("@/domain/phase2/benefit-wallet-policy.ts");
+const { projectBenefitBasket } = require("@/domain/phase2/benefit-basket.ts");
+const { HOUSEHOLD_BENEFIT_USAGE_POLICY: policy, walletDateEligible } = require("@/domain/phase2/benefit-wallet-policy.ts");
 const { resolveBenefitWalletBalance: resolve, projectWalletSpendCapacity: capacity, projectMonthlyBenefitWallets: project } = require("@/server/phase2/benefit-wallet-funding.ts");
 const { deriveMonthScenario: derive, monthInputsSchema } = require("@/server/phase2/month-scenario.ts");
 const { makeAsOfContext } = require("@/server/phase2/forecast-opportunities.ts");
@@ -125,6 +126,31 @@ await test("WALLET-018", () => {
   const c = mealProjection({ wallets: wallets() }).categories[0];
   assert.equal(c.expectedFunding.BANK.central, null); assert.equal(c.fundingToComplete.central, "40.00");
 });
+await test("WALLET-BASKET-SPLIT", () => {
+  const basket = { total: "72", eligible: "72", acceptance: "yes", available: "25.00" };
+  assert.deepEqual(projectBenefitBasket(basket), { status: "split", total: "72.00", titles: "25.00",
+    bank: "47.00", share: 25 / 72 * 100 });
+  assert.equal(projectBenefitBasket({ ...basket, eligible: "18,30" }).titles, "18.30");
+  assert.equal(projectBenefitBasket({ ...basket, acceptance: "no", available: null }).bank, "72.00");
+  assert.equal(projectBenefitBasket({ ...basket, acceptance: "" }).status, "unknown");
+  assert.equal(projectBenefitBasket({ ...basket, available: null }).status, "unknown");
+  assert.equal(projectBenefitBasket({ ...basket, eligible: "80" }).status, "invalid-eligible");
+});
+await test("WALLET-BASKET-DATED-CAPACITY", () => {
+  const expenses = [{ plannedDate: "2026-10-05", costItems: [{ fundingAllocations: [{ source: "EDENRED", amount: "12.00" }] }] }];
+  const evidence = { wallets: [canonical("SWILE", "a"), canonical("EDENRED", "a")], ledger: [] };
+  const result = mealProjection({ evidence, expenses, wallets: wallets([observation("70.00", "2026-10-01")],
+    [observation("40.00", "2026-10-01")]) }).wallets;
+  assert.equal(result.SWILE.additionalPurchaseByDate["2026-10-04"], "0.00");
+  assert.equal(result.SWILE.additionalPurchaseByDate["2026-10-05"], "5.00");
+  assert.equal(result.SWILE.additionalPurchaseByDate["2026-10-06"], "17.00");
+  assert.equal(result.SWILE.mealsForecastAvailable, true);
+  assert.equal(mealProjection({ wallets: wallets() }).wallets.SWILE.additionalPurchaseByDate["2026-10-05"], undefined);
+  for (const date of ["2026-04-06", "2026-05-14", "2026-05-25", "2026-07-14"]) {
+    assert.equal(walletDateEligible(date, policy), false);
+  }
+  assert.equal(walletDateEligible("2026-07-15", policy), true);
+});
 const sample = fixtureCase("2026-10", "2026-10-18");
 const live = { ...forecast, meta: { ...forecast.meta, sourceRevision: 1 }, predictionEvidence: sample.evidence };
 await test("WALLET-019", () => {
@@ -148,6 +174,12 @@ delete process.env.PHASE2_FORECAST_TEMPORAL_MODE;
 // Real authenticated server actions and persistence, with only prospective in-memory tables.
 const h = planningHarness(), originalFrom = h.client.from.bind(h.client);
 h.client.from = table => {
+  if (["phase2_savings_goal_month_entries", "phase2_savings_purchase_lines"].includes(table)) {
+    const empty = { data: [], error: null };
+    return { select() { return this; }, eq() { return this; }, order() { return this; }, not() { return this; },
+      gte() { return this; }, lt() { return this; }, range() { return Promise.resolve(empty); },
+      then(resolve, reject) { return Promise.resolve(empty).then(resolve, reject); } };
+  }
   if (table !== "phase2_month_inputs") return originalFrom(table);
   const filters = {};
   return { select() { return this; }, eq(key, value) { filters[key] = value; return this; },
