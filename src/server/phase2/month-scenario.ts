@@ -507,11 +507,14 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     matchesForecastCategory, evidence?.personNamesById ?? {});
   const economicPlan = deriveEconomicPlan(forecast, inputs, plannedExpenses, asOfDate, asOf, planning, reconciliation);
   // Stock remains readable even while monthly economic resources are incomplete.
+  const mealPrediction = !economicPlan && evidence && forecast.referencePlan
+    ? forecastRemainingMonth(forecast.referencePlan, evidence, asOfDate, plannedExpenses, inputs.decision?.assumptions, forecast.calibration)
+    : null;
   const benefitWallets = economicPlan?.benefitWallets ?? projectMonthlyBenefitWallets({
     wallets: inputs.benefitWallets!, resourceOverrides: inputs.resourceOverrides, evidence: evidence?.benefitWalletEvidence,
     context: makeAsOfContext(forecast.meta.targetMonth, asOfDate, evidence?.timezone),
     personNamesById: evidence?.personNamesById ?? {},
-    expenses: reconciliation.unmatchedExpenses, categories: [],
+    expenses: reconciliation.unmatchedExpenses, categories: [...(mealPrediction?.essential ?? []), ...(mealPrediction?.optional ?? [])],
   }).wallets;
   // Legacy DTO reuses the same resolved stock, never a balance plus a past credit.
   const benefitPotential = benefitWallets.SWILE.currentBalanceKnowledge.amount;

@@ -421,8 +421,8 @@ button.budgetRow:hover { background: #f2e6f9; }
 [data-budget-step="projects"] .budgetLeft { outline: 1px solid currentColor; outline-offset: -1px; }
 .column:has([data-forecast-module="bank-bridge"]) [data-budget-step="projects"] .budgetLeft { outline: none; }
 .module[data-forecast-module="bank-bridge"] .line { background: #f7f2fc; }
-.bankBridgeRow.row { grid-template-columns: minmax(0, 1fr) 14px; padding: calc(var(--row-padding) + 2px) var(--reading-pad); }
-.bankBridgeRow.row > svg { grid-column: 2; }
+.readoutRow.row { grid-template-columns: minmax(0, 1fr) 14px; padding: calc(var(--row-padding) + 2px) var(--reading-pad, 5px); }
+.readoutRow.row > svg { grid-column: 2; }
 .bankBridgeReadout {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

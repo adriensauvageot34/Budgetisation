@@ -26,6 +26,8 @@ import { forecastModulation } from "../forecast-modulation";
 import { ForecastBreakdown } from "../forecast-breakdown";
 import { ForecastPost, ForecastPostOperations } from "../forecast-post";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule } from "../forecast-dashboard";
+import { forecastBenefitWallets } from "../forecast-benefit-wallets";
+import { addCalendarDays } from "@/server/phase2/forecast-opportunities";
 import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
 import { ForecastDateTrial } from "../forecast-decision";
 import { previewJulyMoves } from "./trial";
@@ -46,7 +48,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const basis = params.base === "estimation" ? "estimate" : "realized";
   const initialFocus = readForecastFocus(params);
   const [planning, storedGoals] = await Promise.all([
-    observed ? withProductAuthentication(() => readJulyPlanning(context, session.supabase, [], [], basis)) : null,
+    observed ? withProductAuthentication(() => readJulyPlanning(context, session.supabase, [], [], basis, true)) : null,
     readMonthGoalSettings(session.supabase, context.household.householdId, JULY_COMPOSER_MONTH),
   ]);
   const { board, pilot, budget, savingsEntries = [], bankSpending = null, trackedCards = [] } = planning ?? {};
@@ -54,6 +56,10 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const journey = budget && presentJulyBudgetJourney(budget);
   const actual = budget?.basis === "realized";
   const bridge = budget && julyBankBridge(budget);
+  const mealWallets = planning?.mealWallets ? forecastBenefitWallets({
+    ...planning.mealWallets, month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, firstPurchaseDate: addCalendarDays(JULY_PILOT_DATE, 1),
+    readOnly: true,
+  }) : undefined;
   const goals = journey ? { month: JULY_COMPOSER_MONTH, mode: actual ? "read" as const : "trial" as const,
     report: projectJulyGoalReadings(journey, actual || storedGoals.updatedAt !== null && storedGoals.updatedAt.slice(0, 10) <= JULY_PILOT_DATE
       ? storedGoals.settings : defaultMonthDecisionSettings(), actual, july?.financeStatus !== "complete" || !actual && tracking.unpriced > 0) } : undefined;
@@ -70,7 +76,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
     </AppToolbarContent>
     {budget && board && pilot && journey ? <ForecastDashboard key={budget.basis} trialAction={actual ? undefined : previewJulyMoves} initialFocus={initialFocus}
       trialScope={actual ? undefined : plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
-      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals, bridge)}
+      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals, bridge, mealWallets)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, tracking.unpriced)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} tracking={tracking} spending={budget.totalExpenses} bankSpending={bankSpending}
         bankMovement={bridge ? { net: bridge.net, adjustment: bridge.adjustment } : undefined}
@@ -147,7 +153,7 @@ function julyDates(budget: JulyBudget) {
 }
 
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, savingsEntries: readonly SavingsMonthEntry[],
-  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5], bridge?: JulyBankBridge | null): [ForecastModule[], ForecastModule[]] {
+  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5], bridge?: JulyBankBridge | null, mealWallets?: ForecastModule): [ForecastModule[], ForecastModule[]] {
   const actual = budget.basis === "realized";
   const originFor = (row: string, item?: string) => forecastFocusHref(JULY_COMPOSER_MONTH, { row, item }) + (actual ? "" : "&base=estimation");
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
@@ -269,7 +275,9 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
         ["Dépenses débitées du 16 au 31", forecastMoney(difference(budget.totalExpenses.central, budget.recordedExpenses))],
         ["Dépenses réelles du mois", forecastMoney(budget.totalExpenses.central)],
       ]} />,
-    } satisfies ForecastModule] : [modulation]),
+    } satisfies ForecastModule] : []),
+    ...(mealWallets ? [mealWallets] : []),
+    ...(!actual ? [modulation] : []),
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",
       rows: variations.map(({ row, reference, gap }) => ({ id: row.key, label: row.label,
         value: (Number(gap) > 0 ? "+" : "") + forecastMoney(gap),

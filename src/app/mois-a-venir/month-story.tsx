@@ -28,6 +28,7 @@ import { MonthSavingsSection } from "./month-savings-section";
 import { BankStockCard } from "./bank-stock-card";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
+import { forecastBenefitWallets } from "./forecast-benefit-wallets";
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
@@ -319,13 +320,17 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     .filter(item => !current || !item.date || item.date >= today)
     .toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   const daily = adjustable(true);
-  const right: ForecastModule[] = modulating ? [forecastModulation({
+  const right: ForecastModule[] = [forecastBenefitWallets({
+    wallets: scenario.benefitWallets, month: targetMonth, cutoff: today, readOnly,
+    personNames: predictionEvidence?.personNamesById ?? Object.fromEntries(persons.map(person => [person.personId, person.displayName])),
+  })];
+  if (modulating) right.push(forecastModulation({
     daily: daily.some(row => row.key === "groceries") ? daily : [{ key: "groceries", label: "Courses alimentaires", available: null }, ...daily],
     optional: adjustable(false), activities: cardRows.filter(card => adjustableCards.has(card.id)), groceryCard: groceryCard?.id,
     optionalDetails: <ForecastBreakdown rows={optionalRows} />,
     savingsHref: !readOnly ? returnToForecast("/cagnottes?month=" + targetMonth, originFor("modulation-savings")) : undefined,
     purchaseHref: !readOnly ? composerHref : undefined,
-  })] : [];
+  }));
   const changes = decision?.change;
   const deviations = current && prediction ? [...prediction.essential, ...prediction.optional]
     .filter(category => category.usualAtThisPoint !== null && Number(category.observedEconomic) !== 0)

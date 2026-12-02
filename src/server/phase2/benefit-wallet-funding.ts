@@ -131,7 +131,9 @@ export function projectWalletSpendCapacity(input: { asOf: string; start: string;
 export type BenefitWalletProjection = WalletSpendCapacity & Readonly<{ provider: BenefitProvider; ownerPersonId: string | null;
   latestObservation: WalletBalanceObservation | null; currentBalanceKnowledge: WalletBalanceKnowledge;
   expectedLoading: WalletExpectedLoading | null; policy: BenefitWalletUsagePolicy;
-  forecastExpectedUse: CostRange; remainingCapacityAfterForecast: FundingRange }>;
+  forecastExpectedUse: CostRange; remainingCapacityAfterForecast: FundingRange;
+  additionalPurchaseByDate: Readonly<Record<string, string | null>>;
+  mealsForecastAvailable: boolean }>;
 export type BenefitWalletProjections = Readonly<Record<BenefitProvider, BenefitWalletProjection>>;
 
 /** Sole dated wallet funding owner. Economics and allocations are read-only inputs. */
@@ -156,10 +158,12 @@ export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWal
     walletModels[provider] = { ...capacity, provider, ownerPersonId: canonical?.ownerPersonId ?? null,
       latestObservation: balance.latestObservation, currentBalanceKnowledge: balance, expectedLoading: loading, policy,
       forecastExpectedUse: zeroRange(), remainingCapacityAfterForecast: { low: capacity.availableCapacity, central: capacity.availableCapacity, high: capacity.availableCapacity },
+      additionalPurchaseByDate: {}, mealsForecastAvailable: false,
       limitations: [...new Set([...capacity.limitations, ...(candidates.length > 1 ? ["MULTIPLE_PROVIDER_WALLETS_UNRESOLVED"] : []),
         ...(!canonical?.ownerPersonId ? ["BENEFIT_OWNER_UNKNOWN"] : [])])].sort() };
   }
   const usage = Object.fromEntries(BENEFIT_PROVIDERS.map(provider => [provider, zeroRange()])) as Record<BenefitProvider, CostRange>;
+  const withMealForecast = new Set<BenefitProvider>();
   const budgets = Object.fromEntries((["low", "central", "high"] as const).map(key => [key,
     Object.fromEntries(BENEFIT_PROVIDERS.map(provider => [provider, { ...walletModels[provider].dayCapacity }]))])) as Record<keyof CostRange, Record<BenefitProvider, Record<string, string>>>;
   const categories = input.categories.map(category => {
@@ -169,6 +173,7 @@ export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWal
       const owner = walletModels[provider].ownerPersonId;
       return owner !== null && input.personNamesById[owner] === person;
     });
+    providers.forEach(provider => withMealForecast.add(provider));
     const expectedFunding: Record<"BANK" | "SWILE" | "EDENRED" | "UNKNOWN", FundingRange> = { BANK: zeroRange(), SWILE: zeroRange(), EDENRED: zeroRange(), UNKNOWN: zeroRange() };
     for (const key of ["low", "central", "high"] as const) {
       const cost = new Big(category.remainingForecastEconomic[key]); let allocated = new Big(0);
@@ -183,7 +188,8 @@ export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWal
           const support = min(request, available);
           expectedFunding[provider] = { ...expectedFunding[provider], [key]: money(new Big(expectedFunding[provider][key]!).plus(support)) };
           usage[provider] = { ...usage[provider], [key]: money(new Big(usage[provider][key]).plus(support)) };
-          budgets[key][provider][opportunity.date!] = money(available.minus(support)); request = request.minus(support); allocated = allocated.plus(support);
+          budgets[key][provider][opportunity.date!] = money(new Big(budgets[key][provider][opportunity.date!] ?? 0).minus(support));
+          request = request.minus(support); allocated = allocated.plus(support);
         }
       }
       const unresolved = providers.length === 0 || providers.some(provider => walletModels[provider].currentBalanceKnowledge.amount === null)
@@ -201,8 +207,21 @@ export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWal
     return { ...category, expectedFunding, remainingForecastBankCash: expectedFunding.BANK, fundingToComplete: expectedFunding.UNKNOWN,
       limitationCodes: [...new Set(limitations)].sort() };
   });
-  for (const provider of BENEFIT_PROVIDERS) walletModels[provider] = { ...walletModels[provider], forecastExpectedUse: usage[provider],
-    remainingCapacityAfterForecast: Object.fromEntries((["low", "central", "high"] as const).map(key => [key,
-      walletModels[provider].availableCapacity === null ? null : money(positive(new Big(walletModels[provider].availableCapacity).minus(usage[provider][key])))])) as FundingRange };
+  for (const provider of BENEFIT_PROVIDERS) {
+    const wallet = walletModels[provider];
+    const remainder = Object.fromEntries((["low", "central", "high"] as const).map(key => [key,
+      wallet.availableCapacity === null ? null : money(positive(new Big(wallet.availableCapacity).minus(usage[provider][key])))])) as FundingRange;
+    const shared = BENEFIT_PROVIDERS.filter(other => wallet.ownerPersonId && walletModels[other].ownerPersonId === wallet.ownerPersonId);
+    const additionalPurchaseByDate = Object.fromEntries(Object.keys(wallet.dayCapacity).map(date => {
+      if (!walletDateEligible(date, policy)) return [date, "0.00"];
+      if (remainder.central === null || !wallet.ownerPersonId || shared.some(other => budgets.central[other][date] === undefined)) return [date, null];
+      const dailyCap = new Big(policy.dailyCap);
+      const usedByOwner = shared.reduce((sum, other) => sum.plus(dailyCap.minus(budgets.central[other][date]!)), new Big(0));
+      const stock = positive(new Big(wallet.fundsAvailableByDate[date]!).minus(usage[provider].central));
+      return [date, money(min(stock, new Big(remainder.central), positive(dailyCap.minus(usedByOwner))))];
+    }));
+    walletModels[provider] = { ...wallet, forecastExpectedUse: usage[provider], remainingCapacityAfterForecast: remainder,
+      additionalPurchaseByDate, mealsForecastAvailable: withMealForecast.has(provider) };
+  }
   return { wallets: walletModels as BenefitWalletProjections, categories };
 }
