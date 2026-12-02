@@ -78,8 +78,8 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       .gte("date_bancaire", startDate).lt("date_bancaire", endExclusive).lte("date_bancaire", asOf).order("operation_id").range(offset, offset + 999)),
     page("Evidence_CanonicalCosts", offset => client.from("financial_economic_cost_canonical").select("operation_id,subcategory_id,canonical_economic_net,canonical_component_key")
       .order("canonical_component_key").range(offset, offset + 999)),
-    page("Evidence_Purchases", offset => client.from("purchase_events").select("purchase_event_id,gross_amount,gross_amount_status,subcategory_id,need_id,merchant_id,semantic_purpose")
-      .eq("household_id", householdId).eq("purchase_visibility", "PURCHASE_AWARE_PILOT").order("purchase_event_id").range(offset, offset + 999)),
+    page("Evidence_Purchases", offset => client.from("purchase_events").select("purchase_event_id,gross_amount,gross_amount_status,subcategory_id,need_id,merchant_id,semantic_purpose,purchase_visibility")
+      .eq("household_id", householdId).order("purchase_event_id").range(offset, offset + 999)),
     page("Evidence_PurchaseMemberships", offset => client.from("purchase_event_memberships").select("purchase_event_id,operation_id,canonical_component_key,membership_kind")
       .eq("household_id", householdId).order("purchase_event_membership_id").range(offset, offset + 999)),
     page("Evidence_PurchaseTiming", offset => client.from("purchase_event_timing_assertions").select("purchase_event_id,timing_authority,timing_precision,economic_date,economic_month,evidence_refs")
@@ -120,7 +120,9 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       merchant: op.marchand, merchantId: op.merchant_id, funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true }] : [];
   });
   const limitations = new Set<string>();
+  const walletPurchaseIds = new Set(benefitLedger.filter(row => row.entry_kind === "PURCHASE_DEBIT").map(row => row.purchase_event_id));
   const purchases = events.flatMap(event => {
+    if (event.purchase_visibility !== "PURCHASE_AWARE_PILOT" && !walletPurchaseIds.has(event.purchase_event_id)) return [];
     const timing = resolvePurchaseEventTiming(timings.filter(t => t.purchase_event_id === event.purchase_event_id).map(t => ({
       authority: t.timing_authority, precision: t.timing_precision, economicDate: t.economic_date,
       economicMonth: t.economic_month, evidenceRefs: t.evidence_refs,
