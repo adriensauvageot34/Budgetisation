@@ -4,6 +4,12 @@ import Big from "big.js";
 import { addMonths, parseYearMonth } from "@/core/time";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 
+type StatementRecord = {
+  import_batch_id: string;
+  source_date: string | null;
+  raw_payload: { kind?: string; amount?: unknown; balance?: unknown } | null;
+};
+
 type StatementMonth = { month: string; deposits: number; withdrawals: number };
 type BankStatement = {
   accountId: string;
@@ -45,7 +51,7 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
     .eq("household_id", householdId).eq("source_system", source)
     .in("import_batch_id", [...latest.values()].map(({ batch }) => batch))
     .order("source_date", { ascending: false }).order("external_source_record_id");
-  const records = [];
+  const records: StatementRecord[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await query().range(offset, offset + 999);
     if (error) throw error;
@@ -56,7 +62,7 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
   return [...latest].flatMap(([accountId, { batch, label, startsOn }]) => {
     const rows = records.filter(row => row.import_batch_id === batch);
     const anchor = rows.find(row => row.raw_payload?.kind === "STATEMENT_BALANCE");
-    const balance = cents(anchor?.raw_payload.balance);
+    const balance = cents(anchor?.raw_payload?.balance);
     if (!anchor?.source_date || balance === undefined) return [];
     const months = new Map<string, StatementMonth>();
     for (const row of rows) {
