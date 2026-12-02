@@ -19,7 +19,7 @@ export async function readMonthInputs(client: SupabaseClient, householdId: strin
       : readSavingsMonthEntries(client, householdId, targetMonth).then(entries => ({ entries, linkedPurchases: undefined, savingsPayments: undefined })),
   ]);
   if (error) throw error;
-  const inputs = data === null ? defaultMonthInputs() : monthInputsSchema.parse(data.payload);
+  const inputs = monthInputsSchema.parse(data === null ? defaultMonthInputs() : data.payload);
   return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries)] },
     linkedSavingsPurchases: savings.linkedPurchases, savingsPayments: savings.savingsPayments,
     updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
