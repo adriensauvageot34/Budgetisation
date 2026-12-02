@@ -104,7 +104,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   prices: readonly import("@/domain/phase2/planned-contract").PlannedPriceSuggestion[]; today: string;
   wallets: readonly import("@/domain/phase2/planned-contract").PlannedWalletOption[];
 }) {
-  const originFor = (row: string, item?: string) => forecastFocusHref(targetMonth, { row, item }, simulation);
+  const originFor = (row: string, item?: string) => forecastFocusHref(targetMonth, { row, item });
   const plan = scenario.economicPlan;
   const activeGoals = savingsProjects.filter(goal => goal.eligible)
     .toSorted((a, b) => Number(b.reserved > 0) - Number(a.reserved > 0));
@@ -460,7 +460,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)}
     plannedRow={readOnly ? undefined : applied ? "plan" : showEmptyCardActions ? "projects" : "planned"}
     header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
-      cash={monthCashPath(scenario)} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
+      cash={monthCashPath(scenario)} lastBankBalance={predictionEvidence?.manualBankBalanceObservation} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
       actions={<>{header}{!readOnly && <PreserveForecastButton targetMonth={targetMonth} />}</>} goals={monthGoals} />} />;
 }

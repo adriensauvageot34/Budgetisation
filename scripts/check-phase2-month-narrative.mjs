@@ -404,7 +404,8 @@ const { buildMonthReference } = require("../src/server/phase2/month-reference.ts
 assert.equal(forecastWindowMonths.length,17);
 assert.equal(forecastWindowMonths[0],"2026-08");
 assert.equal(forecastWindowMonths.at(-1),"2027-12");
-assert.equal(showsArchivedForecast("2026-08","2026-11",undefined),true);
+assert.equal(showsArchivedForecast("2026-08","2026-11",undefined),false);
+assert.equal(showsArchivedForecast("2026-08","2026-11","previsions"),true);
 assert.equal(showsArchivedForecast("2026-08","2026-11","bilan"),false);
 assert.equal(showsArchivedForecast("2026-11","2026-11",undefined),false);
 assert.equal(showsArchivedForecast("2026-07","2026-11",undefined),false);

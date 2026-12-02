@@ -4,20 +4,22 @@ import { useContext, useId, useOptimistic, useRef, useState, useTransition } fro
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { monthLabel } from "./composer/display";
-import { isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, ARCHIVED_REALIZED_MONTHS, IMPORTED_REALIZED_MONTHS } from "@/domain/phase2/planner/realized-month-entry";
+import { JULY_COMPOSER_MONTH, JULY_V2_HREF, ARCHIVED_REALIZED_MONTHS } from "@/domain/phase2/planner/realized-month-entry";
 import { ComposerMonthNavigationContext } from "./composer/month-navigation-guard";
 import { composerKanbanHref, forecastWindowMonths, isWorkspaceMonth, monthPlanningHref, workspacePeriodHref } from "./month-entry";
 import material from "./month-material.module.css";
 import styles from "./forecast-dashboard.module.css";
 
 const yearMonthPattern = /^\d{4}-(0[1-9]|1[0-2])$/u;
-const periods = [...new Set([...ARCHIVED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, ...IMPORTED_REALIZED_MONTHS, ...forecastWindowMonths])].sort();
+const periods = [...new Set([...ARCHIVED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, ...forecastWindowMonths])].sort();
+const planningMonth = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", timeZone: "Europe/Paris" });
 const shortMonth = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
 
 export function MonthPicker() {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
+  const currentMonth = planningMonth.format(new Date());
   const month = pathname === JULY_V2_HREF ? JULY_COMPOSER_MONTH : search.get("month") ?? "";
   const period = yearMonthPattern.test(month) ? month : "";
   const [selection, selectPeriod] = useOptimistic(period);
@@ -35,7 +37,7 @@ export function MonthPicker() {
   function choose(nextPeriod: string, forecast = false) {
     if (menu.current) menu.current.open = false;
     const destination = search.get("view") === "kanban" && isWorkspaceMonth(nextPeriod) ? composerKanbanHref(nextPeriod)
-      : forecast && forecastWindowMonths.includes(nextPeriod)
+      : forecast && nextPeriod >= currentMonth && forecastWindowMonths.includes(nextPeriod)
       ? monthPlanningHref(nextPeriod, "previsions") : workspacePeriodHref(nextPeriod, pathname);
     const href = destination.startsWith("/mois-a-venir/composer/bilan?") && pathname === "/mois-a-venir/composer/bilan" && search.get("charges") === "toutes"
       ? `${destination}&charges=toutes` : destination;
@@ -53,17 +55,11 @@ export function MonthPicker() {
   }
   const options = <>
       <option value="" disabled hidden>Période</option>
-      <optgroup label="Mois réalisés">
-        {ARCHIVED_REALIZED_MONTHS.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
+      <optgroup label="Mois passés">
+        {periods.filter(month => month < currentMonth).map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
       </optgroup>
-      <optgroup label="Simulation">
-        <option value={JULY_COMPOSER_MONTH}>Juillet 2026</option>
-      </optgroup>
-      <optgroup label="Imports bancaires partiels">
-        {IMPORTED_REALIZED_MONTHS.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
-      </optgroup>
-      <optgroup label="Prévisions">
-        {forecastWindowMonths.filter(month => !isImportedRealizedMonth(month)).map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
+      <optgroup label="Mois courant et à venir">
+        {periods.filter(month => month >= currentMonth).map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
       </optgroup>
       {outsideRange && <option value={period} disabled hidden>{monthLabel(period)}</option>}
   </>;

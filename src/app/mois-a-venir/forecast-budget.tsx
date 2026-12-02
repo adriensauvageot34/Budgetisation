@@ -73,12 +73,13 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement, goals }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement, lastBankBalance, goals }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
   resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
   laterSpending?: string | null;
   current: boolean; simulation?: boolean; archived?: boolean;
   bankMovement?: { net: string; adjustment: string };
+  lastBankBalance?: { amount: string; asOfDate: string } | null;
   goals?: GoalScope;
   warning?: string; actions?: ReactNode;
 }) {
@@ -87,7 +88,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     <section className={styles.headerMetrics} data-forecast-toolbar aria-label="Synthèse des prévisions">
     <h2 className="sr-only">Prévisions <span>{monthLabel(month)}</span></h2>
     <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
-      cash={cash} bankEnd={decision.bankEnd} bankMovement={bankMovement}
+      cash={cash} bankEnd={decision.bankEnd} bankMovement={bankMovement} lastBankBalance={lastBankBalance}
       resourceNames={resources} resourcesEditable={!archived} unpriced={decision.unpriced} reserved={decision.reserved}
       goal={goals?.report.end}
       goalEditable={goals?.mode === "edit"}

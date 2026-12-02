@@ -4,7 +4,7 @@ import type { ForecastTrialAction } from "./forecast-decision";
 import type { MonthForecastSnapshot } from "@/server/phase2/month-forecast-snapshot";
 import type { MonthScenario } from "@/server/phase2/month-scenario";
 import { MonthDataStatus } from "./month-data-status";
-import { monthPlanningHref, novemberForecastSimulationHref, novemberForecastSimulationLabel, officialForecastLabel, type MonthEntry } from "./month-entry";
+import { monthPlanningHref, type MonthEntry } from "./month-entry";
 import { MonthNavigation } from "./month-navigation";
 import type { LinkedSavingsPurchases } from "@/server/phase2/month-inputs";
 import type { PlannedExpenseCard } from "./planned-expenses-projection";
@@ -26,8 +26,7 @@ export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simul
       settings={goalsKnownAtCutoff ? scenario.inputs.decision : defaultMonthDecisionSettings()} header={<div className={styles.controls}>
         {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
           : <MonthDataStatus entry={entry} compact />}
-        {entry.targetMonth === "2026-11" && <a href={simulation ? monthPlanningHref(entry.targetMonth, "previsions") : novemberForecastSimulationHref}
-          className={styles.headerLink}>{simulation ? officialForecastLabel(entry) : novemberForecastSimulationLabel}</a>}
+
         <a href={monthPlanningHref(entry.targetMonth, "bilan")} className={styles.headerLink}>Voir le bilan du mois</a>
       </div>} />
   </div>;

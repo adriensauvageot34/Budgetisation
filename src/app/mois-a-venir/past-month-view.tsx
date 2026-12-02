@@ -15,7 +15,7 @@ export function PastMonthView({ targetMonth, review, entry, referenceAvailable =
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-2xl font-black">Notre bilan du mois passé</h2><p className="mt-2 text-slate-600">Prévu, réalisé et écart, à partir des prévisions réellement conservées et des opérations importées.</p></div>
       {referenceAvailable && forecastWindowMonths.includes(targetMonth)
-        ? <a className={`${material.clayButton} inline-flex items-center px-4 py-2 text-sm font-bold`} href={monthPlanningHref(targetMonth)}>Voir les prévisions de référence</a>
+        ? <a className={`${material.clayButton} inline-flex items-center px-4 py-2 text-sm font-bold`} href={monthPlanningHref(targetMonth, "previsions")}>Voir les prévisions de référence</a>
         : <a className="text-sm font-bold underline" href="/mois-a-venir">Mois courant</a>}
     </header>
     {entry && <MonthDataStatus entry={entry} />}

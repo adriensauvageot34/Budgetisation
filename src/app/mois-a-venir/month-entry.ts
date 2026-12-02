@@ -1,4 +1,4 @@
-import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { addDays, addMonths, parseLocalDate, parseYearMonth } from "@/core/time";
 import type { BootstrapAnalysisPeriod } from "@/server/bootstrap/types";
 
@@ -14,8 +14,6 @@ export function monthPlanningHref(month: string, view?: "bilan" | "previsions") 
   return `/mois-a-venir?month=${month}${view ? `&vue=${view}` : ""}`;
 }
 
-export const novemberForecastSimulationHref = monthPlanningHref("2026-11", "previsions") + "&simulation=juillet-2026";
-export const novemberForecastSimulationLabel = "Simuler novembre au 15 juillet";
 
 export function composerCalendarHref(month: string) {
   return `/mois-a-venir/composer/calendrier?month=${month}`;
@@ -40,18 +38,17 @@ export function globalAnalysisEntryHref(month = "") {
 }
 
 export function workspacePeriodHref(period: string, pathname: string) {
-  const realized = isArchivedRealizedMonth(period);
-  const pilot = period === JULY_COMPOSER_MONTH;
+  const realized = isArchivedRealizedMonth(period) || period === JULY_COMPOSER_MONTH;
   if (pathname === "/mois-a-venir/composer/bilan" && realized) return composerBalanceHref(period);
   if (pathname === "/mois-a-venir/composer/calendrier" && isWorkspaceMonth(period)) {
     return composerCalendarHref(period);
   }
   if (realized || isImportedRealizedMonth(period)) return realizedComposerHref(period);
-  return pilot ? JULY_V2_HREF : monthPlanningHref(period);
+  return monthPlanningHref(period);
 }
 
 export function showsArchivedForecast(targetMonth: string, currentMonth: string, view: unknown): boolean {
-  return targetMonth < currentMonth && forecastWindowMonths.includes(targetMonth) && view !== "bilan";
+  return targetMonth < currentMonth && forecastWindowMonths.includes(targetMonth) && view === "previsions";
 }
 
 export function archivedForecastCutoff(month: string) {

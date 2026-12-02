@@ -11,6 +11,7 @@ import { planningDate } from "@/server/phase2/planning-date";
 import { readSavingsGoalSummaries, readSavingsProjectPurchases } from "@/server/phase2/savings-goals";
 import type { BootstrapSession } from "@/server/bootstrap/auth";
 import type { BootstrapHousehold, BootstrapHouseholdRevision, BootstrapPerson } from "@/server/bootstrap/types";
+import { readSavingsStatements } from "@/server/phase2/bank-statements";
 import { readSavingsMargin, readSavingsMargins } from "@/server/phase2/savings-margin";
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
@@ -67,7 +68,13 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const today = planningDate(context.household.timezone);
   const months = forecastWindowMonths.filter(month => month >= today.slice(0, 7));
   const month = typeof params.month === "string" && months.includes(params.month) ? params.month : months[0];
-  const goals = await readSavingsGoalSummaries(session.supabase, context.household.householdId);
+  const [goals, statements] = await Promise.all([
+    readSavingsGoalSummaries(session.supabase, context.household.householdId),
+    readSavingsStatements(context.household.householdId).catch(error => {
+      console.warn("SAVINGS_STATEMENTS_UNAVAILABLE", error instanceof Error ? error.name : "query");
+      return [];
+    }),
+  ]);
   const year = Number(today.slice(0, 4));
   const requestedSeason = typeof params.season === "string" && /^20\d{2}$/u.test(params.season) ? Number(params.season) : undefined;
   const selectedGoal = goals.find(goal => goal.goalId === params.goal);
@@ -198,6 +205,18 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         {month ? <Suspense key={month} fallback={<p className={styles.muted}>Calcul de la marge du mois…</p>}>
           <MonthBalance month={month} reserved={assigned} saved={saved} />
         </Suspense> : <p className={styles.muted}>Aucun mois de prévision disponible.</p>}
+        {statements.length > 0 && <details className={styles.statementDetails}>
+          <summary>Soldes et mouvements des livrets</summary>
+          <p>Les relevés indiquent les sommes versées ou retirées. Les affectations aux projets se gèrent dans les cagnottes.</p>
+          {statements.map(statement => <section key={statement.accountId} aria-label={statement.label}>
+            <div className={styles.statementLine}><strong>{statement.label}</strong><b>{savingsMoney(statement.balance)}</b></div>
+            <small>Solde au {dateLabel(statement.asOf)}</small>
+            {statement.months.map(row => <div key={row.month} className={styles.statementLine}>
+              <span>{monthLabel(row.month)}</span><span>{row.deposits > 0 && "+" + savingsMoney(row.deposits)}
+                {row.deposits > 0 && row.withdrawals > 0 && " · "}{row.withdrawals > 0 && "−" + savingsMoney(row.withdrawals)}</span>
+            </div>)}
+          </section>)}
+        </details>}
         {months.length > 0 && (params.horizon === "projets"
           ? <Suspense fallback={<p role="status">Calcul des mois à préparer…</p>}>
             <ProjectHorizon session={session} householdId={household.householdId} months={months} goals={goals} />
