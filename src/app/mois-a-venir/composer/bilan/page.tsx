@@ -13,6 +13,10 @@ import styles from "../composer.module.css";
 import balanceStyles from "@/features/history-v2/balance-dashboard.module.css";
 import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
 import { MonthGoalReview } from "../../month-goal-display";
+import { readForecastReview } from "@/server/phase2/forecast-review";
+import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { forecastFocusHref } from "../../forecast-links";
+import { day, forecastMoney } from "../../forecast-budget";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bilan du mois · Composer" };
@@ -31,10 +35,11 @@ export default async function ComposerBalancePage({
   }
   const month = parseYearMonth(archivedMonth);
   const dailySeries = readBalanceDailySeries(month);
-  const [initialState, subcategories, goals] = await Promise.all([
+  const [initialState, subcategories, goals, review] = await Promise.all([
     readHistoryBalance(month),
     withProductAuthentication(readAuthenticatedSubcategoryPresentation),
     readMonthGoalReview(month).catch(() => ({})),
+    withProductAuthentication(() => readForecastReview(month)).catch(() => undefined),
   ]);
   const button = styles.reconstructionLink;
 
@@ -49,6 +54,18 @@ export default async function ComposerBalancePage({
     </AppToolbarContent>
     <ComposerBalanceDashboard key={month} month={month} initialState={initialState}
       subcategoryLabels={subcategories.labels} categoryBySubcategory={subcategories.categories}
-      initialDetail={parseHistoryOverlaySearch(search)} dailySeries={dailySeries} includeFixed={search.charges === "toutes"} />
+      initialDetail={parseHistoryOverlaySearch(search)} dailySeries={dailySeries} includeFixed={search.charges === "toutes"}
+      forecastReview={<details className={balanceStyles.forecastReview}>
+        <summary><strong>Prévu et réel</strong> <small>{review ? "Estimation du " + day(review.date) : review === null ? "Sans estimation conservée" : "Comparaison indisponible"}</small></summary>
+        {review && <><p>{!review.rows.length ? "Imports insuffisants pour comparer les postes prévus."
+          : review.partial ? "Comparaison des postes couverts par des imports complets." : "Écarts par rapport à l’estimation conservée."}</p>
+          <dl>{review.rows.slice(0, 4).map(row => <div key={row.key}>
+            <dt>{row.label}</dt><dd>{forecastMoney(row.planned)} prévus · {forecastMoney(row.actual)} constatés · <b>{Number(row.gap) > 0 ? "+" : ""}{forecastMoney(row.gap)}</b></dd>
+            {Number(row.gap) > 0 && row.largest && <small>Plus gros achat constaté · {row.largest.label} · {forecastMoney(row.largest.amount)}</small>}
+            {forecastWindowMonths.includes(nextForecastMonth(month)) && ["groceries", "tobacco-vape", "household-restaurants"].includes(row.key) &&
+              <Link href={forecastFocusHref(nextForecastMonth(month), { row: row.key === "household-restaurants" ? "leisure" : row.key })}>Revoir l’objectif du mois suivant</Link>}
+          </div>)}</dl></>}
+        {!review && <p>{review === null ? "Conservez l’estimation dans Prévisions pour pouvoir la comparer au bilan." : "La comparaison n’a pas pu être chargée."}</p>}
+      </details>} />
   </>;
 }

@@ -1,7 +1,5 @@
 "use server";
 import { assertLegacyMonthInputsWrite } from "@/server/phase2/planner/cutover";
-import { createPlanRepository } from "@/server/phase2/planner/repository";
-import { assertRevisionEvidence } from "@/server/phase2/planner/revision-evidence";
 
 import { nextForecastMonth, type ForecastTrialResult } from "@/domain/phase2/forecast-trial";
 import { canMoveForecastExpense, monthCashPath, readForecastMoves } from "@/server/phase2/forecast-move";
@@ -15,7 +13,7 @@ import { getCurrentHousehold } from "@/server/bootstrap/queries";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs, saveMonthInputs } from "@/server/phase2/month-inputs";
-import { deriveMonthScenario, monthInputsSchema, type MonthInputs } from "@/server/phase2/month-scenario";
+import { monthInputsSchema, type MonthInputs } from "@/server/phase2/month-scenario";
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 
 import { planningDate } from "@/server/phase2/planning-date";
@@ -23,7 +21,8 @@ import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contr
 import { deriveChoiceScenario, simulateMonthChoice, monthChoiceDigest } from "@/server/phase2/month-choices";
 import { monthlyEffectiveSimulation } from "@/server/phase2/planner/monthly-simulation-runtime";
 import { effectiveChoiceContext } from "@/server/phase2/planner/effective-simulation";
-import { afterForecastAddition, applyForecastReductions, readForecastEdits, withUndatedForecastEdits } from "@/server/phase2/forecast-adjustments";
+import { afterForecastAddition, applyForecastReductions, readForecastEdits, withGroceryRemainder, withUndatedForecastEdits } from "@/server/phase2/forecast-adjustments";
+import { projectPlannedExpenseCards } from "./planned-expenses-projection";
 import { projectMonthControlWorkbench } from "@/server/phase2/month-control-center";
 import type { MonthChoice } from "@/domain/phase2/month-choice-contract";
 import { makeForecastCheckpoint, insertForecastCheckpoint } from "@/server/phase2/forecast-memory";
@@ -83,7 +82,8 @@ async function mutateMonthInputs(form: FormData, controlCenter = false): Promise
     if (intent === "clear-category-target") delete categoryTargets[key];
     if (intent === "save-category-target") categoryTargets[key] = field(form, "categoryTarget");
     if (intent === "save-month-assumption") assumptions[key] = field(form, "assumptionMode") === "CUSTOM"
-      ? { mode: "CUSTOM", amount: field(form, "assumptionAmount") } : { mode: field(form, "assumptionMode") as "LOWER" | "HIGHER" };
+      ? { mode: "CUSTOM", amount: field(form, "assumptionAmount"), ...(field(form, "assumptionScope") === "FUTURE" ? { scope: "FUTURE" as const } : {}) }
+      : { mode: field(form, "assumptionMode") as "LOWER" | "HIGHER" };
     next = { ...current, decision: parseMonthDecisionSettings({ ...decision, assumptions, categoryTargets,
       goal: intent === "clear-month-goal" ? null : intent === "save-month-goal" ? field(form, "monthGoal") : decision.goal }) };
   } else if (intent === "settings") {
@@ -204,7 +204,8 @@ async function mutateMonthInputs(form: FormData, controlCenter = false): Promise
   }
   await assertLegacyMonthInputsWrite(supabase, household.householdId, targetMonth, current, next);
   await effective.assertCurrent();
-  await saveMonthInputs(supabase, household.householdId, targetMonth, user.id, next,effective.owner==="PLAN_V1"?{updatedAt:stored.updatedAt}:undefined);
+  await saveMonthInputs(supabase, household.householdId, targetMonth, user.id, next,
+    effective.owner === "PLAN_V1" || field(form, "expectedDigest") ? { updatedAt: stored.updatedAt } : undefined);
   revalidatePath("/mois-a-venir");
 }
 
@@ -244,7 +245,7 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
   const ctx = await decisionContext(targetMonth);
   try {
     const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, targetMonth, ctx.asOf);
-    const edits = readForecastEdits(rawEdits);
+    const edits = readForecastEdits(rawEdits, targetMonth, ctx.asOf);
     const official = await ctx.effective();
     const initial = official.evaluate();
     const matched = new Set(initial.scenario.observationMatches.map(item => item.plannedExpenseId));
@@ -257,11 +258,13 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
     const ids = new Set(moves.map(move => move.id));
     const expenses = [...official.expenses.filter(row => !ids.has(row.id)), ...replacements.filter(row => row.targetMonth === targetMonth)];
     const choice = effectiveChoiceContext(official);
-    const inputs = applyForecastReductions({ ...choice, expenses, effective: choice.effective && { ...choice.effective, derive: inputs => {
+    if (edits.groceriesRemaining !== undefined && official.ownership.categoryKeys.includes("groceries"))
+      throw new TypeError("FORECAST_GROCERIES_UNAVAILABLE");
+    const inputs = applyForecastReductions(withGroceryRemainder({ ...choice, expenses, effective: choice.effective && { ...choice.effective, derive: inputs => {
       const projection = official.evaluate(inputs, expenses);
       if (!projection.economicKnown) throw new TypeError("PLANNED_EFFECTIVE_PROJECTION_UNKNOWN");
       return projection.scenario;
-    } } }, edits.reductions ?? []);
+    } } }, edits.groceriesRemaining), (edits.reductions ?? []).filter(row => row.key !== "groceries" || edits.groceriesRemaining === undefined));
     const variant = official.evaluate(inputs, expenses);
     await official.assertCurrent();
     const nextMonth = nextForecastMonth(targetMonth);
@@ -285,7 +288,8 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
       }
     }
     const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
-    const amounts = presentBudgetJourney(variant.scenario, official.forecast.referencePlan).amounts;
+    const amounts = presentBudgetJourney(variant.scenario, official.forecast.referencePlan,
+      projectPlannedExpenseCards(expenses, ctx.asOf, variant.scenario.observationMatches)).amounts;
     const after = afterForecastAddition(margin(variant), edits);
     const goals = projectGoalTrialFromScenario(targetMonth, variant.scenario, official.inputs.decision, official.forecast.referencePlan,
       expenses, ctx.asOf, official.forecast.predictionEvidence?.currentEconomicEntries ?? [], official.ownership.categoryKeys, after,
@@ -293,25 +297,44 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
     return { ok: true, before: margin(initial), after, goals,
       budgetAfter: forecastBudgetReading(variant.economicKnown ? amounts : { ...amounts, resources: null }, edits),
       rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
-      cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits), next };
+      cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits),
+      alternativeCash: edits.alternativeDate ? { date: edits.alternativeDate, path: withUndatedForecastEdits(monthCashPath(variant.scenario), edits, edits.alternativeDate) } : undefined,
+      next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     return { ok: false, message: "Cet ajustement dépasse le reste estimé, ou le programme a changé. Vérifie les montants et les dates." };
   }
 }
 
+export async function saveForecastGroceryRemainder(targetMonth: string, rawAmount: string) {
+  try {
+    const amount = readForecastEdits({ groceriesRemaining: rawAmount }).groceriesRemaining;
+    if (amount === undefined) throw new TypeError("FORECAST_GROCERIES_UNAVAILABLE");
+    const ctx = await decisionContext(targetMonth);
+    const official = await ctx.effective();
+    if (official.ownership.categoryKeys.includes("groceries")) return { ok: false, message: "Cette enveloppe se modifie dans Édition, dans le Plan du mois." };
+    const choice = effectiveChoiceContext(official);
+    withGroceryRemainder(choice, amount);
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ targetMonth, intent: "save-month-assumption", categoryKey: "groceries",
+      assumptionMode: "CUSTOM", assumptionAmount: amount, assumptionScope: "FUTURE", expectedDigest: monthChoiceDigest(choice) })) form.set(key, value);
+    return await updateMonthControlInputs(form);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { ok: false, message: "Vérifiez le montant et les courses à confirmer, puis relancez l’essai." };
+  }
+}
+
 /** Explicit conservation only; consultation and simulation never write. */
 export async function preserveMonthForecast(targetMonth: string): Promise<{ ok: boolean; message: string }> {
   const ctx = await decisionContext(targetMonth);
-  const storedPlan = await createPlanRepository(ctx.supabase).readActivePlan(ctx.household.householdId, targetMonth);
-  if (storedPlan?.activeRevision) {
-    assertRevisionEvidence(storedPlan.activeRevision);
-    return { ok: true, message: "Le scénario appliqué est déjà conservé avec ses preuves dans la Revision du Plan." };
-  }
-  const plan = deriveMonthScenario(ctx.forecast, ctx.stored.inputs, null, ctx.asOf, ctx.expenses).economicPlan;
-  if (!plan) return { ok: false, message: "Complétez les ressources du mois avant de conserver une estimation." };
+  const effective = await ctx.effective();
+  const projection = effective.evaluate();
+  const plan = projection.scenario.economicPlan;
+  if (!projection.economicKnown || !plan) return { ok: false, message: "Complétez les montants à prévoir avant de conserver l’estimation." };
+  await effective.assertCurrent();
   await insertForecastCheckpoint(createCanonicalReadClient(), ctx.household.householdId, ctx.user.id, targetMonth, ctx.asOf,
-    makeForecastCheckpoint(ctx.forecast, ctx.stored.inputs, plan, ctx.asOf));
+    makeForecastCheckpoint(effective.forecast, projection.scenario.inputs, plan, ctx.asOf));
   revalidatePath("/mois-a-venir");
   return { ok: true, message: "Estimation conservée. Elle pourra être comparée aux imports complets du mois." };
 }

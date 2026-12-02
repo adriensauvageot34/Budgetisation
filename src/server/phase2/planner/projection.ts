@@ -9,7 +9,7 @@ import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned
 import { jsonEnvelope } from "./compiler";
 import { slotReferenceKeys } from "./plan-slot-resolver";
 
-export const PLAN_PROJECTION_MODEL = "planner-projection@v2-headless";
+export const PLAN_PROJECTION_MODEL = "planner-projection@v3-headless";
 const sum = (values: readonly (string | null)[]): string | null => values.some(v => v === null) ? null : values.reduce<Big>((n, v) => n.plus(v!), new Big(0)).toFixed(2);
 const unknownCodes = new Set(["COMPONENT_COST_UNKNOWN", "OWNED_SLOT_COST_UNKNOWN", "OWNED_SLOT_FINANCIAL_REFERENCE_UNRESOLVED",
   "OWNED_SLOT_OBSERVED_RECONCILIATION_REQUIRED", "OWNED_SLOT_CONDITION_UNRESOLVED", "OWNED_SLOT_FINANCIAL_MAPPING_AMBIGUOUS",

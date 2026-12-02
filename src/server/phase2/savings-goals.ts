@@ -175,5 +175,6 @@ export function projectSavingsReservations(entries: readonly SavingsMonthEntry[]
     id: entry.id, kind: "SAVINGS", label: entry.project === "travel" ? `Voyage · ${entry.label}` : entry.label,
     amount: savingsEuros(entry.cents), dueDate: null,
     adjustability: "PROTECTED", source: "ANNUAL_PLAN", annualGoalRef: savingsGoalRef + entry.goalId,
+    ...(entry.status === "planned" ? { availableForLinkedPurchases: true as const } : {}),
   }));
 }

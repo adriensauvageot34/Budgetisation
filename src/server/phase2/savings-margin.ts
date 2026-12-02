@@ -54,7 +54,7 @@ async function calculateSavingsMargin(planner: AuthorizedPlanner, month: string,
   const scenario = drafted?.scenario ?? effective!.scenario;
   const reference = scenario.planningReference;
   const limits: string[] = [];
-  if (reference.resources.some(item => item.amount === null)) limits.push("Revenus à compléter");
+  if (reference.resources.some(item => item.pocket === "BANK_CASH" && item.amount === null)) limits.push("Revenus bancaires à compléter");
   if (scenario.fixedExpenseTotal === null || drafted?.forecast.components.some(item => item.nature === "CONTRACTUAL_EXPECTED"
     && item.additiveGroup === "obligations" && item.central === null && !reference.certainOutflows.excludedKeys.includes(item.key))) {
     limits.push("Charges fixes à compléter");
@@ -63,7 +63,8 @@ async function calculateSavingsMargin(planner: AuthorizedPlanner, month: string,
   const amount = drafted ? drafted.amount : effective!.projection ? effective!.projection.plan.economicMonthEndRemainder
     : scenario.economicPlan?.scenarios.central ?? null;
   return amount === null ? { month, cents: null, limits: ["Prévisions du mois à compléter"] }
-    : { month, cents: new Big(amount).times(100).round().toNumber(), limits: [] };
+    : { month, cents: new Big(amount).times(100).round().toNumber(),
+      limits: reference.resources.filter(item => item.pocket === "MEAL_BENEFIT" && item.amount === null).map(item => item.label + " à renseigner") };
 }
 
 export const readSavingsMargin = cacheForServerRender(async (month: string): Promise<SavingsMargin> => {

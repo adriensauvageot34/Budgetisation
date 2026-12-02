@@ -355,3 +355,8 @@
   .projectDrawer { border-radius: 0; border: 0; }
   .drawerBody { padding-inline: 10px; }
 }
+.projectHorizon { display: grid; gap: .45rem; margin-block: .6rem; }
+.projectHorizon ul { display: grid; gap: .3rem; }
+.projectHorizon li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .12rem .5rem; border-bottom: 1px solid #e8dfec; padding-block: .25rem; }
+.projectHorizon li small { grid-column: 1 / -1; }
+.projectHorizon a { text-decoration: underline; }

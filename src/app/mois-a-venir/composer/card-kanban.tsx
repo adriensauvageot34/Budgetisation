@@ -10,6 +10,7 @@ import { isArchivedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedCom
 import { monthLabel, plannedDayLabel } from "./display";
 import composer from "./composer.module.css";
 import styles from "./card-kanban.module.css";
+import { KanbanReceipt, KanbanTriage } from "./kanban-triage";
 
 const lanes = {
   incomplete: { label: "À compléter", icon: ClipboardPenLine, hint: "Date, lieu ou prix à préciser" },
@@ -40,6 +41,7 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
       <h1 id="card-kanban-title">Suivi des cartes <span>{monthLabel(month)}</span></h1>
       <p><CalendarDays size={15} aria-hidden /> Point au {plannedDayLabel(cutoff)}</p>
     </header>
+    <KanbanReceipt forecast={forecast}>
     <div className={styles.lanes}>
       {cardLanes.map(laneId => {
         const lane = lanes[laneId];
@@ -61,6 +63,7 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
               </>;
               const goal = card.goalPost;
               return <li key={card.id}>{card.href ? <Link href={card.href} prefetch={false}>{content}</Link> : <div>{content}</div>}
+                {card.triage && <KanbanTriage month={month} cutoff={cutoff} card={card} />}
                 {goal && targets[goal] != null && card.lane !== "lost" && <Link className={styles.goalLink} data-card-goal={goal}
                   href={forecastFocusHref(month, { row: goal }, simulation)} prefetch={false}>
                   {monthGoalPosts[goal]} · objectif {forecastMoney(targets[goal])}
@@ -71,5 +74,6 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
         </section>;
       })}
     </div>
+    </KanbanReceipt>
   </section>;
 }

@@ -23,12 +23,15 @@ export async function previewJulyMoves(raw: unknown, rawEdits?: unknown): Promis
   if (!context.household) return { ok: false, message: "Le foyer n’est plus accessible." };
   try {
     const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, JULY_COMPOSER_MONTH, "2026-07-16");
-    const edits = readForecastEdits(rawEdits);
+    const edits = readForecastEdits(rawEdits, JULY_COMPOSER_MONTH, "2026-07-16");
+    if (edits.groceriesRemaining !== undefined) throw new TypeError("FORECAST_GROCERIES_UNAVAILABLE");
     const { baseline, budget, pilot } = await readJulyPlanning(context, session.supabase, moves, edits.reductions, "estimate");
     const window = julyBudgetWindow(budget);
     return { ok: true, before: baseline.final.central, after: afterForecastAddition(budget.final.central, edits),
       budgetAfter: forecastBudgetReading(presentJulyBudgetJourney(budget).amounts, edits),
       cashBefore: julyForecastCash(baseline, pilot.cashAtCutoff), cashAfter: withUndatedForecastEdits(julyForecastCash(budget, pilot.cashAtCutoff), edits),
+      alternativeCash: edits.alternativeDate ? { date: edits.alternativeDate,
+        path: withUndatedForecastEdits(julyForecastCash(budget, pilot.cashAtCutoff), edits, edits.alternativeDate) } : undefined,
       rangeAfter: [afterForecastAddition(budget.final.low, edits)!, afterForecastAddition(budget.final.high, edits)!],
       remainingAfter: { ...window, expenses: total(window.expenses, forecastAddition(edits))!, difference: difference(window.difference, forecastAddition(edits))! },
       next: moves.some(move => move.date > "2026-07-31") ? {
@@ -60,7 +63,8 @@ export async function previewNovemberReplayMoves(raw: unknown, rawEdits?: unknow
   }
   try {
     const moves = Array.isArray(raw) && raw.length === 0 ? [] : readForecastMoves(raw, month, cutoff);
-    const edits = readForecastEdits(rawEdits);
+    const edits = readForecastEdits(rawEdits, month, cutoff);
+    if (edits.groceriesRemaining !== undefined) throw new TypeError("FORECAST_GROCERIES_UNAVAILABLE");
     const baseline = await readAtCutoff(month);
     const before = baseline.evaluate();
     const matched = new Set(before.observationMatches.map(item => item.plannedExpenseId));
@@ -93,7 +97,10 @@ export async function previewNovemberReplayMoves(raw: unknown, rawEdits?: unknow
     return { ok: true, before: before.economicPlan?.narrative.final.central ?? null, after: afterForecastAddition(final?.central ?? null, edits),
       budgetAfter: forecastBudgetReading(presentBudgetJourney(after, baseline.forecast.referencePlan).amounts, edits),
       rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
-      cashBefore: monthCashPath(before), cashAfter: withUndatedForecastEdits(monthCashPath(after), edits), next };
+      cashBefore: monthCashPath(before), cashAfter: withUndatedForecastEdits(monthCashPath(after), edits),
+      alternativeCash: edits.alternativeDate ? { date: edits.alternativeDate,
+        path: withUndatedForecastEdits(monthCashPath(after), edits, edits.alternativeDate) } : undefined,
+      next };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     return { ok: false, message: "Cette dépense ne peut plus être déplacée dans la projection au 15 juillet." };

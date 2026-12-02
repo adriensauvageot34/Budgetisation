@@ -18,6 +18,7 @@ type Proof = "Banque" | "GPS" | "Achat rapproché";
 export type TrackedCard = Readonly<{
   id: string; label: string; date: string | null; amount: string | null; lane: CardLane;
   missing: readonly Missing[]; proof?: Proof; href?: string; goalPost?: MonthGoalPost;
+  triage?: { version: string; candidates: readonly { key: string; label: string; date: string; amount: string }[] };
 }>;
 
 const lost = (status?: string) => /^(?:annul[ée]e?|non r[ée]alis[ée]e?|perdue?|cancelled)$/iu.test(status ?? "");
@@ -41,7 +42,7 @@ export function trackPlannedCards(month: string, cutoff: string, expenses: reado
       const { startDate, endDate } = getPlannedExpenseDateRange(card);
       return tracked({ id: card.id, label: card.title, date: startDate, amount: card.grossCost, href: base + encodeURIComponent(card.id), goalPost: goalPostForCard(card),
         proof: card.observedMatch ? card.observedMatch.bankObserved ? "Banque" : "Achat rapproché" : undefined }, cutoff,
-      { endDate, human: card.status === "DECLARED_REALIZED", missingPrice: !!card.context.project?.unpricedComponents?.length,
+      { endDate, cancelled: !!card.context.cancelledAt, human: card.status === "DECLARED_REALIZED", missingPrice: !!card.context.project?.unpricedComponents?.length,
         missingPlace: (card.context.purchaseMode === "IN_STORE" || ["visit_trip", "night_out", "activity"].includes(card.familyKey))
           && !card.context.place && !card.context.route?.stops.length && !card.context.housePartyPlaceMode
           && !Object.keys(card.context.childLocalPlaceRefs ?? {}).length });

@@ -30,7 +30,7 @@ export type ForecastDecision = {
 };
 type DecisionCard = { grossCost: string; status: string; needsRealityConfirmation: boolean; observedMatch?: unknown;
   costItems?: PlannedExpenseScenarioEntry["costItems"];
-  context: { project?: { unpricedComponents?: readonly unknown[] } } };
+  context: { project?: { unpricedComponents?: readonly unknown[] }; repair?: unknown } };
 export type BudgetJourney = {
   amounts: Amounts;
   evidence?: Partial<Record<ForecastStage, ForecastEvidence>>;
@@ -115,7 +115,9 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   const vehicle = grouped(["manon-work-mobility"], true);
   const remainder = difference(optional, total(adrien.amount ?? "0.00", manon.amount ?? "0.00", leisure.amount ?? "0.00"));
   const essentials = splitEssential(difference(essential, vehicle.amount ?? "0.00"), essentialAmount("groceries"), essentialAmount("tobacco-vape"));
-  const project = plan?.plannedExpenses.netImpact.central ?? null;
+  const repairs = cards.filter(card => card.context.repair && !card.observedMatch);
+  const repairsCost = total(...repairs.map(card => card.grossCost))!;
+  const project = difference(plan?.plannedExpenses.netImpact.central ?? null, repairsCost);
   const fixedAmount = plan?.certainOutflows.total ?? (fixed.items.length ? fixed.total : null);
   const fixedEvidence = forecastFixedEvidence(fixed.items);
   const observed = prediction ? total(fixedEvidence.paid ?? null, prediction.importedEssential, prediction.importedOptional) : null;
@@ -125,7 +127,7 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
     : { estimated: essentialAmount(key) };
   return {
     amounts: { resources: plan?.economicResources ?? null, fixed: fixedAmount,
-      ...essentials, ...(vehicle.amount !== null ? { vehicle: vehicle.amount } : {}),
+      ...essentials, ...(vehicle.amount !== null || repairs.length ? { vehicle: total(vehicle.amount ?? "0.00", repairsCost) } : {}),
       ...(adrien.amount !== null ? { "work-adrien": adrien.amount } : {}),
       ...(manon.amount !== null ? { "work-manon": manon.amount } : {}),
       ...(leisure.amount !== null ? { leisure: leisure.amount } : {}),
@@ -137,7 +139,10 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
       groceries: categoryEvidence("groceries"),
       "tobacco-vape": categoryEvidence("tobacco-vape"),
       essential: { estimated: essentials.essential },
-      vehicle: vehicle.evidence, "work-adrien": adrien.evidence, "work-manon": manon.evidence, leisure: leisure.evidence,
+      vehicle: { ...vehicle.evidence,
+        planned: total(vehicle.evidence.planned ?? "0.00", ...repairs.filter(card => card.status === "PLANNED" && !card.needsRealityConfirmation).map(card => card.grossCost)),
+        pending: total(vehicle.evidence.pending ?? "0.00", ...repairs.filter(card => card.status !== "PLANNED" || card.needsRealityConfirmation).map(card => card.grossCost)) },
+      "work-adrien": adrien.evidence, "work-manon": manon.evidence, leisure: leisure.evidence,
       optional: { estimated: remainder },
     },
     range: final ? { quiet: final.lowConsumption, usual: final.central, expensive: final.highConsumption } : null,
@@ -147,7 +152,9 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
 /** Read the same monthly provisions used in the projection, in spending order. */
 export function forecastBudgetReading(amounts: Amounts, edits: ForecastEdits = {}) {
   const { projects, savings } = amounts;
-  const costs = { ...amounts, projects: total(projects, edits.purchase ?? "0.00"),
+  const repair = edits.purchaseKind === "repair" && amounts.vehicle !== undefined ? edits.purchase : undefined;
+  const costs = { ...amounts, ...(repair ? { vehicle: total(amounts.vehicle ?? "0.00", repair) } : {}),
+    projects: total(projects, repair ? "0.00" : edits.purchase ?? "0.00"),
     savings: total(savings, edits.savings ?? "0.00") };
   let remaining = costs.resources;
   let awaitingEssential = false;

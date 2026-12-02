@@ -1,6 +1,6 @@
 .board {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 12px;
   height: 100%;
   padding: 14px clamp(12px, 2vw, 32px);
@@ -33,5 +33,14 @@
 .tags { display: flex; gap: 3px; flex-wrap: wrap; color: var(--lane-color); font-size: .64rem; }
 .tags span { padding: 1px 4px; border-radius: 4px; background: var(--lane-tint); }
 .empty { padding: 10px 7px; color: #655574; font-size: .75rem; }
+.board:not(:has(.receipt)) { grid-template-rows: auto minmax(0, 1fr); }
+.receipt { font-size: .84rem; padding: 5px 8px; background: #e6f4eb; border-radius: 6px; }
+.receipt a { text-decoration: underline; }
+.triage { margin-block: 4px; font-size: .72rem; color: var(--lane-color); }
+.triage summary { cursor: pointer; margin-inline: 5px; font-weight: 750; }
+.triage fieldset, .triage form, .triage label { display: grid; gap: 5px; min-width: 0; }
+.triage fieldset { padding: 5px; }
+.triage :is(button,input,select) { max-width: 100%; padding: 3px; border: 1px solid #d5c7e0; border-radius: 5px; background: white; }
+.triage button { text-align: start; font-weight: 700; }
 @media (max-width: 899px) { .board { height: auto; } .lanes { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lane ul { max-height: 55vh; } }
 @media (max-width: 520px) { .lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

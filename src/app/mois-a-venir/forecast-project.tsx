@@ -10,13 +10,14 @@ import { ForecastReservationTrial } from "./forecast-connections";
 import { forecastWindowMonths } from "./month-entry";
 import styles from "./forecast-connections.module.css";
 
-export function ForecastProject({ project, payments, month, origin, canMove, cards = [] }: {
+export function ForecastProject({ project, payments, month, origin, canMove, cards = [], assignedToPurchases }: {
   project: ForecastSavingsProject;
   payments: readonly ForecastSavingsPayment[];
   month: string;
   origin: string;
   canMove: boolean;
   cards?: readonly { id: string; label: string }[];
+  assignedToPurchases?: string;
 }) {
   const destinations = forecastWindowMonths.filter(value => value > month
     && (!project.fundingDate || value <= project.fundingDate.slice(0, 7)));
@@ -31,7 +32,8 @@ export function ForecastProject({ project, payments, month, origin, canMove, car
         <strong>{project.fundingDate ? project.gap === null ? "À confirmer" : savingsMoney(project.gap)
           : project.remaining === null ? "À chiffrer" : savingsMoney(project.remaining)}</strong></div>
     </div>
-    {payments.length > 0 && <ForecastProjectPayments month={month} projectId={project.id} payments={payments} origin={origin} cards={cards} />}
+    {assignedToPurchases && Number(assignedToPurchases) > 0 && <p>{savingsMoney(Math.round(Number(assignedToPurchases) * 100))} de cette réservation couvrent des achats prévus.</p>}
+    {(payments.length > 0 || cards.length > 0) && <ForecastProjectPayments month={month} projectId={project.id} payments={payments} origin={origin} cards={cards} />}
     {canMove && project.eligible && destinations.length > 0 && (reservation
       ? <ForecastReservationTrial project={project} month={month} origin={origin} reservationId={reservation.id}
         available={reservation.cents} destination={{ first: destinations[0]!, last: destinations.at(-1)! }} />

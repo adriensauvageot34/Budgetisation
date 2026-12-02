@@ -13,7 +13,7 @@ export type SavingsAllocation = Readonly<{
 /** Preserve the existing monthly JSON shape, including metadata-free rows. */
 export type DeclaredSavingsInput = Readonly<Pick<SavingsAllocation, "id" | "label" | "amount" | "dueDate">
   & Partial<Pick<SavingsAllocation, "adjustability" | "source" | "annualGoalRef">>
-  & { kind: "SAVINGS" }>;
+  & { kind: "SAVINGS"; availableForLinkedPurchases?: true }>;
 
 export function parseSavingsMetadata(input: Record<string, unknown>): Pick<SavingsAllocation, "adjustability" | "source" | "annualGoalRef"> {
   const adjustability = input.adjustability === undefined ? "PROTECTED" : input.adjustability;

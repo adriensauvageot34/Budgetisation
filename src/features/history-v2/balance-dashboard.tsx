@@ -81,7 +81,7 @@ function DetailSlot({ kind, target, placement }: {
   return (target ? isActive(target, placement) : root?.target.kind === kind) ? detail : null;
 }
 
-export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, categoryBySubcategory, dailySeries, includeFixed }: {
+export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, categoryBySubcategory, dailySeries, includeFixed, forecastReview }: {
   readonly month: YearMonth;
   readonly initialState: Extract<HistoryV2InitialState, { kind: "balance" }>;
   readonly initialDetail?: HistoryOverlayTarget;
@@ -89,6 +89,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   readonly categoryBySubcategory: Readonly<Record<string, string>>;
   readonly dailySeries: Promise<BalanceDailySeries | null>;
   readonly includeFixed?: boolean;
+  readonly forecastReview?: ReactNode;
 }) {
   const state = useHistoryPageState(month, initialState);
   const { revision, changeLayout } = useLayoutMotion("balance-layout");
@@ -272,6 +273,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
           </BalanceRegion>
           <BalanceRegion kind="spending" headingId={id + "-spending-heading"} title="Marges du mois" icon="overview">
             {spending ? <MarginCard model={spending} /> : <DataStatus failed={state.spendingNature.status === "error"} />}
+            {forecastReview && <BalanceAtom name="forecast-review" priority={38}>{forecastReview}</BalanceAtom>}
           </BalanceRegion>
         </div>
         <div ref={right} className={styles.column} data-side="right">

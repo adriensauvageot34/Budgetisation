@@ -14,7 +14,7 @@ import type { ForecastRange } from "@/server/phase2/month-forecast";
 import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import { composerKanbanHref } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
-import { MonthGoalEditor, MonthGoalOuting } from "./month-goal-controls";
+import { MonthGoalEditor } from "./month-goal-controls";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const forecastMoney = (amount: string | number | null) => amount === null ? "À confirmer" : euros.format(Number(amount));
@@ -47,16 +47,13 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
     const { label, icon, anchor } = stageLabels[id];
     const goal = id === "groceries" || id === "tobacco-vape" || id === "leisure" ? goals?.report[id] : undefined;
     const showGoal = goals && goal && (goals.mode !== "read" || goal.target !== null);
-    const end = goals?.report.end;
     return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
       note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
       detail: showGoal ? <>
         <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
-          actionRow={modulating ? id === "leisure" ? "modulation-activities" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />
-        {id === "leisure" && end && goals.mode === "edit" && <MonthGoalOuting leisure={goal} end={end}
-          composerHref={goals.composerHref} savings={journey.amounts.savings} />}
+          actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />
         {details[id]}
       </> : details[id] };
   }
@@ -91,7 +88,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
     <h2 className="sr-only">Prévisions <span>{monthLabel(month)}</span></h2>
     <ForecastDiagnosis compact month={month} cutoff={cutoff} simulation={simulation} margin={journey.amounts.margin} range={range ? [range.expensive, range.quiet] : null}
       cash={cash} bankEnd={decision.bankEnd} bankMovement={bankMovement}
-      resourceNames={resources} unpriced={decision.unpriced} reserved={decision.reserved}
+      resourceNames={resources} resourcesEditable={!archived} unpriced={decision.unpriced} reserved={decision.reserved}
       goal={goals?.report.end}
       goalEditable={goals?.mode === "edit"}
       goalEditor={goals?.report.end && (goals.mode !== "read" || goals.report.end.target !== null) && <MonthGoalEditor month={month}

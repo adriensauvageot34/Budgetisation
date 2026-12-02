@@ -342,6 +342,7 @@ button.choiceTile:hover { background:#fff8; }
 .modulationInput { display:grid; gap:5px; padding-block:4px; }
 .modulationInput label { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; font-weight:720; }
 .modulationInput input { width:7ch; padding:3px 5px; border:1px solid #d2bde1; border-radius:5px; background:#fff; }
+.modulationInput input[type="date"] { width: auto; max-width: 100%; }
 .modulationInput > div { display:flex; flex-wrap:wrap; gap:5px; }
 .modulationInput button { padding:3px 7px; border-radius:6px; border:1px solid #d7bae9; background:#fbf5ff; color:#502b77; font-weight:750; }
 .modulationInput button:hover { background:#e8d4f6; }

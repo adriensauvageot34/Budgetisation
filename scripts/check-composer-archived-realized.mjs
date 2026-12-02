@@ -21,13 +21,14 @@ assert.equal(ARCHIVED_REALIZED_MONTHS.length, 11);
 for (const month of ARCHIVED_REALIZED_MONTHS) assert.equal(realizedComposerHref(month), `/mois-a-venir/composer?month=${month}`);
 assert.ok(["2026-03", "2026-04", "2026-05", "2026-06"].every(isArchivedRealizedMonth));
 assert.equal(isArchivedRealizedMonth("2026-07"), false);
-assert.equal(forecastWindowMonths.length, 14);
+assert.equal(forecastWindowMonths.length, 17);
 assert.equal(forecastWindowMonths[0], "2026-08");
-assert.equal(forecastWindowMonths.at(-1), "2027-09");
+assert.equal(forecastWindowMonths.at(-1), "2027-12");
 assert.equal(globalAnalysisEntryHref(), "/analyse-globale");
 assert.equal(globalAnalysisEntryHref("2026-07"), "/analyse-globale?month=2026-07");
 assert.equal(globalAnalysisEntryHref("2027-09"), "/analyse-globale?month=2027-09");
-assert.equal(globalAnalysisEntryHref("2027-10"), "/analyse-globale");
+assert.equal(globalAnalysisEntryHref("2027-10"), "/analyse-globale?month=2027-10");
+assert.equal(globalAnalysisEntryHref("2028-01"), "/analyse-globale");
 assert.equal(workspacePeriodHref("2025-08", "/analyse-globale"), "/mois-a-venir/composer?month=2025-08");
 for (const month of ["2026-08", "2026-09", "2026-10"]) {
   assert.equal(workspacePeriodHref(month, "/analyse-globale"), realizedComposerHref(month));

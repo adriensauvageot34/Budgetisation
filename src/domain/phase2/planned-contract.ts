@@ -71,6 +71,9 @@ export type PlannedProjectContext = Readonly<{
   shareTransport?: boolean;
 }>;
 export type PlannedExpenseContext = Readonly<{ participantPersonIds?: readonly string[]; travellingParticipantPersonIds?: readonly string[];
+  cancelledAt?: string;
+  savingsFunding?: Readonly<{ goalId: string; useReservation: boolean }>;
+  repair?: Readonly<{ appointmentDate?: string; deposit?: Readonly<{ costItemId: string; date: string }> }>;
   realityLink?: Readonly<{ kind: "OPERATION" | "PURCHASE_EVENT"; id: string; linkedAt: string; linkMode: "USER_CONFIRMED" }>;
   project?: PlannedProjectContext;
   restaurant?: PlannedRestaurantContext;

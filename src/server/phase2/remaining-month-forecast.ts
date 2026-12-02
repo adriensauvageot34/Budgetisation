@@ -374,7 +374,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       ? freeBaseline[k] : typeof availableAbsorption === "string" ? availableAbsorption : availableAbsorption[k]));
     let remaining = range(k => positive(new Big(baseBeforeSlots[k]).minus(absorption[k])));
     const assumption = assumptions[key];
-    if (assumption) remaining = range(k => assumption.mode === "CUSTOM" ? assumption.amount! : new Big(remaining[k]).times(assumption.mode === "LOWER" ? FORECAST_POLICY.lowerFactor : FORECAST_POLICY.higherFactor));
+    if (assumption && assumption.scope !== "FUTURE") remaining = range(k => assumption.mode === "CUSTOM" ? assumption.amount! : new Big(remaining[k]).times(assumption.mode === "LOWER" ? FORECAST_POLICY.lowerFactor : FORECAST_POLICY.higherFactor));
     const horizon = policy.calibrationHorizon(asOf, month);
     const correction = calibration[`${key}:${horizon}`] ?? calibration[key];
     if (!assumption && correction && correction.count >= FORECAST_POLICY.calibrationMonths && correction.horizon === horizon) {
@@ -384,7 +384,8 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     if (optional && !correction) remaining = { ...remaining, low: "0.00" };
     const pendingShare = new Big(baseline.central).gt(0) ? Number(basePending.central) / Number(baseline.central) : 0;
     const pending = range(k => new Big(remaining[k]).times(pendingShare));
-    const future = range(k => new Big(remaining[k]).minus(pending[k]));
+    const future = assumption?.scope === "FUTURE" ? range(() => assumption.amount!) : range(k => new Big(remaining[k]).minus(pending[k]));
+    if (assumption?.scope === "FUTURE") remaining = sumCostRanges([pending, future]);
     const declared = slot.habitual.filter(s => s.status === "DECLARED_REALIZED").reduce((n, s) => n.plus(s.amount), new Big(0));
     const planned = habitGross.minus(declared), funding = expectedFunding(key, remaining, rows, months, evidence);
     if (funding.BANK.central === null) limitations.add("EXPECTED_FUNDING_UNKNOWN");

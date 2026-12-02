@@ -1,4 +1,4 @@
-import { readForecastReturn } from "@/app/mois-a-venir/forecast-links";
+import { forecastFocusHref, readForecastReturn } from "@/app/mois-a-venir/forecast-links";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -11,7 +11,10 @@ import { planningDate } from "@/server/phase2/planning-date";
 import { readSavingsGoalSummaries, readSavingsProjectPurchases } from "@/server/phase2/savings-goals";
 import type { BootstrapSession } from "@/server/bootstrap/auth";
 import type { BootstrapHousehold, BootstrapHouseholdRevision, BootstrapPerson } from "@/server/bootstrap/types";
-import { readSavingsMargin } from "@/server/phase2/savings-margin";
+import { readSavingsMargin, readSavingsMargins } from "@/server/phase2/savings-margin";
+import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
+import { plannedLineGross } from "@/domain/phase2/planned-money";
+import { total } from "@/server/phase2/forecast-budget-presentation";
 import { readClosingGoal } from "@/server/phase2/read-month-goals";
 import { goalReading } from "@/server/phase2/month-goals";
 import { MonthGoalBadge } from "../mois-a-venir/month-goal-display";
@@ -28,6 +31,7 @@ import { GoalProjectFields } from "./goal-project-fields";
 import { FundingTrack, goalArt, projectArt, ProjectSummary, savingsProjectKeys, savingsTravelTopicKeys, TravelTopicSummary } from "./savings-presentation";
 import { SavingsFundingPlanner, SavingsPartialMove, SavingsReportSuggestions } from "./schedule-controls";
 import styles from "./savings.module.css";
+import { PlannedGoalPurchase } from "./planned-goal-purchase";
 
 export const metadata = { title: "Centre des cagnottes" };
 export const dynamic = "force-dynamic";
@@ -194,6 +198,12 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         {month ? <Suspense key={month} fallback={<p className={styles.muted}>Calcul de la marge du mois…</p>}>
           <MonthBalance month={month} reserved={assigned} saved={saved} />
         </Suspense> : <p className={styles.muted}>Aucun mois de prévision disponible.</p>}
+        {months.length > 0 && (params.horizon === "projets"
+          ? <Suspense fallback={<p role="status">Calcul des mois à préparer…</p>}>
+            <ProjectHorizon session={session} householdId={household.householdId} months={months} goals={goals} />
+          </Suspense>
+          : <Link className={styles.textLink} href={viewHref(view, requestedSeason, initialProject, selectedGoal?.goalId) + "&horizon=projets"}
+            prefetch={false}>Voir les mois à préparer pour Noël et le voyage</Link>)}
       </section>}
       filters={<div className={styles.listBar}>
         <nav aria-label="Filtrer les cagnottes" className={styles.tabs}>
@@ -219,18 +229,23 @@ async function SavingsProjectGoals({ session, household, revision, people, cards
   cards: SavingsGoal[]; projectGoals: SavingsGoal[]; months: readonly string[]; month?: string; today: string;
   destinations: { id: string; label: string }[]; selectedId?: string; reportId?: string; proposal?: { month: string; cents: number };
 }) {
-  let purchases;
+  let purchases, planned;
   try {
-    purchases = await readSavingsProjectPurchases(session.supabase, household.householdId, session.user.id, cards, revision);
+    [purchases, planned] = await Promise.all([
+      readSavingsProjectPurchases(session.supabase, household.householdId, session.user.id, cards, revision),
+      month ? readPlannedExpenses(session.supabase, household.householdId, month) : [],
+    ]);
   } catch {
     return <p className={styles.warning} role="alert">Impossible de charger les postes. Ferme le projet et réessaie.</p>;
   }
   const byGoal = Object.groupBy(purchases, item => item.goalId);
+  const plannedByGoal = Map.groupBy(planned.filter(card => card.context.savingsFunding), card => card.context.savingsFunding!.goalId);
   const recipients = savingsRecipientPortraits(household, people);
   const paymentBadges = readSavingsPurchaseBadges(session, household.householdId, purchases.map(item => item.operationId));
   const renderCard = (goal: SavingsGoal) => <GoalCard key={goal.goalId} goal={{ ...goal, purchases: byGoal[goal.goalId] ?? [] }}
     months={months} month={month} today={today} destinations={destinations} selected={selectedId === goal.goalId}
-    reportId={reportId} proposal={proposal} recipients={recipients} paymentBadges={paymentBadges} />;
+    reportId={reportId} proposal={proposal} recipients={recipients} paymentBadges={paymentBadges}
+    planned={plannedByGoal.get(goal.goalId) ?? []} />;
   if (cards[0]?.project !== "travel") return <div className={styles.cards}>{cards.map(renderCard)}</div>;
   return <div className={styles.topics}>{savingsTravelTopicKeys.map(topic => {
     const topicCards = cards.filter(goal => (goal.travelTopic ?? "other") === topic);
@@ -262,10 +277,49 @@ async function MonthBalance({ month, reserved, saved }: { month: string; reserve
 
 const monthChoices = (months: readonly string[]) => months.map(value => ({ value, label: monthLabel(value) }));
 
-function GoalCard({ goal, months, month, today, selected, reportId, proposal, destinations, recipients, paymentBadges }: {
+async function ProjectHorizon({ session, householdId, months, goals }: {
+  session: BootstrapSession; householdId: string; months: readonly string[]; goals: readonly SavingsGoal[];
+}) {
+  const open = goals.filter(goal => !goal.abandoned && !goal.purchasedComplete);
+  const start = months[0]!, last = months.at(-1)!;
+  const upcoming = open.flatMap(goal => {
+    const date = savingsFundingDate(goal);
+    return date && date.slice(0, 7) >= start ? [{ goal, date: date.slice(0, 7) }] : [];
+  });
+  const reservations = open.flatMap(goal => effectiveSavingsAllocations(goal).filter(row => row.status === "planned" && !row.accounted));
+  const linked = await Promise.all(months.map(async month => {
+    try { return (await readPlannedExpenses(session.supabase, householdId, month)).filter(card => card.context.savingsFunding && card.status === "PLANNED"); }
+    catch { return null; }
+  }));
+  const relevant = months.filter((month, index) => month === start || reservations.some(row => row.month === month)
+    || upcoming.some(row => row.date === month) || linked[index]?.length);
+  const margins = await readSavingsMargins(relevant);
+  return <section className={styles.projectHorizon} aria-label="Préparer les projets sur plusieurs mois">
+    <h3>Les mois où il faut prévoir de la place</h3>
+    <p className={styles.muted}>Marge de chaque mois après ses dépenses et ses réservations. Les soldes bancaires se vérifient mois par mois.</p>
+    <ul>{margins.map(row => {
+      const due = upcoming.filter(item => item.date === row.month);
+      const held = reservations.filter(item => item.month === row.month).reduce((sum, item) => sum + item.cents, 0);
+      const cards = linked[months.indexOf(row.month)];
+      const costs = cards?.length ? total(...cards.flatMap(card => card.costItems.map(plannedLineGross))) : null;
+      return <li key={row.month}>
+        <Link href={forecastFocusHref(row.month, { row: "savings" })}>{monthLabel(row.month)}</Link>
+        <strong>{row.cents === null ? "Marge à confirmer" : savingsMoney(row.cents) + " de marge"}</strong>
+        <small>{held > 0 && <>{savingsMoney(held)} de réservations programmées · </>}
+          {cards === null ? "Cartes indisponibles" : costs !== null ? savingsMoney(Math.round(Number(costs) * 100)) + " d’achats liés" : "Aucun achat lié prévu"}
+          {due.length > 0 && <> · {due.map(item => item.goal.label).join(", ")}</>}</small>
+        {!!row.limits.length && <small>{row.limits.join(" · ")}</small>}
+      </li>;
+    })}</ul>
+    {upcoming.some(item => item.date > last) && <p>Les échéances après {monthLabel(last)} restent visibles dans les cagnottes. La marge de ces mois est à établir.</p>}
+  </section>;
+}
+
+function GoalCard({ goal, months, month, today, selected, reportId, proposal, destinations, recipients, paymentBadges, planned }: {
   goal: SavingsGoal; months: readonly string[]; month?: string; today: string; selected: boolean; reportId?: string; proposal?: { month: string; cents: number };
   destinations: { id: string; label: string }[];
   recipients: ReadonlyMap<string, string>; paymentBadges: Promise<ReadonlyMap<string, string[]>>;
+  planned: Awaited<ReturnType<typeof readPlannedExpenses>>;
 }) {
   const progress = savingsGoalProgress(goal);
   const target = goal.targetCents ?? 0;
@@ -311,6 +365,11 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
     </div>
     {progress.purchased > 0 && <p className={styles.footnote}>{savingsMoney(progress.purchased)} achetés</p>}
     {progress.exceeded > 0 && <p className={styles.warning}>{savingsMoney(progress.exceeded)} au-dessus du budget</p>}
+    {planned.length > 0 && <ul className={styles.projectHorizon}>{planned.map(card => <li key={card.id}>
+      <Link href={forecastFocusHref(card.targetMonth, { row: "projects", item: card.id })}>{card.title}</Link>
+      <strong>{savingsMoney(Math.round(Number(total(...card.costItems.map(plannedLineGross))) * 100))}</strong>
+      <small>{card.plannedDate ? dateLabel(card.plannedDate) : "Date à préciser"}</small>
+    </li>)}</ul>}
     {!goal.abandoned && !progress.complete && progress.remaining !== null && <p className={styles.footnote}>
       {savingsMoney(progress.remaining)} à financer
     </p>}
@@ -333,6 +392,8 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
       {(progress.unassigned ?? 0) > 0 && !payableMonths.length && <p className={styles.warning}>Aucun mois ouvert avant l’échéance.</p>}
       {canLink && (action === "Lier un achat" ? <LinkPurchaseForm goal={goal} />
         : <details className={styles.linkPurchase}><summary>Lier un achat</summary><LinkPurchaseForm goal={goal} /></details>)}
+      {canLink && months.length > 0 && <PlannedGoalPurchase goalId={goal.goalId} today={today}
+        firstMonth={months[0]!} lastMonth={months.at(-1)!} suggested={goal.plannedPurchaseDate} />}
       {!!goal.livretTransfers && <p className={styles.footnote}>
         {savingsMoney(Math.abs(goal.livretTransfers))} {goal.livretTransfers > 0 ? "reçus d’autres cagnottes" : "réaffectés à d’autres cagnottes"}
       </p>}

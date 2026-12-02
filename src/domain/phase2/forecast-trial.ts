@@ -2,8 +2,9 @@ import type { MonthGoalReport } from "./month-goal-tracking";
 
 export type ForecastMove = { id: string; date: string };
 export type ForecastReduction = { key: string; amount: string; keep?: string };
-export type ForecastEdits = { reductions?: readonly ForecastReduction[]; purchase?: string; savings?: string };
-export const hasForecastEdits = (value: ForecastEdits) => Boolean(value.reductions?.length || value.purchase || value.savings);
+export type ForecastEdits = { reductions?: readonly ForecastReduction[]; groceriesRemaining?: string; purchase?: string; purchaseDate?: string;
+  alternativeDate?: string; purchaseKind?: "repair"; deposit?: string; depositDate?: string; savings?: string };
+export const hasForecastEdits = (value: ForecastEdits) => Boolean(value.reductions?.length || value.groceriesRemaining !== undefined || value.purchase || value.savings);
 export type ForecastCashPoint = { date: string; amount: string; label: string; inflow: boolean };
 export type ForecastCashPath = {
   opening: string | null;
@@ -19,6 +20,7 @@ export type ForecastBudgetStep = { id: string; amount: string | null; remaining:
 export type ForecastTrialResult =
   | { ok: true; before: string | null; after: string | null;
     cashBefore: ForecastCashPath; cashAfter: ForecastCashPath;
+    alternativeCash?: { date: string; path: ForecastCashPath };
     rangeAfter?: ForecastBudgetRange;
     remainingAfter?: ForecastBudgetWindow;
     budgetAfter?: readonly ForecastBudgetStep[];

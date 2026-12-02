@@ -4,7 +4,7 @@ import { categoryDecisionCapabilities, isDecisionCategoryKey, type CategoryDecis
 export const FORECAST_CATEGORY_KEYS = ["groceries", "tobacco-vape", "manon-work-mobility", "adrien-work-meals",
   "manon-work-meals", "adrien-work-coffee", "household-restaurants"] as const;
 export type ForecastCategoryKey = typeof FORECAST_CATEGORY_KEYS[number];
-export type MonthForecastAssumption = Readonly<{ mode: "LOWER" | "HIGHER" | "CUSTOM"; amount?: string }>;
+export type MonthForecastAssumption = Readonly<{ mode: "LOWER" | "HIGHER" | "CUSTOM"; amount?: string; scope?: "FUTURE" }>;
 export type MonthDecisionSettings = Readonly<{ version: "month-decision@v2";
   assumptions: Readonly<Record<string, MonthForecastAssumption>>; goal: string | null; categoryTargets: Readonly<Record<string, string>> }>;
 export const defaultMonthDecisionSettings = (): MonthDecisionSettings => ({ version: "month-decision@v2", assumptions: {}, goal: null, categoryTargets: {} });
@@ -25,9 +25,10 @@ export function parseMonthDecisionSettings(raw: unknown): MonthDecisionSettings 
       || categoryDecisionCapabilities(key)?.adjustability === "FIXED"
       || !item || typeof item !== "object" || Array.isArray(item)) throw new TypeError("MONTH_ASSUMPTION_INVALID");
     const a=item as Record<string,unknown>;
-    if (!["LOWER","HIGHER","CUSTOM"].includes(String(a.mode)) || Object.keys(a).some(k=>!["mode","amount"].includes(k))
+    if (!["LOWER","HIGHER","CUSTOM"].includes(String(a.mode)) || Object.keys(a).some(k=>!["mode","amount","scope"].includes(k))
+      || (a.scope !== undefined && (a.scope !== "FUTURE" || key !== "groceries" || a.mode !== "CUSTOM"))
       || (a.mode !== "CUSTOM" && a.amount !== undefined)) throw new TypeError("MONTH_ASSUMPTION_INVALID");
-    assumptions[key]=a.mode === "CUSTOM" ? {mode:"CUSTOM",amount:decisionAmount(a.amount)}
+    assumptions[key]=a.mode === "CUSTOM" ? {mode:"CUSTOM",amount:decisionAmount(a.amount), ...(a.scope === "FUTURE" ? { scope: "FUTURE" as const } : {})}
       : {mode:a.mode as "LOWER"|"HIGHER"};
   }
   const rawTargets = value.categoryTargets === undefined ? {} : value.categoryTargets;

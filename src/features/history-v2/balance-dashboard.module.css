@@ -979,3 +979,15 @@
 :global(html:active-view-transition-type(balance-layout)) .panel[data-panel="spending"] { view-transition-name: balance-spending; }
 :global(html:active-view-transition-type(balance-layout)) .panel[data-panel="categories"] { view-transition-name: balance-categories; }
 :global(html:active-view-transition-type(balance-layout)) .panel[data-panel="life"] { view-transition-name: balance-life; }
+.forecastReview {
+  padding-block: .45rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  font-size: .82rem;
+}
+.forecastReview summary { cursor: pointer; }
+.forecastReview summary small { margin-inline-start: .4rem; }
+.forecastReview dl { display: grid; gap: .45rem; }
+.forecastReview dl div { display: grid; gap: .1rem; }
+.forecastReview dt { font-weight: 700; }
+.forecastReview dd { margin: 0; }
+.forecastReview a { text-decoration: underline; }

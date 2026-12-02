@@ -35,10 +35,18 @@ export function plannedObservationCategory(expense: Pick<PlannedExpenseScenarioE
   const roots = new Set(expense.costItems.map(item => item.baselineKey ?? (["restaurant", "fast_food"].includes(item.modulePath?.at(-1) ?? "") ? "household-restaurants" : null)));
   return roots.size === 1 ? [...roots][0]! : null;
 }
-export function coherentPlannedObservation(expense: Pick<PlannedExpenseScenarioEntry, "costItems" | "context">, row: EconomicReferenceEntry,
+export function coherentPlannedObservation(expense: Pick<PlannedExpenseScenarioEntry, "costItems" | "context" | "plannedDate">, row: EconomicReferenceEntry,
   matchesCategory: (key: string, row: EconomicReferenceEntry) => boolean, personNames: Readonly<Record<string, string>>) {
   const key = plannedObservationCategory(expense);
   const refs = [...(expense.context?.participantPersonIds ?? []), ...(expense.context?.participantRefs ?? []).flatMap(r => r.kind === "HOUSEHOLD_PERSON" ? [r.personId] : [])];
+  if (row.amountStatus !== "PARTIAL" && (expense.context?.repair || expense.context?.savingsFunding)
+    && expense.plannedDate && Math.abs(Date.parse(row.date) - Date.parse(expense.plannedDate)) <= 7 * 86400000
+    && expense.costItems.reduce((sum, item) => sum.plus(plannedLineGross(item)), new Big(0)).eq(row.amount)) {
+    if (expense.context.repair) return /r[ée]paration|entretien|garage|pi[èe]ce/iu.test(row.subcategory);
+    // A linked purchase lacks a universal bank category. Suggest exact amounts in a narrow window;
+    // the automatic matcher still requires a separate merchant and funding match.
+    return true;
+  }
   return row.amountStatus !== "PARTIAL" && key !== null && matchesCategory(key, row)
     && (row.person === null || refs.some(id => personNames[id] === row.person));
 }

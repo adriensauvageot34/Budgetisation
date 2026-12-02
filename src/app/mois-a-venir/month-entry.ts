@@ -3,7 +3,7 @@ import { addDays, addMonths, parseLocalDate, parseYearMonth } from "@/core/time"
 import type { BootstrapAnalysisPeriod } from "@/server/bootstrap/types";
 
 const forecastStart = parseYearMonth("2026-08");
-const forecastEnd = parseYearMonth("2027-09");
+const forecastEnd = parseYearMonth("2027-12");
 export const forecastWindowMonths: readonly string[] = (() => {
   const months: string[] = [];
   for (let month = forecastStart; month <= forecastEnd; month = addMonths(month, 1)) months.push(month);

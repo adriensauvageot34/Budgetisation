@@ -42,6 +42,9 @@ import { canMoveForecastExpense, monthCashPath } from "@/server/phase2/forecast-
 import { total } from "@/server/phase2/forecast-budget-presentation";
 import { forecastModulation } from "./forecast-modulation";
 import { forecastAdjustableRemainder } from "@/server/phase2/forecast-adjustments";
+import { readGroceryRhythm } from "@/server/phase2/grocery-rhythm";
+import { ForecastGroceryRemainder } from "./forecast-adjustment-controls";
+import { PreserveForecastButton } from "./month-decision-tools";
 import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-tracking";
 import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
 
@@ -156,6 +159,9 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
   const essentialRows = categories(false), optionalRows = categories(true);
+  const groceries = prediction?.essential.find(category => category.key === "groceries");
+  const groceryRhythm = predictionEvidence && groceries
+    ? readGroceryRhythm(predictionEvidence, targetMonth, today, !groceries.coverage.sufficientForExpiration) : null;
   const essentialDetail = (key: string) => essentialRows.find(row => row.id === key)?.detail
     ?? <p>Estimation à confirmer pour ce mois.</p>;
   const optionalDetail = (keys: readonly string[]) => {
@@ -183,13 +189,16 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     const edit = composerHref && returnToForecast(composerHref + "&carte=" + encodeURIComponent(card.id), origin);
     const matched = card.observedMatch;
     const linked = confirmedLinks(card);
+    const intendedGoal = card.context.savingsFunding && savingsProjects.find(goal => goal.id === card.context.savingsFunding?.goalId);
+    const covered = plan?.savingsPurchaseCoverage?.[card.id];
     const canTry = (!readOnly || replayTrial) && canMoveForecastExpense(card, today, !!matched);
     const candidates = card.needsRealityConfirmation ? plan?.observationCandidates[card.id]?.slice(0, 3) ?? [] : [];
     const knownPrice = card.costItems.length > 0 && !card.context.project?.unpricedComponents?.length;
     return {
       id: card.id, label: card.title, value: knownPrice || matched ? forecastMoney(card.grossCost) : "À chiffrer",
       note: linked[0] ? savingsProjects.find(goal => goal.id === linked[0]?.goalId)?.label ?? "Cagnotte liée"
-        : matched ? "Observé" : card.needsRealityConfirmation ? "À vérifier" : day(card.plannedDate) + " · Prévu",
+        : intendedGoal ? "Cagnotte · " + intendedGoal.label
+          : matched ? "Observé" : card.needsRealityConfirmation ? "À vérifier" : day(card.plannedDate) + " · Prévu",
       detail: <>
         <div className={connectionStyles.cardLayout}>
           <div>
@@ -200,6 +209,16 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
           </div>
           <ForecastTiming id={card.id} date={card.plannedDate} dateKind="card" origin={origin} item={card.id} />
         </div>
+        {card.context.repair?.appointmentDate && <p>Rendez-vous au garage · {day(card.context.repair.appointmentDate)}</p>}
+        {card.context.repair?.deposit && <p>Acompte · {day(card.context.repair.deposit.date)} · {forecastMoney(card.costItems.find(item => item.id === card.context.repair?.deposit?.costItemId)?.unitAmount ?? null)}</p>}
+        {intendedGoal && <>
+          <Link href={forecastGoalHref(targetMonth, intendedGoal.id, origin)} prefetch={false}>Voir la cagnotte · {intendedGoal.label}</Link>
+          {!matched && <ForecastFacts rows={[
+            ["Couvert par une réservation du mois", forecastMoney(covered ?? "0.00")],
+            ["En plus des réservations", forecastMoney(difference(card.grossCost, covered ?? "0.00"))],
+          ]} />}
+          {matched?.observedRef.kind === "OPERATION" && linked.length === 0 && <p>Débit retrouvé. Ouvrez la cagnotte pour le rattacher comme achat réalisé.</p>}
+        </>}
         {candidates.length > 0 && <div className={connectionStyles.comparison}>
           {candidates.map(candidate => {
             const href = candidate.kind === "OPERATION" ? forecastPaymentHref(candidate.date, candidate.id, origin) : undefined;
@@ -243,17 +262,19 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       </div> };
   }));
   const goalIds = new Set([...savingsProjects.filter(goal => goal.reserved > 0 || goal.eligible && goal.fundingDate?.startsWith(targetMonth + "-")).map(goal => goal.id),
-    ...linkedSavingsPurchases.map(goal => goal.goalId)]);
+    ...linkedSavingsPurchases.map(goal => goal.goalId),
+    ...plannedExpenses.flatMap(card => card.context.savingsFunding ? [card.context.savingsFunding.goalId] : [])]);
   const goalRows: ForecastRow[] = [...goalIds].flatMap(id => {
     const project = savingsProjects.find(goal => goal.id === id);
     const trace = linkedSavingsPurchases.find(goal => goal.goalId === id);
     const origin = originFor("savings", id);
     const payments = savingsPayments.filter(payment => payment.goalId === id);
-    const linkedCards = plannedExpenses.filter(card => confirmedLinks(card).some(payment => payment.goalId === id))
+    const linkedCards = plannedExpenses.filter(card => card.context.savingsFunding?.goalId === id || confirmedLinks(card).some(payment => payment.goalId === id))
       .map(card => ({ id: card.id, label: card.title }));
     if (project) return [{ id, label: project.label, value: savingsMoney(project.reserved),
       note: project.fundingDate ? "Échéance · " + day(project.fundingDate) : undefined,
-      detail: <ForecastProject project={project} payments={payments} month={targetMonth} origin={origin} cards={linkedCards} canMove={!readOnly} /> }];
+      detail: <ForecastProject project={project} payments={payments} month={targetMonth} origin={origin} cards={linkedCards} canMove={!readOnly}
+        assignedToPurchases={total(...linkedCards.map(card => plan?.savingsPurchaseCoverage?.[card.id] ?? "0.00")) ?? undefined} /> }];
     return trace ? [{ id, label: trace.label, value: savingsMoney(trace.boughtCents) + " achetés",
       note: savingsMoney(trace.reservedCents) + " encore réservés ce mois",
       detail: <><ForecastProjectPayments payments={payments} projectId={id} month={targetMonth} origin={origin} cards={linkedCards} />
@@ -282,14 +303,35 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     projects: "Part en plus des enveloppes",
     margin: "Ressources restantes après les dépenses et les réservations",
   }, {
-    resources: <><ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
+    resources: <>{resources.some(row => row.pocket === "MEAL_BENEFIT" && row.amount === null) && <p>
+      La marge utilise les ressources chiffrées. Renseignez les chargements du mois pour compléter le calcul des titres-restaurant.
+    </p>}<ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
     fixed: <ForecastPost amount={journey.amounts.fixed} evidence={fixed} focus={["Charges encore à payer", fixed.due ?? null]}
       context={Number(fixed.pending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
       <ForecastPostOperations title="Échéances du mois" rows={chargeOperations} />
     </ForecastPost>,
-    groceries: <><BenefitPostFunding wallets={scenario.benefitWallets} post="groceries" />{essentialDetail("groceries")}</>,
+    groceries: <>
+      {groceryRhythm && <div>
+        <ForecastFacts rows={[
+          ["Passages observés", String(groceryRhythm.visits)],
+          ["Panier typique", groceryRhythm.basket === null ? "À confirmer" : forecastMoney(groceryRhythm.basket)],
+          ...(groceryRhythm.usualVisits === null ? [] : [["Passages habituels à cette date", String(groceryRhythm.usualVisits)] as [string, string]]),
+          ...(groceryRhythm.usualBasket === null ? [] : [["Panier typique de référence", forecastMoney(groceryRhythm.usualBasket)] as [string, string]]),
+        ]} />
+        {groceryRhythm.bankOnly && <small>Comparaison des paniers payés entièrement par le compte bancaire.</small>}
+        {groceryRhythm.partial && <small>Imports partiels. Le nombre de passages observés peut encore augmenter.</small>}
+        {groceryRhythm.explanation && <p>{groceryRhythm.explanation}</p>}
+      </div>}
+      <BenefitPostFunding wallets={scenario.benefitWallets} post="groceries" />
+      {essentialDetail("groceries")}
+      {!readOnly && groceries && !controlledCategories.includes("groceries") &&
+        <ForecastGroceryRemainder month={targetMonth} amount={groceries.futureExpectedEconomic.central} />}
+      {!readOnly && controlledCategories.includes("groceries") && composerHref && <Link href={composerHref}>Modifier l’enveloppe de courses dans Édition</Link>}
+    </>,
     "tobacco-vape": essentialDetail("tobacco-vape"),
-    vehicle: essentialDetail("manon-work-mobility"),
+    vehicle: <>{essentialDetail("manon-work-mobility")}
+      <ForecastBreakdown rows={cardRows.filter(row => plannedExpenses.some(card => card.id === row.id && card.context.repair))} useFocus />
+      {modulating && <ForecastJump row="repair-trial">Tester un devis de réparation</ForecastJump>}</>,
     essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
     "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
@@ -310,7 +352,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
         [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
         [ "Effet sur la marge", forecastMoney(difference("0.00", plan.plannedExpenses.netImpact.central)) ]]} />}
-      <ForecastBreakdown rows={cardRows} useFocus />
+      <ForecastBreakdown rows={cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair))} useFocus />
       {savedDraft && <p>Le brouillon Composer contient {savedDraft.rootCount} carte{savedDraft.rootCount === 1 ? "" : "s"}. <Link href={savedDraft.composerHref}>Reprendre le brouillon</Link></p>}
       {showEmptyCardActions && <>
         {plannedControl}
@@ -338,7 +380,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     optional: adjustable(false), activities: cardRows.filter(card => adjustableCards.has(card.id)), groceryCard: groceryCard?.id,
     optionalDetails: <ForecastBreakdown rows={optionalRows} />,
     savingsHref: !readOnly ? returnToForecast("/cagnottes?month=" + targetMonth, originFor("modulation-savings")) : undefined,
-    purchaseHref: !readOnly ? composerHref : undefined,
+    purchaseHref: !readOnly && composerHref ? returnToForecast(composerHref, originFor("margin")) : undefined,
+    month: targetMonth, earliest: today, savingsProtected: plan?.savingsAllocations.protectedTotal,
   }));
   const changes = decision?.change;
   const deviations = current && prediction ? [...prediction.essential, ...prediction.optional]
@@ -419,5 +462,5 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
       cash={monthCashPath(scenario)} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
-      actions={header} goals={monthGoals} />} />;
+      actions={<>{header}{!readOnly && <PreserveForecastButton targetMonth={targetMonth} />}</>} goals={monthGoals} />} />;
 }

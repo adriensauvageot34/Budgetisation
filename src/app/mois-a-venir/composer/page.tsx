@@ -36,7 +36,7 @@ import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { readMonthPredictionEvidence } from "@/server/phase2/month-prediction-evidence";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { projectPlannedExpenseCards } from "../planned-expenses-projection";
-import { reconcilePlannedObservations } from "@/server/phase2/planned-observation-reconciliation";
+import { coherentPlannedObservation, economicObservations, reconcilePlannedObservations } from "@/server/phase2/planned-observation-reconciliation";
 import { matchesForecastCategory } from "@/server/phase2/remaining-month-forecast";
 import { planningDate } from "@/server/phase2/planning-date";
 import { readCancelledPlanCards } from "@/server/phase2/planner/repository";
@@ -76,15 +76,30 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
         () => composerDraftAutosaveEnabledFor(planner.userId) ? readComposerDrafts(planner, month) : Promise.resolve(null));
     });
     const [opening, expenses, evidence, cancelled, goalSettings] = await Promise.all([
-      opened, readPlannedExpenses(session.supabase, householdId, month),
+      opened, readPlannedExpenses(session.supabase, householdId, month, { includeCancelled: true }),
       readMonthPredictionEvidence(createCanonicalReadClient(), householdId, month, simulation || archive, { asOfDate: cutoff, timezone }),
       simulation || archive ? [] : readCancelledPlanCards(session.supabase, householdId, month),
       goals,
     ]);
-    const relevant = simulation || archive ? expenses.filter(card => card.status === "PLANNED" || card.updatedAt.slice(0, 10) <= cutoff) : expenses;
-    const observed = reconcilePlannedObservations(relevant, evidence.currentEconomicEntries.filter(row => row.date <= cutoff), matchesForecastCategory, evidence.personNamesById);
+    const relevant = simulation || archive ? expenses.filter(card => card.createdAt.slice(0, 10) <= cutoff &&
+        (card.status === "PLANNED" || card.updatedAt.slice(0, 10) <= cutoff)).map(card => {
+          if (!card.context.cancelledAt || card.context.cancelledAt.slice(0, 10) <= cutoff) return card;
+          return { ...card, context: { ...card.context, cancelledAt: undefined } };
+        }) : expenses;
+    const observations = economicObservations(evidence.currentEconomicEntries.filter(row => row.date <= cutoff));
+    const observed = reconcilePlannedObservations(relevant.filter(card => !card.context.cancelledAt), observations, matchesForecastCategory, evidence.personNamesById);
     const roots = opening ? forecastPlanContexts(opening.readModel.preview, opening.readModel.semanticState) : [];
-    const cards = trackPlannedCards(month, cutoff, projectPlannedExpenseCards(relevant, cutoff, observed.matches), roots);
+    const externalCards = new Map(relevant.map(card => [card.id, card]));
+    const cards = trackPlannedCards(month, cutoff, projectPlannedExpenseCards(relevant, cutoff, observed.matches), roots).map(card => {
+      const source = externalCards.get(card.id);
+      if (!source || simulation || archive || month < today.slice(0, 7) || roots.some(root => root.id === card.id)
+        || card.lane === "evidence") return card;
+      const candidates = card.lane === "overdue" || card.lane === "human" ? observations
+        .filter(row => coherentPlannedObservation(source, row, matchesForecastCategory, evidence.personNamesById))
+        .slice(0, 3).map(row => ({ key: row.purchaseEventId ? "PURCHASE_EVENT:" + row.purchaseEventId : "OPERATION:" + row.operationId,
+          label: row.merchant || row.subcategory, date: row.date, amount: row.amount })) : [];
+      return { ...card, triage: { version: source.updatedAt, candidates } };
+    });
     const active = new Set(cards.map(card => card.id));
     const lostCards = cancelled.filter(card => !active.has(card.id)).map(card => ({
       id: card.id, label: card.label, date: isForecastDate(card.date) ? card.date : null,
@@ -160,6 +175,6 @@ export default async function ComposerPage({ searchParams }: { searchParams: Pro
     : undefined;
   return <><ComposerEditor key={rootRelationAccess?.scopeKey ?? month} rootRelationAccess={rootRelationAccess} initialModel={model} transport={composerInteraction} initialDrafts={drafts} snapshotMetrics={!!observed.metrics} previewHttp={process.env.COMPOSER_PREVIEW_HTTP_ENABLED === "1"}
     durableDraftHttp={!!drafts} reconstruction={reconstruction ?? undefined} julyPilot={julyPilot}
-    returnHref={returnHref} initialEditCard={forecastReport ? undefined : initialEditCard} forecastReport={forecastReport} forecastExtra={readForecastExtra(params.extra, params.montant)} />
+    returnHref={returnHref} initialEditCard={forecastReport ? undefined : initialEditCard} forecastReport={forecastReport} forecastExtra={readForecastExtra(params.extra, params.montant, params.date, month)} />
     {observed.metrics && <span hidden data-snap-server={JSON.stringify(observed.metrics)} />}</>;
 }

@@ -138,7 +138,8 @@ export const monthInputsSchema = { parse(value: unknown): MonthInputs {
         || typeof item.label !== "string" || item.label.trim().length < 1 || item.label.length > 120
         || item.kind !== "SAVINGS") throw new TypeError("MONTH_INPUT_DECLARED_OUTFLOW_INVALID");
       return { id: item.id, label: item.label.trim(), amount: parseMoney(item.amount),
-        dueDate: item.dueDate === null ? null : parseDate(item.dueDate), kind: "SAVINGS" as const, ...parseSavingsMetadata(item) };
+        dueDate: item.dueDate === null ? null : parseDate(item.dueDate), kind: "SAVINGS" as const, ...parseSavingsMetadata(item),
+        ...(item.availableForLinkedPurchases === true ? { availableForLinkedPurchases: true as const } : {}) };
     }),
   };
 }};
@@ -169,6 +170,7 @@ type PlanOutflow = Readonly<{ key: string; label: string; amount: string; group:
   date: string | null; dateCertainty: "DECLARED" | "HISTORICAL_ESTIMATE" | "UNKNOWN";
   provenance: "SNAPSHOT" | "USER_DECLARED" | "MONTH_OVERRIDE"; kind: "FIXED" | "INSTALLMENT" }>;
 export type MonthEconomicPlan = Readonly<{ resources: readonly PlanResource[]; salaryCash: string; mealBenefits: string;
+  savingsPurchaseCoverage?: Readonly<Record<string, string>>;
   bankCash: BankCashProjection;
   datedCash?: ForecastCashPath;
   benefitWallets: BenefitWalletProjections;
@@ -311,14 +313,42 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
   const evidence = forecast.predictionEvidence;
   const activeExpenses = reconciliation.unmatchedExpenses;
   const resources = planning.resources.filter((row): row is PlanResource => row.amount !== null);
-  if (resources.length !== planning.resources.length) return null;
+  if (planning.resources.some(row => row.pocket === "BANK_CASH" && row.amount === null)) return null;
   if (Object.keys(inputs.resourceOverrides).some(key => !resources.some(resource => resource.key === key)))
     throw new TypeError("RESOURCE_OVERRIDE_TARGET_INVALID");
   const salaryCash = resources.filter((item) => item.pocket === "BANK_CASH")
     .reduce((sum, item) => sum.plus(item.amount), new Big(0));
   const mealBenefits = resources.filter((item) => item.pocket === "MEAL_BENEFIT")
     .reduce((sum, item) => sum.plus(item.amount), new Big(0));
-  const savingsItems: SavingsAllocation[] = inputs.declaredOutflows.map(({ kind: _kind, ...item }) => ({ ...item, ...parseSavingsMetadata(item) }));
+  const reservations = new Map<string, Big>();
+  for (const item of inputs.declaredOutflows) {
+    if (item.source === "ANNUAL_PLAN" && item.annualGoalRef && item.availableForLinkedPurchases)
+      reservations.set(item.annualGoalRef, (reservations.get(item.annualGoalRef) ?? new Big(0)).plus(item.amount));
+  }
+  const linkedPurchaseAmounts = new Map<string, Big>();
+  const savingsPurchaseCoverage: Record<string, string> = {};
+  for (const card of activeExpenses) {
+    const funding = card.context?.savingsFunding;
+    if (!funding?.useReservation) continue;
+    const ref = savingsGoalRef + funding.goalId;
+    const cost = card.costItems.reduce((sum, item) => costItemCashTreatment(item) === "ECONOMIC_ONLY" ? sum
+      : (item.fundingAllocations ?? [{ source: "BANK", amount: plannedLineGross(item) }])
+        .reduce((n, part) => part.source === "BANK" ? n.plus(part.amount) : n, sum), new Big(0));
+    const left = reservations.get(ref) ?? new Big(0);
+    const covered = left.lt(cost) ? left : cost;
+    savingsPurchaseCoverage[card.id] = euros(covered);
+    reservations.set(ref, left.minus(covered));
+    linkedPurchaseAmounts.set(ref, (linkedPurchaseAmounts.get(ref) ?? new Big(0)).plus(covered));
+  }
+  const savingsItems: SavingsAllocation[] = inputs.declaredOutflows.map(({ kind: _kind, availableForLinkedPurchases, ...item }) => {
+    const metadata = parseSavingsMetadata(item);
+    const linked = metadata.annualGoalRef && linkedPurchaseAmounts.get(metadata.annualGoalRef);
+    if (!linked || linked.lte(0) || !availableForLinkedPurchases || metadata.source !== "ANNUAL_PLAN") return { ...item, ...metadata };
+    const amount = new Big(item.amount);
+    const covered = amount.lt(linked) ? amount : linked;
+    linkedPurchaseAmounts.set(metadata.annualGoalRef!, linked.minus(covered));
+    return { ...item, ...metadata, amount: euros(amount.minus(covered)) };
+  });
   const savingsTotal = savingsItems.reduce((sum, item) => sum.plus(item.amount), new Big(0));
   const protectedTotal = savingsItems.filter(item => item.adjustability === "PROTECTED")
     .reduce((sum, item) => sum.plus(item.amount), new Big(0));
@@ -410,7 +440,8 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
   const observationCandidates = Object.fromEntries(plannedExpenses.map(expense => [expense.id, observations.filter(row => coherentPlannedObservation(expense, row, matchesForecastCategory, evidence?.personNamesById ?? {}))
     .map(row => ({ kind: row.purchaseEventId ? "PURCHASE_EVENT" as const : "OPERATION" as const, id: row.purchaseEventId ?? row.operationId,
       date: row.date, amount: row.amount, label: row.merchant ?? row.subcategory }))]));
-  return { observationCandidates, bankCash, datedCash, benefitWallets, narrative, resources, salaryCash: euros(salaryCash), mealBenefits: euros(mealBenefits), economicResources: euros(economicResources),
+  return { observationCandidates, bankCash, datedCash, benefitWallets, narrative, resources, savingsPurchaseCoverage,
+    salaryCash: euros(salaryCash), mealBenefits: euros(mealBenefits), economicResources: euros(economicResources),
     certainOutflows: planning.certainOutflows,
     savingsAllocations, afterCertainOutflows: euros(afterCertain), afterSavingsAllocations: euros(afterSavings), necessaryVariables: { items: reference.necessary, total: necessary },
     flexibleVariables: { items: reference.flexible, total: flexible },

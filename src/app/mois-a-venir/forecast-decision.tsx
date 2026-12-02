@@ -161,10 +161,11 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
   </details>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, resourceNames, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, resourceNames, resourcesEditable, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
   simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
+  resourcesEditable?: boolean;
   bankMovement?: { net: string; adjustment: string };
   goal?: MonthGoalReading; goalEditor?: ReactNode; goalEditable?: boolean;
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
@@ -207,10 +208,13 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
       {overview}
       <ForecastHeaderPopover label={bankMovement ? "Budget après épargne" : (result ? "Essai au " : simulation ? "Fin simulée · " : "Fin de mois · ") + labelDate(last)}
         value={bankMovement && value !== null ? signedEuros.format(Number(value)) : balanceText(value)} outcome risk={shortfall}
-        caption={goal?.target != null ? "Objectif " + euros.format(Number(goal.target)) : goalEditable ? "Fixer un objectif" : undefined}>
+        caption={resourceNames.length && value !== null ? "Ressources partielles" : goal?.target != null
+          ? "Objectif " + euros.format(Number(goal.target)) : goalEditable ? "Fixer un objectif" : undefined}>
         {bankMovement && <p>Recettes de juillet moins dépenses réelles et épargne affectée. Le solde bancaire dépend aussi du montant déjà présent sur le compte.</p>}
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
-        {value === null && <p>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</p>}
+        {resourceNames.length > 0 && <p>{value !== null && "Calcul avec les ressources chiffrées. "}À renseigner pour le mois · {resourceNames.join(" et ")}.</p>}
+        {value === null && resourceNames.length === 0 && <p>Ressources ou montants à préciser.</p>}
+        {resourceNames.length > 0 && <ForecastJump row="resources">{resourcesEditable ? "Compléter les ressources du mois" : "Voir les ressources du mois"}</ForecastJump>}
         {goal?.target != null && <MonthGoalBadge goal={result?.goals?.end?.target === goal.target ? result.goals.end : goal} />}
         {result && <><p>Avant l’essai · <b>{balanceText(result.before)}</b></p>
           {result.next && <p>{money(result.next.moved)} déplacés en {monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))}</p>}

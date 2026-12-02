@@ -48,6 +48,10 @@ const plan = (date="2026-10-01",projects=[],f=live) => deriveMonthScenario({...f
   coverageBySource:Object.fromEntries(FORECAST_SOURCES.map(source=>[source,sourceCoverage(source,"2026-10-01",date,[{start:"2026-10-01",end:date}],"FULL",date)]))}},inputs,null,date,projects).economicPlan;
 const category = (p,key) => [...p.narrative.prediction.essential,...p.narrative.prediction.optional].find(c=>c.key===key);
 const first=plan(), twentieth=plan("2026-10-20");
+const cashOnly = deriveMonthScenario(live, { ...inputs, declaredResources: {}, benefitWallets: undefined }, null, "2026-10-01");
+assert(cashOnly.economicPlan, "missing meal loadings do not hide the known-resources projection");
+assert(cashOnly.planningReference.resources.filter(row => row.pocket === "MEAL_BENEFIT").every(row => row.amount === null));
+assert.equal(cashOnly.economicPlan.economicResources, cashOnly.economicPlan.salaryCash);
 assert.equal(first.economicResources,"3928.99"); assert.equal(first.certainOutflows.total,"847.23");
 assert.equal(first.afterCertainOutflows,"3081.76");
 assert.equal(first.afterSavingsAllocations,"1881.76");
@@ -281,12 +285,12 @@ assert.equal(total(experiment.find(stage => stage.id === "optional").remaining, 
 assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
 assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Loisirs et autres dépenses", "Courses alimentaires", "Tabac et vape", "Activités et achats optionnels", "Épargne et cagnottes", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Reporter une dépense", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Loisirs et autres dépenses", "Courses alimentaires", "Tabac et vape", "Épargne et cagnottes", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
 const emptyResiduals = stages.filter(stage => ["essential", "optional"].includes(stage.id) && stage.amount === "0.00").map(stage => stage.id);
 assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.filter(stage => !emptyResiduals.includes(stage.id)).map(stage => stage.id));
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
 assert(html.indexOf('data-forecast-module="modulation"') < html.indexOf('data-forecast-module="deadlines"'));
-assert.match(html, /data-choice-group="reduce".*data-choice-group="move".*data-choice-group="add"/);
+assert.match(html, /data-choice-group="reduce".*data-choice-group="add"/);
 assert(html.indexOf("Cartes du mois") < html.indexOf("Fin de mois"));
 assert.doesNotMatch(html, /Achats en plus|data-forecast-module="verification"/);
 const { trackPlannedCards, summarizeCardTracking } = require("../src/server/phase2/card-tracking.ts");
@@ -302,14 +306,14 @@ assert.deepEqual(tracked.map(card => card.lane), ["incomplete", "ready", "overdu
 assert.deepEqual(summarizeCardTracking(tracked), { future: 2, overdue: 1, validated: 2, unpriced: 0, humanAmount: "20.00" });
 assert.doesNotMatch(html,/forecast-reading|data-forecast-detail/);
 const partial=deriveMonthScenario(live,{...inputs,declaredResources:{"benefit:swile":"190.00"}},null,"2026-10-01");
-assert.equal(partial.economicPlan,null);
+assert.equal(partial.economicPlan.economicResources,"3738.99");
 assert.deepEqual(partial.planningReference.resources.map(resource=>resource.amount),["1988.39","1560.60","190.00",null]);
 assert.deepEqual(partial.planningReference.certainOutflows,first.certainOutflows);
 const partialHtml=renderStory({scenario:partial,draft:{composerHref:"/mois-a-venir/composer?month=2026-10",rootCount:2}});
-for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Activités et achats optionnels","Brouillon Composer","Dépenses estimées"])
+for(const title of ["Ressources du mois","Charges fixes","Voiture","Courses alimentaires","Tabac et vape","Une sortie ou un achat","Brouillon Composer","Dépenses estimées"])
   assert.ok(partialHtml.includes(title),title);
 assert.doesNotMatch(partialHtml,/id="essential-projection"/);
-assert.match(partialHtml,/Marge à confirmer/);
+assert.match(partialHtml,/Calcul avec les ressources chiffrées/);
 const { forecastCashPath } = require("../src/server/phase2/forecast-cash-path.ts");
 const { readForecastMoves } = require("../src/server/phase2/forecast-move.ts");
 const debit = { date: "2026-10-28", amount: "-700", label: "Échéance" };
@@ -324,6 +328,30 @@ assert.equal(forecastCashPath("100", [{ date: debit.date, amount: "650", label: 
 assert.equal(forecastCashPath(null, [debit], ["Solde inconnu"]).lowest, null);
 const { afterForecastAddition, applyForecastReductions, forecastAdjustableRemainder, forecastReductionFits, readForecastEdits, withUndatedForecastEdits } = require("../src/server/phase2/forecast-adjustments.ts");
 const edits = readForecastEdits({ purchase: "80", savings: "40,50", reductions: [{ key: "groceries", amount: "20", keep: "40" }] });
+const beforeRepair = forecastCashPath("150.00", [{ date: "2026-10-10", amount: "500.00", label: "Salaire" }], []);
+const repair = readForecastEdits({ purchase: "300", purchaseDate: "2026-10-08", alternativeDate: "2026-10-12",
+  purchaseKind: "repair", deposit: "40", depositDate: "2026-10-05" }, "2026-10", "2026-10-01");
+assert.equal(withUndatedForecastEdits(beforeRepair, repair).firstShortfall.amount, "-150.00");
+assert.equal(withUndatedForecastEdits(beforeRepair, repair, repair.alternativeDate).firstShortfall, null);
+assert.equal(withUndatedForecastEdits(beforeRepair, repair).points.at(-1).amount, "350.00");
+assert.throws(() => readForecastEdits({ ...repair, deposit: "300" }, "2026-10", "2026-10-01"), TypeError);
+const goalId = randomUUID(), cardId = randomUUID();
+const reservationInputs = { ...inputs, declaredOutflows: [{ id: randomUUID(), label: "Cadeaux", amount: "80.00",
+  kind: "SAVINGS", dueDate: null, adjustability: "PROTECTED", source: "ANNUAL_PLAN",
+  annualGoalRef: "cagnotte:" + goalId, availableForLinkedPurchases: true }] };
+const gift = { id: cardId, targetMonth: "2026-10", status: "PLANNED", plannedDate: "2026-10-12",
+  costItems: [{ id: randomUUID(), assetKey: null, label: "Cadeau", quantity: "1", unitAmount: "60.00", baselineKey: null }],
+  context: { savingsFunding: { goalId, useReservation: true } } };
+const giftPlan = deriveMonthScenario(live, reservationInputs, null, "2026-10-01", [gift]).economicPlan;
+assert.equal(giftPlan.savingsAllocations.total, "20.00");
+assert.equal(giftPlan.savingsPurchaseCoverage[cardId], "60.00");
+assert.equal(giftPlan.plannedExpenses.grossCost, "60.00");
+const { withGroceryRemainder } = require("../src/server/phase2/forecast-adjustments.ts");
+const groceryCtx = { forecast: live, inputs, expenses: [], asOf: "2026-10-18" };
+const originalGroceries = category(deriveMonthScenario(live, inputs, null, groceryCtx.asOf).economicPlan, "groceries");
+const revisedGroceries = category(deriveMonthScenario(live, withGroceryRemainder(groceryCtx, "90.00").inputs, null, groceryCtx.asOf).economicPlan, "groceries");
+assert.deepEqual(revisedGroceries.pendingExpectedEconomic, originalGroceries.pendingExpectedEconomic);
+assert.equal(revisedGroceries.futureExpectedEconomic.central, "90.00");
 assert.equal(afterForecastAddition("200.00", edits), "79.50");
 assert.equal(afterForecastAddition(null, edits), null);
 assert.equal(forecastReductionFits(edits.reductions[0], "59.99"), false);
@@ -367,15 +395,15 @@ const confirmedProject={...habitual,status:"DECLARED_REALIZED",context:{realityL
 const partialWithObservation=deriveMonthScenario({...live,predictionEvidence:{...evidence,currentEconomicEntries:[
   {operationId:observedId,date:"2026-10-22",amount:"60.00",subcategory:"Restaurant",person:null,merchant:null},
 ]}},partial.inputs,null,"2026-10-23",[confirmedProject]);
-assert.equal(partialWithObservation.economicPlan,null);
+assert.equal(partialWithObservation.economicPlan.economicResources,"3738.99");
 assert.equal(partialWithObservation.observationMatches[0]?.plannedExpenseId,habitual.id);
 assert.equal(partialWithObservation.observationMatches[0]?.declared,true);
 const { ArchivedMonthForecast } = require("../src/app/mois-a-venir/archived-month-forecast.tsx");
 const { archivedForecastCutoff, forecastWindowMonths, showsArchivedForecast, monthEntry, officialForecastLabel } = require("../src/app/mois-a-venir/month-entry.ts");
 const { buildMonthReference } = require("../src/server/phase2/month-reference.ts");
-assert.equal(forecastWindowMonths.length,14);
+assert.equal(forecastWindowMonths.length,17);
 assert.equal(forecastWindowMonths[0],"2026-08");
-assert.equal(forecastWindowMonths.at(-1),"2027-09");
+assert.equal(forecastWindowMonths.at(-1),"2027-12");
 assert.equal(showsArchivedForecast("2026-08","2026-11",undefined),true);
 assert.equal(showsArchivedForecast("2026-08","2026-11","bilan"),false);
 assert.equal(showsArchivedForecast("2026-11","2026-11",undefined),false);
