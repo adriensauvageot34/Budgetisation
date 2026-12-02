@@ -28,7 +28,7 @@ import { MonthSavingsSection } from "./month-savings-section";
 import { BankStockCard } from "./bank-stock-card";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { forecastBenefitWallets } from "./forecast-benefit-wallets";
+import { BenefitPostFunding, forecastBenefitWallets } from "./forecast-benefit-wallets";
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
@@ -282,13 +282,13 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       context={Number(fixed.pending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
       <ForecastPostOperations title="Échéances du mois" rows={chargeOperations} />
     </ForecastPost>,
-    groceries: essentialDetail("groceries"),
+    groceries: <><BenefitPostFunding wallets={scenario.benefitWallets} post="groceries" />{essentialDetail("groceries")}</>,
     "tobacco-vape": essentialDetail("tobacco-vape"),
     vehicle: essentialDetail("manon-work-mobility"),
     essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
-    "work-adrien": optionalDetail(forecastWorkKeys["work-adrien"]),
-    "work-manon": optionalDetail(forecastWorkKeys["work-manon"]),
-    leisure: optionalDetail(["household-restaurants"]),
+    "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
+    "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
+    leisure: <><BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />{optionalDetail(["household-restaurants"])}</>,
     savings: <>
       {goalRows.length > 0 && <ForecastBreakdown rows={goalRows} useFocus />}
       {plan && (goalRows.length === 0 || plan.savingsAllocations.items.some(item => !item.annualGoalRef?.startsWith(savingsGoalRef))) &&
@@ -321,7 +321,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     .toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   const daily = adjustable(true);
   const right: ForecastModule[] = [forecastBenefitWallets({
-    wallets: scenario.benefitWallets, month: targetMonth, cutoff: today, readOnly,
+    wallets: scenario.benefitWallets, readOnly,
     personNames: predictionEvidence?.personNamesById ?? Object.fromEntries(persons.map(person => [person.personId, person.displayName])),
   })];
   if (modulating) right.push(forecastModulation({

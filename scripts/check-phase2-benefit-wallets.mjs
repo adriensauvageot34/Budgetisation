@@ -137,7 +137,7 @@ await test("WALLET-BASKET-SPLIT", () => {
   assert.equal(projectBenefitBasket({ ...basket, eligible: "80" }).status, "invalid-eligible");
 });
 await test("WALLET-BASKET-DATED-CAPACITY", () => {
-  const expenses = [{ plannedDate: "2026-10-05", costItems: [{ fundingAllocations: [{ source: "EDENRED", amount: "12.00" }] }] }];
+  const expenses = [{ targetMonth: "2026-10", plannedDate: "2026-10-05", costItems: [{ fundingAllocations: [{ source: "EDENRED", amount: "12.00" }] }] }];
   const evidence = { wallets: [canonical("SWILE", "a"), canonical("EDENRED", "a")], ledger: [] };
   const result = mealProjection({ evidence, expenses, wallets: wallets([observation("70.00", "2026-10-01")],
     [observation("40.00", "2026-10-01")]) }).wallets;
@@ -162,6 +162,27 @@ await test("WALLET-BASKET-WITHOUT-MONTH-INPUTS", async () => {
   const result = mealProjection({ wallets: inputs.benefitWallets }).wallets;
   assert.equal(result.SWILE.currentBalanceKnowledge.amount, null);
   assert.equal(result.EDENRED.remainingCapacityAfterForecast.central, null);
+});
+await test("WALLET-MONTHLY-USE", () => {
+  const wallet = canonical("SWILE", "a", { coverageIntervals: [{ start: "2026-10-01", end: "2026-10-15" }] });
+  const debit = { id: "paid", walletId: wallet.id, date: "2026-10-04", kind: "PURCHASE_DEBIT", amount: "16.00", purchaseEventId: "purchase" };
+  const event = { operationId: "op", purchaseEventId: "purchase", date: debit.date, amount: "46.00", subcategory: "Courses alimentaires" };
+  const grocery = { baselineKey: "groceries", fundingAllocations: [{ source: "SWILE", amount: "19.00" }] };
+  const food = { assetKey: "restaurant:main", fundingAllocations: [{ source: "SWILE", amount: "7.00" }] };
+  const expenses = [
+    { targetMonth: "2026-10", status: "PLANNED", plannedDate: "2026-10-21", costItems: [grocery] },
+    { targetMonth: "2026-10", status: "DECLARED_REALIZED", plannedDate: "2026-10-08", costItems: [food] },
+  ];
+  const result = mealProjection({ evidence: { wallets: [wallet], ledger: [debit, debit,
+    { ...debit, id: "after-cutoff", date: "2026-10-16" }, { ...debit, id: "loading", kind: "CREDIT" }] },
+    context: { ...makeAsOfContext("2026-10", "2026-10-15"), monthStart: "2026-10-16" },
+    observedEntries: [event], expenses }).wallets.SWILE;
+  assert.deepEqual(result.monthlyUse, { used: "16.00", partial: false, future: false, planned: "19.00", pending: "7.00",
+    posts: { groceries: { used: "16.00", planned: "19.00", pending: "0.00" },
+      leisure: { used: "0.00", planned: "0.00", pending: "7.00" } } });
+  assert.equal(result.plannedReserved, "26.00");
+  assert.equal(mealProjection({ evidence: { wallets: [wallet], ledger: [] },
+    context: makeAsOfContext("2026-10", "2026-10-17") }).wallets.SWILE.monthlyUse.used, null);
 });
 const sample = fixtureCase("2026-10", "2026-10-18");
 const live = { ...forecast, meta: { ...forecast.meta, sourceRevision: 1 }, predictionEvidence: sample.evidence };

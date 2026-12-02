@@ -76,6 +76,7 @@ export async function readJulyPlanning(context: RealizedBootstrap, supabase: Sup
     const wallets = projectMonthlyBenefitWallets({ wallets: stored.inputs.benefitWallets!,
       resourceOverrides: stored.inputs.resourceOverrides, evidence: evidence.benefitWalletEvidence,
       context: { ...asOf, monthStart: next }, personNamesById: evidence.personNamesById ?? {}, expenses: active,
+      observedEntries: evidence.currentEconomicEntries,
       categories: [...prediction.essential, ...prediction.optional] }).wallets;
     return { wallets, personNames: evidence.personNamesById ?? {} };
   };
