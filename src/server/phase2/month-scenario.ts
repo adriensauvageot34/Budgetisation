@@ -363,6 +363,7 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
     inputs.decision?.assumptions, forecast.calibration ?? calibrateForecast(forecast.forecastMemory ?? [], forecast.predictionEvidence, asOfDate)) : null;
   const walletFunding = projectMonthlyBenefitWallets({ wallets: inputs.benefitWallets!, resourceOverrides: inputs.resourceOverrides,
     evidence: evidence?.benefitWalletEvidence, context: asOf, personNamesById: evidence?.personNamesById ?? {}, expenses: activeExpenses,
+    observedEntries: evidence?.currentEconomicEntries,
     categories: [...(predictionBase?.essential ?? []), ...(predictionBase?.optional ?? [])] });
   const benefitWallets = walletFunding.wallets;
   const prediction = predictionBase ? { ...predictionBase,
@@ -514,6 +515,7 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     wallets: inputs.benefitWallets!, resourceOverrides: inputs.resourceOverrides, evidence: evidence?.benefitWalletEvidence,
     context: makeAsOfContext(forecast.meta.targetMonth, asOfDate, evidence?.timezone),
     personNamesById: evidence?.personNamesById ?? {},
+    observedEntries: evidence?.currentEconomicEntries,
     expenses: reconciliation.unmatchedExpenses, categories: [...(mealPrediction?.essential ?? []), ...(mealPrediction?.optional ?? [])],
   }).wallets;
   // Legacy DTO reuses the same resolved stock, never a balance plus a past credit.

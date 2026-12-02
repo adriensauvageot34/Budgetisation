@@ -26,8 +26,7 @@ import { forecastModulation } from "../forecast-modulation";
 import { ForecastBreakdown } from "../forecast-breakdown";
 import { ForecastPost, ForecastPostOperations } from "../forecast-post";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule } from "../forecast-dashboard";
-import { forecastBenefitWallets } from "../forecast-benefit-wallets";
-import { addCalendarDays } from "@/server/phase2/forecast-opportunities";
+import { BenefitPostFunding, forecastBenefitWallets } from "../forecast-benefit-wallets";
 import { categoryDecisionCapabilities } from "@/domain/phase2/month-choice-contract";
 import { ForecastDateTrial } from "../forecast-decision";
 import { previewJulyMoves } from "./trial";
@@ -56,10 +55,6 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
   const journey = budget && presentJulyBudgetJourney(budget);
   const actual = budget?.basis === "realized";
   const bridge = budget && julyBankBridge(budget);
-  const mealWallets = planning?.mealWallets ? forecastBenefitWallets({
-    ...planning.mealWallets, month: JULY_COMPOSER_MONTH, cutoff: JULY_PILOT_DATE, firstPurchaseDate: addCalendarDays(JULY_PILOT_DATE, 1),
-    readOnly: true,
-  }) : undefined;
   const goals = journey ? { month: JULY_COMPOSER_MONTH, mode: actual ? "read" as const : "trial" as const,
     report: projectJulyGoalReadings(journey, actual || storedGoals.updatedAt !== null && storedGoals.updatedAt.slice(0, 10) <= JULY_PILOT_DATE
       ? storedGoals.settings : defaultMonthDecisionSettings(), actual, july?.financeStatus !== "complete" || !actual && tracking.unpriced > 0) } : undefined;
@@ -76,7 +71,7 @@ export default async function JulyV2Page({ searchParams }: { searchParams?: Prom
     </AppToolbarContent>
     {budget && board && pilot && journey ? <ForecastDashboard key={budget.basis} trialAction={actual ? undefined : previewJulyMoves} initialFocus={initialFocus}
       trialScope={actual ? undefined : plannerDigest({ month: JULY_COMPOSER_MONTH, household: context.household.householdId, user: context.user.id })}
-      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals, bridge, mealWallets)}
+      datedEntries={julyDates(budget).flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount) }] : [])} columns={julyModules(budget, journey, pilot.cashAtCutoff, savingsEntries, composerEnabled, goals, bridge, planning?.mealWallets)}
       header={<ForecastBudgetSummary month={JULY_COMPOSER_MONTH} cutoff={JULY_PILOT_DATE} journey={journey} decision={julyDecision(budget, tracking.unpriced)} current simulation
         cash={julyForecastCash(budget, pilot.cashAtCutoff)} tracking={tracking} spending={budget.totalExpenses} bankSpending={bankSpending}
         bankMovement={bridge ? { net: bridge.net, adjustment: bridge.adjustment } : undefined}
@@ -153,7 +148,8 @@ function julyDates(budget: JulyBudget) {
 }
 
 function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: string | null, savingsEntries: readonly SavingsMonthEntry[],
-  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5], bridge?: JulyBankBridge | null, mealWallets?: ForecastModule): [ForecastModule[], ForecastModule[]] {
+  composerEnabled: boolean, goals?: Parameters<typeof budgetModules>[5], bridge?: JulyBankBridge | null,
+  mealWallets?: Awaited<ReturnType<typeof readJulyPlanning>>["mealWallets"]): [ForecastModule[], ForecastModule[]] {
   const actual = budget.basis === "realized";
   const originFor = (row: string, item?: string) => forecastFocusHref(JULY_COMPOSER_MONTH, { row, item }) + (actual ? "" : "&base=estimation");
   const expenseRows = (essential: boolean) => budget.rows.filter(row => row.essential === essential).map(row => ({
@@ -167,6 +163,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
   const groupedDetail = (id: "vehicle" | "work-adrien" | "work-manon" | "leisure", keys: readonly JulyBudget["rows"][number]["key"][], children?: ReactNode) =>
     <ForecastPost amount={journey.amounts[id] ?? null} evidence={journey.evidence?.[id] ?? {}}
       focus={actual ? ["Dépenses réelles du mois", journey.amounts[id] ?? null] : undefined}>
+      {mealWallets && id !== "vehicle" && <BenefitPostFunding wallets={mealWallets.wallets} post={id} />}
       <ForecastPostOperations title="Opérations de ce poste" rows={julyPostOperations(
         budget.rows.filter(row => keys.includes(row.key)),
         id === "leisure" && !actual ? [] : budget.planned.filter(line => line.category !== "fixed" && keys.includes(line.category)), actual)} />
@@ -231,7 +228,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
         status: item.status === "planned" ? actual ? "laterPaid" : "due" : item.status === "pending" ? "pending" : "paid",
       }))} />
     </ForecastPost>,
-    groceries: essentialDetail("groceries"),
+    groceries: <>{mealWallets && <BenefitPostFunding wallets={mealWallets.wallets} post="groceries" />}{essentialDetail("groceries")}</>,
     "tobacco-vape": essentialDetail("tobacco-vape"),
     vehicle: groupedDetail("vehicle", ["fuel", "vehicle-maintenance"], <>
       <ForecastFacts rows={budget.rows.filter(row => row.key === "fuel" || row.key === "vehicle-maintenance")
@@ -276,7 +273,7 @@ function julyModules(budget: JulyBudget, journey: BudgetJourney, cashAtCutoff: s
         ["Dépenses réelles du mois", forecastMoney(budget.totalExpenses.central)],
       ]} />,
     } satisfies ForecastModule] : []),
-    ...(mealWallets ? [mealWallets] : []),
+    ...(mealWallets ? [forecastBenefitWallets({ ...mealWallets, readOnly: true })] : []),
     ...(!actual ? [modulation] : []),
     ...(variations.length ? [{ id: "changes", title: "Écarts au repère habituel", icon: "categories", variant: "attention",
       rows: variations.map(({ row, reference, gap }) => ({ id: row.key, label: row.label,

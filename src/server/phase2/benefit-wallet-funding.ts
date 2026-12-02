@@ -5,8 +5,10 @@ import { BENEFIT_PROVIDERS, benefitResourceKey, type BenefitProvider, type Month
 import { HOUSEHOLD_BENEFIT_USAGE_POLICY, walletDateEligible, type BenefitWalletUsagePolicy } from "@/domain/phase2/benefit-wallet-policy";
 import { continuousCoverage, addCalendarDays, type CoverageInterval, type AsOfContext } from "./forecast-opportunities";
 import { costItemCashTreatment } from "@/domain/phase2/planned-money";
+import type { CostItem, PlannedBaselineKey } from "@/domain/phase2/planned-contract";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
-import type { RemainingCategory, FundingRange, CostRange } from "./remaining-month-forecast";
+import { matchesForecastCategory, type RemainingCategory, type FundingRange, type CostRange } from "./remaining-month-forecast";
+import type { EconomicReferenceEntry } from "./month-reference";
 
 export type CanonicalBenefitWallet = Readonly<{ id: string; provider: BenefitProvider; ownerPersonId: string | null;
   currency: string; status: string; coverageStart: string | null; coverageEnd: string | null;
@@ -133,15 +135,66 @@ export type BenefitWalletProjection = WalletSpendCapacity & Readonly<{ provider:
   expectedLoading: WalletExpectedLoading | null; policy: BenefitWalletUsagePolicy;
   forecastExpectedUse: CostRange; remainingCapacityAfterForecast: FundingRange;
   additionalPurchaseByDate: Readonly<Record<string, string | null>>;
+  monthlyUse: BenefitMonthlyUse;
   mealsForecastAvailable: boolean }>;
 export type BenefitWalletProjections = Readonly<Record<BenefitProvider, BenefitWalletProjection>>;
+
+const spendingPosts = {
+  groceries: "groceries", "household-restaurants": "leisure", "adrien-work-meals": "work-adrien", "manon-work-meals": "work-manon",
+} as const satisfies Record<PlannedBaselineKey, string>;
+export type BenefitSpendingPost = typeof spendingPosts[PlannedBaselineKey] | "other";
+type BenefitUseAmounts = Readonly<{ used: string; planned: string; pending: string }>;
+type BenefitMonthlyUse = Readonly<{
+  used: string | null; partial: boolean; future: boolean; planned: string; pending: string;
+  posts: Readonly<Partial<Record<BenefitSpendingPost, BenefitUseAmounts>>>;
+}>;
+type BenefitPlannedUse = WalletPlannedUse & { post: BenefitSpendingPost; pending: boolean };
+
+function spendingPost(item: CostItem): BenefitSpendingPost {
+  if (item.baselineKey) return spendingPosts[item.baselineKey];
+  const module = item.modulePath?.at(-1) ?? item.assetKey?.split(":")[0];
+  if (module === "groceries") return "groceries";
+  if (module === "restaurant" || module === "fast_food" || module === "delivery") return "leisure";
+  return "other";
+}
+
+function monthlyWalletUse(context: AsOfContext, wallet: CanonicalBenefitWallet | null, debits: readonly BenefitLedgerEntry[],
+  entries: readonly EconomicReferenceEntry[], planned: readonly BenefitPlannedUse[]): BenefitMonthlyUse {
+  // The replay may start spending on the 16th, but observed use starts on the 1st.
+  const monthStart = context.targetMonth + "-01";
+  const through = context.today < context.monthEnd ? context.today : context.monthEnd;
+  const future = through < monthStart;
+  const complete = future || !!wallet && (continuousCoverage(wallet.coverageIntervals, monthStart) ?? "") >= through;
+  const purchases = new Map(entries.flatMap(entry => entry.purchaseEventId && entry.date >= monthStart && entry.date <= through
+    ? [[entry.purchaseEventId, entry] as const] : []));
+  const rows = new Map<BenefitSpendingPost, Record<keyof BenefitUseAmounts, Big>>();
+  function add(post: BenefitSpendingPost, key: keyof BenefitUseAmounts, amount: string) {
+    const row = rows.get(post) ?? { used: new Big(0), planned: new Big(0), pending: new Big(0) };
+    row[key] = row[key].plus(amount);
+    rows.set(post, row);
+  }
+  const observed = [...new Map(debits.filter(debit => debit.date >= monthStart && debit.date <= through)
+    .map(debit => [debit.id, debit])).values()];
+  for (const debit of observed) {
+    const purchase = debit.purchaseEventId ? purchases.get(debit.purchaseEventId) : undefined;
+    const key = purchase && (Object.keys(spendingPosts) as PlannedBaselineKey[]).find(post => matchesForecastCategory(post, purchase));
+    add(key ? spendingPosts[key] : "other", "used", debit.amount);
+  }
+  for (const use of planned) if (Number(use.amount) > 0) add(use.post, use.pending ? "pending" : "planned", use.amount);
+  const sumField = (field: keyof BenefitUseAmounts) => money([...rows.values()].reduce((sum, row) => sum.plus(row[field]), new Big(0)));
+  const posts = Object.fromEntries([...rows].map(([post, amounts]) => [post,
+    { used: money(amounts.used), planned: money(amounts.planned), pending: money(amounts.pending) }]));
+  return { used: complete || observed.length > 0 ? sumField("used") : null, partial: !complete, future,
+    planned: sumField("planned"), pending: sumField("pending"), posts };
+}
 
 /** Sole dated wallet funding owner. Economics and allocations are read-only inputs. */
 export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWalletInputs;
   resourceOverrides: Readonly<Record<string, string>>; evidence?: BenefitWalletEvidence; context: AsOfContext;
   personNamesById: Readonly<Record<string, string>>; expenses: readonly PlannedExpenseScenarioEntry[];
-  categories: readonly RemainingCategory[]; policy?: BenefitWalletUsagePolicy }) {
+  categories: readonly RemainingCategory[]; observedEntries?: readonly EconomicReferenceEntry[]; policy?: BenefitWalletUsagePolicy }) {
   const policy = input.policy ?? HOUSEHOLD_BENEFIT_USAGE_POLICY;
+  const spendStart = input.context.monthStart > input.context.today ? input.context.monthStart : input.context.today;
   const walletModels = {} as Record<BenefitProvider, BenefitWalletProjection>;
   for (const provider of BENEFIT_PROVIDERS) {
     const candidates = (input.evidence?.wallets ?? []).filter(wallet => wallet.provider === provider && wallet.currency === "EUR" && wallet.status !== "INACTIVE");
@@ -152,13 +205,16 @@ export function projectMonthlyBenefitWallets(input: { wallets: MonthlyBenefitWal
     const loading = supplied.expectedLoading ? { ...supplied.expectedLoading, amount: input.resourceOverrides[benefitResourceKey(provider)] ?? supplied.expectedLoading.amount } : null;
     const planned = input.expenses.flatMap(expense => expense.costItems.filter(item => costItemCashTreatment(item) !== "ECONOMIC_ONLY")
       .flatMap(item => (item.fundingAllocations ?? []).filter(allocation => allocation.source === provider)
-        .map(allocation => ({ date: expense.plannedDate ?? null, amount: allocation.amount }))));
+        .map(allocation => ({ date: expense.plannedDate ?? null, amount: allocation.amount, post: spendingPost(item),
+          pending: expense.status === "DECLARED_REALIZED" || !!expense.plannedDate && expense.plannedDate < spendStart }))));
+    const observedDebits = canonical ? (input.evidence?.ledger ?? []).filter(row => row.walletId === canonical.id && row.kind === "PURCHASE_DEBIT") : [];
     const capacity = projectWalletSpendCapacity({ asOf: input.context.today, start: input.context.monthStart, end: input.context.monthEnd,
-      balance, loading, policy, planned, observedDebits: canonical ? input.evidence?.ledger.filter(row => row.walletId === canonical.id && row.kind === "PURCHASE_DEBIT") : [] });
+      balance, loading, policy, planned, observedDebits });
     walletModels[provider] = { ...capacity, provider, ownerPersonId: canonical?.ownerPersonId ?? null,
       latestObservation: balance.latestObservation, currentBalanceKnowledge: balance, expectedLoading: loading, policy,
       forecastExpectedUse: zeroRange(), remainingCapacityAfterForecast: { low: capacity.availableCapacity, central: capacity.availableCapacity, high: capacity.availableCapacity },
       additionalPurchaseByDate: {}, mealsForecastAvailable: false,
+      monthlyUse: monthlyWalletUse(input.context, canonical, observedDebits, input.observedEntries ?? [], planned),
       limitations: [...new Set([...capacity.limitations, ...(candidates.length > 1 ? ["MULTIPLE_PROVIDER_WALLETS_UNRESOLVED"] : []),
         ...(!canonical?.ownerPersonId ? ["BENEFIT_OWNER_UNKNOWN"] : [])])].sort() };
   }

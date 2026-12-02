@@ -110,7 +110,26 @@
 .fundingDetails { margin-block-start: 6px; font-size: .73rem; }
 .fundingDetails:empty { display: none; }
 .fundingDetails section { display: grid; align-content: start; gap: 2px; border-block-start: 1px solid #dfcfeb; padding: 4px 2px 0; }
+.fundingDetails section > small { color: #655572; }
 .update { justify-self: start; text-align: start; }
+
+.budgetFunding {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 8px;
+  margin-block: 4px 6px;
+  border-inline-start: 2px solid #74a48c;
+  border-radius: 6px;
+  color: #265746;
+  background: #e8f4ee;
+  font-size: .73rem;
+}
+.postUse { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+.fundingDetails .postUse { margin-block-start: 3px; border-block-start: 1px solid #dfcfeb; padding-block-start: 3px; }
+.useAmounts { display: inline-flex; flex-wrap: wrap; gap: 1px 5px; }
+.useAmounts > span { padding: 1px 4px; background: #f7f2fa; border-radius: 4px; color: #3f2a55; }
 
 @media (max-width: 620px) {
   .simulator { grid-template-columns: minmax(0, 1fr); }
