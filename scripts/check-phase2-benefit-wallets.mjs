@@ -151,6 +151,18 @@ await test("WALLET-BASKET-DATED-CAPACITY", () => {
   }
   assert.equal(walletDateEligible("2026-07-15", policy), true);
 });
+await test("WALLET-BASKET-WITHOUT-MONTH-INPUTS", async () => {
+  const client = {
+    from(table) {
+      assert.equal(table, "phase2_month_inputs");
+      return { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: null, error: null }; } };
+    },
+  };
+  const { inputs } = await realRead(client, "test-household", "2026-07");
+  const result = mealProjection({ wallets: inputs.benefitWallets }).wallets;
+  assert.equal(result.SWILE.currentBalanceKnowledge.amount, null);
+  assert.equal(result.EDENRED.remainingCapacityAfterForecast.central, null);
+});
 const sample = fixtureCase("2026-10", "2026-10-18");
 const live = { ...forecast, meta: { ...forecast.meta, sourceRevision: 1 }, predictionEvidence: sample.evidence };
 await test("WALLET-019", () => {
