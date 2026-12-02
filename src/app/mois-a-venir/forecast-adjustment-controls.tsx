@@ -120,12 +120,7 @@ export function ForecastAdditionControl({ kind, composerHref, repair = false, mo
   const trial = useForecastTrial();
   const applied = kind === "purchase" && (trial?.edits.purchaseKind === "repair") !== repair ? undefined : trial?.edits[kind];
   const [input, setInput] = useState(applied ?? "");
-  const [date, setDate] = useState(applied && kind === "purchase" ? trial?.edits.purchaseDate ?? "" : "");
-  const [alternative, setAlternative] = useState(applied && repair ? trial?.edits.alternativeDate ?? "" : "");
-  const [appointment, setAppointment] = useState("");
   const [deposit, setDeposit] = useState(applied && repair ? trial?.edits.deposit ?? "" : "");
-  const [depositDate, setDepositDate] = useState(applied && repair ? trial?.edits.depositDate ?? "" : "");
-  const [selectedDate, setSelectedDate] = useState("");
   const [requestId, setRequestId] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -136,28 +131,36 @@ export function ForecastAdditionControl({ kind, composerHref, repair = false, mo
   const last = month ? new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate() : 0;
   const min = month && (!earliest || earliest < month + "-01") ? month + "-01" : earliest;
   const max = month ? month + "-" + last : undefined;
-  const dates = kind === "purchase" ? { purchaseDate: date || undefined, alternativeDate: repair && alternative ? alternative : undefined,
-    purchaseKind: repair ? "repair" as const : undefined, deposit: repair && deposit ? deposit : undefined,
-    depositDate: repair && deposit ? depositDate || undefined : undefined } : {};
   const tested = applied && trial.result?.ok ? trial.result : null;
   return <form className={styles.modulationInput} onSubmit={event => {
     event.preventDefault();
-    if (amount && !trial.busy) { setSaved(undefined); setRequestId(""); setSelectedDate(date); trial.edit({ ...trial.edits, [kind]: amount, ...dates }); }
+    if (!amount || trial.busy) return;
+    const form = new FormData(event.currentTarget);
+    const date = (name: string) => String(form.get(name) ?? "") || undefined;
+    const dates = kind === "purchase" ? {
+      purchaseDate: date("paymentDate"), alternativeDate: repair ? date("alternativeDate") : undefined,
+      purchaseKind: repair ? "repair" as const : undefined, deposit: repair && deposit ? deposit : undefined,
+      depositDate: repair && deposit ? date("depositDate") : undefined,
+    } : {};
+    setSaved(undefined);
+    setRequestId("");
+    trial.edit({ ...trial.edits, [kind]: amount, ...dates });
   }}>
     <label>{repair ? "Montant du devis à payer" : kind === "purchase" ? "Montant de l’activité ou de l’achat" : "Montant à réserver ce mois"}
       <span><input data-forecast-extra-input inputMode="decimal" value={input} maxLength={10}
         onChange={event => setInput(event.target.value)} /> €</span>
     </label>
     {kind === "purchase" && <label>Date du paiement
-      <input type="date" min={min} max={max} value={date} onChange={event => setDate(event.target.value)} />
+      <input name="paymentDate" type="date" min={min} max={max} required={repair} defaultValue={applied ? trial.edits.purchaseDate : undefined} />
     </label>}
     {repair && <label>Autre date du paiement
-      <input type="date" min={min} max={max} value={alternative} onChange={event => setAlternative(event.target.value)} />
+      <input name="alternativeDate" type="date" min={min} max={max} defaultValue={applied ? trial.edits.alternativeDate : undefined} />
     </label>}
     {repair && <>
-      <label>Rendez-vous au garage (facultatif)<input type="date" min={earliest} value={appointment} onChange={event => setAppointment(event.target.value)} /></label>
+      <label>Rendez-vous au garage (facultatif)<input name="appointmentDate" type="date" min={earliest} /></label>
       <label>Acompte compris dans le devis (facultatif)<span><input inputMode="decimal" value={deposit} maxLength={10} onChange={event => setDeposit(event.target.value)} /> €</span></label>
-      {!!deposit && <label>Date de l’acompte<input type="date" required min={min} max={date || max} value={depositDate} onChange={event => setDepositDate(event.target.value)} /></label>}
+      {!!deposit && <label>Date de l’acompte<input name="depositDate" type="date" required min={min} max={max}
+        defaultValue={applied ? trial.edits.depositDate : undefined} /></label>}
     </>}
     <div>
       <button type="submit" disabled={!amount || trial.busy}>Voir l’effet sur le mois</button>
@@ -175,17 +178,22 @@ export function ForecastAdditionControl({ kind, composerHref, repair = false, mo
     {composerHref && applied && !repair && <Link href={composerHref + "&" + new URLSearchParams({ extra: "outing", montant: applied,
       ...(trial.edits.purchaseDate ? { date: trial.edits.purchaseDate } : {}) })} prefetch={false}>Reprendre dans Édition</Link>}
     {repair && composerHref && month && applied && tested && trial.edits.purchaseDate && <>
-      {trial.edits.alternativeDate && trial.edits.alternativeDate !== trial.edits.purchaseDate && <label>Date de paiement retenue<select value={selectedDate || trial.edits.purchaseDate} onChange={event => setSelectedDate(event.target.value)}>
+      {trial.edits.alternativeDate && trial.edits.alternativeDate !== trial.edits.purchaseDate && <label>Date de paiement retenue
+        <select key={trial.edits.purchaseDate + trial.edits.alternativeDate} name="selectedPaymentDate" defaultValue={trial.edits.purchaseDate}>
         {[trial.edits.purchaseDate, trial.edits.alternativeDate].map(value => <option key={value} value={value}>{forecastDateLabel(value)}</option>)}
       </select></label>}
       {saved ? <Link href={composerHref + "&carte=" + encodeURIComponent(saved)}>Ouvrir la réparation dans Édition</Link>
-        : <button type="button" disabled={saving || trial.busy} onClick={async () => {
+        : <button type="button" disabled={saving || trial.busy} onClick={async event => {
+          const form = event.currentTarget.form;
+          if (!form?.reportValidity()) return;
+          const fields = new FormData(form);
           setSaving(true);
           const id = requestId || crypto.randomUUID();
           setRequestId(id);
           try {
             const result = await registerForecastPurchase({ id, month, label: "Réparation de la voiture", amount: applied,
-              paymentDate: selectedDate || trial.edits.purchaseDate!, repair: { appointmentDate: appointment || undefined,
+              paymentDate: String(fields.get("selectedPaymentDate") ?? trial.edits.purchaseDate),
+              repair: { appointmentDate: String(fields.get("appointmentDate") ?? "") || undefined,
                 deposit: trial.edits.deposit, depositDate: trial.edits.depositDate } });
             if (result.ok) { setSaved(result.id); setNotice("Réparation enregistrée dans les dépenses contraintes."); trial.edit({ ...trial.edits, purchase: undefined, ...clearPurchaseDates }); router.refresh(); }
             else setNotice(result.message);

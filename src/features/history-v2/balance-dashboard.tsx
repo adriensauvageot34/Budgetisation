@@ -273,7 +273,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
           </BalanceRegion>
           <BalanceRegion kind="spending" headingId={id + "-spending-heading"} title="Marges du mois" icon="overview">
             {spending ? <MarginCard model={spending} /> : <DataStatus failed={state.spendingNature.status === "error"} />}
-            {forecastReview && <BalanceAtom name="forecast-review" priority={38}>{forecastReview}</BalanceAtom>}
+            {forecastReview && <BalanceAtom name="forecast-review" priority={100} minimum={1}>{forecastReview}</BalanceAtom>}
           </BalanceRegion>
         </div>
         <div ref={right} className={styles.column} data-side="right">
