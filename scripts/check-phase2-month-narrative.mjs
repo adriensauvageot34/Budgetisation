@@ -224,6 +224,14 @@ const realizedGoals = projectRealizedGoalPosts(monthlyGoals, [actualGoalRow, act
 assert.equal(realizedGoals.leisure.projected, "70.00");
 assert.equal(realizedGoals.leisure.partial, true);
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
+assert.doesNotMatch(html, /Engagements et cartes prévues/u);
+const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },
+  initialFocus: { row: "planned" } });
+assert.doesNotMatch(emptyDraftStory, /Engagements et cartes prévues|Brouillon Composer/u);
+assert.match(emptyDraftStory, /data-budget-step="projects"[^>]*data-row-open="true".*Préparer une dépense/u);
+const savedDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 1 } });
+assert.match(savedDraftStory, /Engagements et cartes prévues.*Brouillon Composer/u);
+assert.doesNotMatch(savedDraftStory, /Préparer une dépense/u);
 const budget = presentBudgetJourney(sampleScenario, live.referencePlan);
 const stages = forecastBudgetReading(budget.amounts);
 const fixedStates = forecastFixedEvidence([

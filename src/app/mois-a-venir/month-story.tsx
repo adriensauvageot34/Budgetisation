@@ -262,6 +262,11 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
 
   const salaryRows = resources.filter(row => row.key.startsWith("income:"));
   const salaries = salaryRows.length ? total(...salaryRows.map(row => row.amount)) : null;
+  const savedDraft = draft && draft.rootCount > 0 ? draft : undefined;
+  const showEmptyCardActions = !readOnly && !applied && cardRows.length === 0;
+  const plannedControl = <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
+    places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
+    observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
   const left = budgetModules(journey, {
     resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires · " + forecastMoney(salaries),
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
@@ -306,7 +311,11 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
         [ "Effet sur la marge", forecastMoney(difference("0.00", plan.plannedExpenses.netImpact.central)) ]]} />}
       <ForecastBreakdown rows={cardRows} useFocus />
-      {draft && <p>Le brouillon Composer contient {draft.rootCount} carte{draft.rootCount === 1 ? "" : "s"}. <Link href={draft.composerHref}>Reprendre le brouillon</Link></p>}
+      {savedDraft && <p>Le brouillon Composer contient {savedDraft.rootCount} carte{savedDraft.rootCount === 1 ? "" : "s"}. <Link href={savedDraft.composerHref}>Reprendre le brouillon</Link></p>}
+      {showEmptyCardActions && <>
+        {plannedControl}
+        {!plan && composerHref && !savedDraft && <Link href={composerHref} prefetch={false}>Préparer une dépense dans Composer</Link>}
+      </>}
     </>,
     margin: <><ForecastTryPurchase journey={journey} decision={forecastDecision} composerHref={composerHref} />
       {plan ? <><p>{decision?.jointExplanation}</p>
@@ -369,15 +378,14 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       : moments.length === 0 ? [{ id: "no-date", label: "Aucune échéance à venir renseignée" }] : []),
   ] };
 
-  if (applied || !readOnly || cardRows.length) right.push({
+  if (applied || savedDraft || cardRows.length) right.push({
     id: "projects", anchor: "planned-expense-title", title: applied ? "Mon Plan appliqué" : "Engagements et cartes prévues", icon: "categories", variant: "attention",
     rows: [
-      ...(draft ? [{ id: "draft", label: "Brouillon Composer", value: String(draft.rootCount), note: "À appliquer pour l’intégrer à la projection",
-        detail: <Link href={draft.composerHref}>Reprendre le brouillon dans Composer</Link> }] : []),
-      applied ? { id: "plan", label: "Décisions et dépenses du Plan", detail: applied }
-        : { id: "planned", label: cardRows.length ? "Cartes enregistrées" : "Préparer une dépense", value: cardRows.length ? String(cardRows.length) : undefined,
-          detail: readOnly ? <ForecastLines rows={cardRows} /> : <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
-            places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding} observationCandidates={plan?.observationCandidates} /> },
+      ...(savedDraft ? [{ id: "draft", label: "Brouillon Composer", value: String(savedDraft.rootCount), note: "À appliquer pour l’intégrer à la projection",
+        detail: <Link href={savedDraft.composerHref}>Reprendre le brouillon dans Composer</Link> }] : []),
+      ...(applied ? [{ id: "plan", label: "Décisions et dépenses du Plan", detail: applied }]
+        : cardRows.length ? [{ id: "planned", label: "Cartes enregistrées", value: String(cardRows.length),
+          detail: readOnly ? <ForecastLines rows={cardRows} /> : plannedControl }] : []),
     ],
   });
   const forecastHighlights = !current ? [essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key)), optionalRows].flatMap(rows => rows
@@ -402,10 +410,12 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   right.push(deadlineModule);
 
   const missing = resources.filter(resource => resource.amount === null).map(resource => resource.label);
-  return <ForecastDashboard key={targetMonth + today} columns={[left, right]} initialFocus={initialFocus} trialScope={trialScope}
+  const focus = showEmptyCardActions && initialFocus?.row === "planned" ? { ...initialFocus, row: "projects" } : initialFocus;
+  return <ForecastDashboard key={targetMonth + today} columns={[left, right]} initialFocus={focus} trialScope={trialScope}
     datedEntries={moments.flatMap(item => item.date ? [{ id: item.id, label: item.label, date: item.date, value: forecastMoney(item.amount),
       estimated: item.note === "Date estimée" }] : [])}
-    fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)} plannedRow={readOnly ? undefined : applied ? "plan" : "planned"}
+    fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)}
+    plannedRow={readOnly ? undefined : applied ? "plan" : showEmptyCardActions ? "projects" : "planned"}
     header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
       cash={monthCashPath(scenario)} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
       warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}

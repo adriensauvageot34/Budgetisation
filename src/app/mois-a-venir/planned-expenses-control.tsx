@@ -30,6 +30,7 @@ type Funding = NonNullable<Preview["funding"]>;
 type Props = { targetMonth: string; expectedPlanRevisionId?:string|null; expenses: readonly PlannedExpenseCard[]; persons: readonly Person[];
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
   prices: readonly PlannedPriceSuggestion[]; wallets: readonly PlannedWalletOption[]; funding?: Funding;
+  showAdd?: boolean;
   observationCandidates?: import("@/server/phase2/month-scenario").MonthEconomicPlan["observationCandidates"] };
 
 const money = (value: string) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR",
@@ -47,7 +48,7 @@ function unwrap<T>(result: PlannedResult<T>): T {
   return result.value;
 }
 
-export function PlannedExpensesControl({ targetMonth, expectedPlanRevisionId, expenses, persons, places, vehicle, prices, wallets, observationCandidates = {} }: Props) {
+export function PlannedExpensesControl({ targetMonth, expectedPlanRevisionId, expenses, persons, places, vehicle, prices, wallets, observationCandidates = {}, showAdd = false }: Props) {
   const router = useRouter();
   const interactions = usePlannedExpenseInteractions();
   const [open, setOpen] = useState(false);
@@ -217,6 +218,7 @@ export function PlannedExpensesControl({ targetMonth, expectedPlanRevisionId, ex
   </ProjectHeroCard>;
 
   return <>
+    {showAdd && <button type="button" className={secondary} disabled={busy || open} onClick={() => start()}>Préparer une dépense</button>}
     {notice && <p role="status" className="mt-3 rounded-xl bg-emerald-100 p-3 text-sm">{notice}</p>}
     {error && !open && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}{issue?.repairTarget === "reload" && <button className={secondary} onClick={() => router.refresh()}>Recharger la liste</button>}{issue?.repairTarget === "month" && reportDate && <a className="ml-2 underline" href={`/mois-a-venir?month=${reportDate.slice(0, 7)}`}>Préparer les ressources de ce mois</a>}</p>}
     {expenses.length > 0 && <section aria-labelledby="planned-expense-title" className="scroll-mt-24"><h2 id="planned-expense-title" className="scroll-mt-24 text-2xl font-black">Nos projets</h2><ul className="mt-4 grid items-start gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]">{expenses.map(card)}</ul></section>}
