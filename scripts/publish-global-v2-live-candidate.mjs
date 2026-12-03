@@ -203,7 +203,6 @@ const { data: existingDraft, error: draftReadError } = await client.from("analyt
   .eq("publication_id", publicationId).maybeSingle();
 if (draftReadError) throw draftReadError;
 if (existingDraft === null) {
-  if (sealKey !== undefined) throw new TypeError("GLOBAL_SEAL_EXPORT_REQUIRES_EXISTING_DRAFT");
   const { error: beginError } = await client.from("analytics_publications").insert({
     publication_id: publicationId, household_id: householdId, scope_kind: "global", as_of_month: asOfMonth,
     source_revision: sourceRevision, base_analytics_revision: baseRevision,
@@ -216,7 +215,7 @@ if (existingDraft === null) {
   throw new TypeError("GLOBAL_DRAFT_RESUME_MISMATCH");
 }
 
-if (sealKey !== undefined) {
+function writeEncryptedManifest(sealKey) {
   // The receiving process keeps the private key. Build logs contain only the
   // encrypted manifest so a database session can seal a fully staged draft.
   const sender = createECDH("prime256v1");
@@ -228,9 +227,6 @@ if (sealKey !== undefined) {
   const envelope = Buffer.concat([senderPublicKey, iv, cipher.getAuthTag(), ciphertext]).toString("base64url");
   const chunks = envelope.match(/.{1,1200}/gu);
   for (const [index, chunk] of chunks.entries()) process.stdout.write(`GLOBAL_SEAL_CHUNK ${index}/${chunks.length} ${chunk}\n`);
-  process.exitCode = 0;
-  await new Promise((resolve) => process.stdout.write("", resolve));
-  process.exit();
 }
 
 const artifactRows = candidate.artifacts.map((entry) => ({
@@ -262,6 +258,11 @@ for (const [table, rows, keyColumn, batchSize] of [["analytics_artifacts", artif
     if (error) throw new TypeError(`GLOBAL_STAGE_${table}:${index}:${error.message}`);
     if (index % 60 === 0 || index + batchSize >= missingRows.length) process.stderr.write(`GLOBAL_STAGE_PROGRESS ${table} ${Math.min(index + batchSize, missingRows.length)}/${missingRows.length}\n`);
   }
+}
+if (sealKey !== undefined) {
+  writeEncryptedManifest(sealKey);
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
 }
 const { error: sealError } = await client.rpc("attach_global_v2_manifest", { p_publication_id: publicationId, p_household_id: householdId, p_manifest: manifestWire });
 if (sealError) throw sealError;
