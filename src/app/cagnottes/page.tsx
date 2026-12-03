@@ -341,7 +341,8 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
   planned: Awaited<ReturnType<typeof readPlannedExpenses>>;
 }) {
   const progress = savingsGoalProgress(goal);
-  const recurring = recurringTravelContribution(goal, month, effectiveSavingsAllocations(goal));
+  const recurringMonth = month ?? today.slice(0, 7);
+  const recurring = recurringTravelContribution(goal, recurringMonth, effectiveSavingsAllocations(goal));
   const target = goal.targetCents ?? 0;
   const percent = savingsProgressPercent(progress.funded, target);
   const payableMonths = savingsFundingMonths(goal, months);
@@ -377,7 +378,7 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
     </div>
     <FundingTrack budget={target} {...progress} label={`Financement · ${goal.label}`} />
     {recurring && <p className={styles.footnote}>
-      {savingsMoney(recurring.target)} par mois · {savingsMoney(recurring.toReserve)} inclus dans les Prévisions de {monthLabel(month)}
+      {savingsMoney(recurring.target)} par mois · {savingsMoney(recurring.toReserve)} inclus dans les Prévisions de {monthLabel(recurringMonth)}
     </p>}
     <div className={styles.stateRow}>
       <span className={styles.purchaseState}><PurchaseIcon size={14} aria-hidden /> {purchaseStatus}</span>
