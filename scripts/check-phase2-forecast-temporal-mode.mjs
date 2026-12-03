@@ -92,6 +92,8 @@ await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
   const activity = category(result, "other-leisure");
   assert.equal(activity.plannedEconomic, "40.00");
   assert.equal(activity.remaining.central, "80.00");
+  assert.equal(activity.futureExpectedEconomic.central, "80.00");
+  assert.equal(activity.pendingExpectedEconomic.central, "0.00");
   assert.equal(result.projectImpact.central, "20.00");
   const january = forecastRemainingMonth({ ...reference, targetMonth: "2027-01" }, facts, "2026-12-03", []);
   assert.equal(category(january, "groceries").projectedMonth.central, "250.00");

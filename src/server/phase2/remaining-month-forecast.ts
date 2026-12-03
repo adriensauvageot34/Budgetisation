@@ -233,8 +233,19 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       const pendingWeight = draftOpportunities.filter(o => ["PENDING_OBSERVATION", "UNRESOLVED"].includes(o.state))
         .reduce((n, o) => n + Number(o.expectedEconomic.central), 0);
       const futureWeight = draftOpportunities.filter(o => o.state === "FUTURE").reduce((n, o) => n + Number(o.expectedEconomic.central), 0);
-      const pendingShare = pendingWeight + futureWeight > 0 ? pendingWeight / (pendingWeight + futureWeight)
+      let pendingShare = pendingWeight + futureWeight > 0 ? pendingWeight / (pendingWeight + futureWeight)
         : context.daysElapsed > 0 ? 1 : 0;
+      if (monthlyHistory && context.temporalMode === "CURRENT_MONTH") {
+        const totals = new Map(monthlyHistory.months.map(month => [month, 0]));
+        for (const row of evidence.history.economicEntries) {
+          const sampleMonth = row.date.slice(0, 7);
+          if (totals.has(sampleMonth) && Number(row.date.slice(8)) < Number(asOf.slice(8)) && matchesForecastCategory(key, row))
+            totals.set(sampleMonth, totals.get(sampleMonth)! + Number(row.amount));
+        }
+        const typicalSoFar = referenceQuantile([...totals.values()], .5);
+        const observedSoFar = actualRows.filter(row => row.date < asOf).reduce((sum, row) => sum + Number(row.amount), 0);
+        pendingShare = Math.min(1, Math.max(0, typicalSoFar - observedSoFar) / (Number(unconsumed.central) || 1));
+      }
       basePending = range(k => new Big(unconsumed[k]).times(pendingShare));
       baseFuture = range(k => new Big(unconsumed[k]).minus(basePending[k]));
       const observedCount = key === "manon-work-mobility" ? actualMobility.length : economicObservations(actualRows).reduce((n, r) => n + (r.occurrenceCount ?? 1), 0);
