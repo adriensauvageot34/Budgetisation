@@ -59,22 +59,26 @@ const key = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE
 if (!url || !key) throw new TypeError("Server-only Supabase credentials required");
 // New sb_secret keys are API keys, not JWTs. The Data API accepts them in
 // apikey; stripping the SDK's Bearer header avoids JWT validation of the key.
-const secretKeyFetch = async (input, init) => {
+const usesSecretApiKey = key.startsWith("sb_secret_");
+const publicationFetch = async (input, init) => {
   const request = new Request(input, init);
   const headers = new Headers(request.headers);
-  headers.delete("Authorization");
-  const withoutBearer = new Request(request, { headers });
+  if (usesSecretApiKey) headers.delete("Authorization");
+  const authenticatedRequest = new Request(request, { headers });
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const response = await fetch(withoutBearer.clone());
-    if (response.status !== 401 || !(await response.clone().text()).includes("JWT issued at future")) return response;
-    if (attempt === 2) throw new TypeError(`SUPABASE_API_CLOCK_SKEW:${new URL(request.url).pathname}`);
-    await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    const response = await fetch(authenticatedRequest.clone());
+    if (response.ok || attempt === 2) return response;
+    const body = await response.clone().text();
+    const clockSkew = response.status === 401 && body.includes("JWT issued at future");
+    const readTimeout = request.method === "GET" && body.includes('"57014"');
+    if (!clockSkew && !readTimeout) return response;
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
   }
   throw new TypeError("SUPABASE_API_RETRY_EXHAUSTED");
 };
 const client = createClient(url, key, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  ...(key.startsWith("sb_secret_") ? { global: { fetch: secretKeyFetch } } : {}),
+  global: { fetch: publicationFetch },
 });
 const { GLOBAL_V2_LIVE_PROJECT, createGlobalV2CandidateContext, prepareGlobalV2LiveCandidate } = require(path.resolve(root, "src/server/analytics/global-v2-production-orchestrator.ts"));
 const { serializeGlobalV2PublicationManifest } = require(path.resolve(root, "src/server/analytics/materialization/global-v2.ts"));
