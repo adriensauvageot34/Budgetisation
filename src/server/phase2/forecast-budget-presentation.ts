@@ -15,8 +15,8 @@ export const forecastWorkKeys = {
 } as const;
 const constraintDetails = ["vehicle", "license"] as const;
 const lifestyleDetails = ["work-adrien", "work-manon", "leisure"] as const;
-const budgetSteps = ["resources", "fixed", "savings", ...essentialStageKeys, ...constraintDetails, "essential", ...lifestyleDetails, "optional", "projects"] as const;
-const forecastStages = [...budgetSteps, "margin"] as const;
+const budgetSteps = ["resources", "fixed", "savings", ...essentialStageKeys, ...constraintDetails, "essential", "work-adrien", "work-manon", "optional", "leisure"] as const;
+const forecastStages = [...budgetSteps, "projects", "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
 type Amounts = Record<Exclude<ForecastStage, typeof constraintDetails[number] | typeof lifestyleDetails[number]>, string | null>
   & Partial<Record<typeof constraintDetails[number] | typeof lifestyleDetails[number], string | null>>;
@@ -46,6 +46,22 @@ export const total = (...values: readonly (string | null)[]) =>
   values.some(value => value === null) ? null : values.reduce((sum, value) => sum.plus(value!), new Big(0)).toFixed(2);
 export const difference = (known: string | null, subtract: string | number | null) =>
   known === null || subtract === null ? null : new Big(known).minus(subtract).toFixed(2);
+
+export function forecastLeisureEvidence(journey: BudgetJourney): ForecastEvidence {
+  const leisure = journey.evidence?.leisure ?? {};
+  const projects = journey.evidence?.projects ?? {};
+  const keys = new Set([...Object.keys(leisure), ...Object.keys(projects)] as (keyof ForecastEvidence)[]);
+  return Object.fromEntries([...keys].map(key => {
+    const amounts = [leisure[key], projects[key]].filter((value): value is string => value != null);
+    return [key, amounts.length ? total(...amounts) : null];
+  }));
+}
+
+export function forecastLeisureRange(amounts: Amounts, ranges: BudgetJourney["postRanges"]): ForecastRange {
+  const bound = (key: keyof ForecastRange) => total(ranges?.leisure?.[key] ?? (amounts.leisure === undefined ? "0.00" : amounts.leisure),
+    ranges?.projects?.[key] ?? amounts.projects);
+  return { low: bound("low"), central: bound("central"), high: bound("high") };
+}
 
 export function forecastEngaged(evidence: ForecastEvidence | undefined) {
   if (!evidence) return null;
@@ -236,10 +252,12 @@ export function presentMinimumMonth(scenario: MonthScenario, cards: readonly Dec
 
 /** Read the same monthly provisions used in the projection, in spending order. */
 export function forecastBudgetReading(amounts: Amounts, edits: ForecastEdits = {}, ranges: BudgetJourney["postRanges"] = {}) {
-  const { projects, savings } = amounts;
+  const { savings } = amounts;
+  const leisure = forecastLeisureRange(amounts, ranges);
   const repair = edits.purchaseKind === "repair" && amounts.vehicle !== undefined ? edits.purchase : undefined;
-  const costs = { ...amounts, ...(repair ? { vehicle: total(amounts.vehicle ?? "0.00", repair) } : {}),
-    projects: total(projects, repair ? "0.00" : edits.purchase ?? "0.00"),
+  const baseCosts = { ...amounts, leisure: total(amounts.leisure === undefined ? "0.00" : amounts.leisure, amounts.projects) };
+  const costs = { ...baseCosts, ...(repair ? { vehicle: total(amounts.vehicle ?? "0.00", repair) } : {}),
+    leisure: total(baseCosts.leisure, repair ? "0.00" : edits.purchase ?? "0.00"),
     savings: total(savings, edits.savings ?? "0.00") };
   let remaining = costs.resources;
   let low = remaining === null ? null : ranges.resources?.low ?? remaining;
@@ -255,10 +273,11 @@ export function forecastBudgetReading(amounts: Amounts, edits: ForecastEdits = {
     }
     if (id !== "resources") {
       remaining = difference(remaining, amount);
-      const base = amounts[id] ?? amount;
+      const base = baseCosts[id] ?? amount;
       const delta = difference(amount, base);
-      low = difference(low, total(ranges[id]?.high ?? base, delta));
-      high = difference(high, total(ranges[id]?.low ?? base, delta));
+      const range = id === "leisure" ? leisure : ranges[id];
+      low = difference(low, total(range?.high ?? base, delta));
+      high = difference(high, total(range?.low ?? base, delta));
     }
     if (id === "essential") awaitingEssential = false;
     const remainingRange = !awaitingEssential && low !== null && high !== null ? [low, high] as const : undefined;

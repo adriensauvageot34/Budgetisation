@@ -103,13 +103,19 @@ await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
 });
 await test("FUTURE-BUDGET-RANGE-AND-RECURRING-SAVINGS", () => {
   const amounts = { resources: "3400.00", fixed: "1150.00", savings: "1200.00", groceries: "500.00",
-    "tobacco-vape": "250.00", essential: "0.00", optional: "0.00", projects: "0.00", margin: null };
+    "tobacco-vape": "250.00", essential: "0.00", optional: "0.00", leisure: "75.00", projects: "25.00", margin: null };
   const ranges = { resources: { low: "3200.00", central: "3400.00", high: "3600.00" },
-    groceries: { low: "400.00", central: "500.00", high: "600.00" } };
+    groceries: { low: "400.00", central: "500.00", high: "600.00" },
+    leisure: { low: "50.00", central: "75.00", high: "100.00" } };
   const rows = forecastBudgetReading(amounts, {}, ranges);
   assert.deepEqual(rows.find(row => row.id === "savings").remainingRange, ["850.00", "1250.00"]);
   assert.deepEqual(rows.find(row => row.id === "groceries").remainingRange, ["250.00", "850.00"]);
-  assert.deepEqual(forecastBudgetReading(amounts, { savings: "100.00" }, ranges).at(-1).remainingRange, ["-100.00", "500.00"]);
+  assert.equal(rows.at(-1).id, "leisure");
+  assert.equal(rows.at(-1).amount, "100.00");
+  assert(!rows.some(row => row.id === "projects"));
+  const adjusted = forecastBudgetReading(amounts, { purchase: "40.00", savings: "100.00" }, ranges).at(-1);
+  assert.equal(adjusted.amount, "140.00");
+  assert.deepEqual(adjusted.remainingRange, ["-265.00", "385.00"]);
   const goal = { project: "travel", templateKey: monthlyTravelSavings.templateKey };
   assert.equal(recurringTravelContribution(goal, "2026-07", []), null);
   assert.deepEqual(recurringTravelContribution(goal, "2027-01", []), { target: 120000, toReserve: 120000 });

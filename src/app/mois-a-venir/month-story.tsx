@@ -304,6 +304,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const plannedControl = <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
     places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
     observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
+  const purchaseRows = cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair));
   const left = budgetModules(journey, {
     resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires estimés · " + forecastMoney(salaries),
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
@@ -312,11 +313,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     vehicle: "Trajets de Manon · carburant estimé",
     "work-adrien": "Repas et cafés au travail",
     "work-manon": "Repas au travail",
-    leisure: "Restaurants, sorties et achats facultatifs",
+    leisure: "Habitudes et cartes du mois",
     essential: "Autres dépenses indispensables estimées",
     savings: savingsProjects.some(goal => goal.recurring) ? "Versement mensuel Voyage inclus" : "Argent mis de côté pour des projets",
     optional: "Habitudes et activités estimées",
-    projects: "Part en plus des enveloppes",
     margin: "Ressources restantes après les dépenses et les réservations",
   }, {
     resources: <>{resources.some(row => row.pocket === "MEAL_BENEFIT" && row.amount === null) && <p>
@@ -369,10 +369,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     </>,
     optional: <ForecastBreakdown rows={optionalRows.filter(row => !presentedOptionalKeys.has(row.id))} />,
     projects: <>
-      {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
-        [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
-        [ "Effet sur la marge", forecastMoney(difference("0.00", plan.plannedExpenses.netImpact.central)) ]]} />}
-      <ForecastBreakdown rows={cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair))} useFocus />
+      {purchaseRows.length > 0 && <>
+        <h3>Cartes du mois</h3>
+        <ForecastBreakdown rows={purchaseRows} useFocus />
+      </>}
       {savedDraft && <p>Le brouillon Composer contient {savedDraft.rootCount} carte{savedDraft.rootCount === 1 ? "" : "s"}. <Link href={savedDraft.composerHref}>Reprendre le brouillon</Link></p>}
       {showEmptyCardActions && <>
         {plannedControl}

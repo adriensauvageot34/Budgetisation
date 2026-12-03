@@ -18,6 +18,7 @@ import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
   id: string;
+  aliases?: readonly string[];
   label: string;
   value?: string;
   note?: string;
@@ -54,6 +55,12 @@ export type ForecastModule = {
 const motionType = "forecast-layout";
 export const ForecastLayoutMotion = createContext<(update: () => void) => void>(update => update());
 const desktop = "(min-width: 900px) and (min-height: 570px)";
+function forecastRowDestination(columns: readonly (readonly ForecastModule[])[], id: string) {
+  for (const column of columns) for (const module of column) {
+    const row = module.rows.find(row => row.detail && (row.id === id || row.aliases?.includes(id)));
+    if (row) return { module: module.id, row: row.id };
+  }
+}
 const choiceGroups = {
   reduce: { title: "Réduire une estimation", hint: "Libère de la marge", icon: CircleMinus },
   move: { title: "Reporter une dépense", hint: "Vers une autre date", icon: CalendarArrowUp },
@@ -71,8 +78,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   fundingGoals?: readonly Pick<ForecastSavingsProject, "id" | "label">[];
 }) {
   const [selection, setSelection] = useState<{ module: string; row: string; item?: string } | undefined>(() => {
-    const module = columns.flat().find(group => group.rows.some(row => row.id === initialFocus?.row && row.detail));
-    return module && initialFocus ? { module: module.id, ...initialFocus } : undefined;
+    const destination = initialFocus && forecastRowDestination(columns, initialFocus.row);
+    return destination ? { ...destination, item: initialFocus?.item } : undefined;
   });
   const [contextDate, setContextDate] = useState<{ date: string | null; proposed?: string }>();
   const { revision, changeLayout } = useLayoutMotion(motionType);
@@ -85,11 +92,11 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
 
   useEffect(() => {
     if (!pendingExpense || !plannedRow) return;
-    const moduleId = columns.flat().find(module => module.rows.some(row => row.id === plannedRow && row.detail))?.id;
-    if (!moduleId || selection?.module === moduleId && selection.row === plannedRow) return;
+    const destination = forecastRowDestination(columns, plannedRow);
+    if (!destination || selection?.module === destination.module && selection.row === destination.row) return;
     const frame = requestAnimationFrame(() => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      changeLayout(() => setSelection({ module: moduleId, row: plannedRow }));
+      changeLayout(() => setSelection(destination));
     });
     return () => cancelAnimationFrame(frame);
   }, [pendingExpense, plannedRow, columns, selection, changeLayout]);
@@ -126,10 +133,10 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   }
 
   function openRow(id: string, item?: string) {
-    const module = columns.flat().find(item => item.rows.some(row => row.id === id && row.detail));
-    if (!module) return;
+    const destination = forecastRowDestination(columns, id);
+    if (!destination) return;
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    changeLayout(() => setSelection({ module: module.id, row: id, item }));
+    changeLayout(() => setSelection({ ...destination, item }));
   }
 
   const selectedRowDate = columns.flat().find(module => module.id === selection?.module)?.rows.find(row => row.id === selection?.row)?.date;

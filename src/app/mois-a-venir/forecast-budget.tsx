@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { difference, forecastBudgetReading, forecastEngaged, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
+import { difference, forecastBudgetReading, forecastEngaged, forecastLeisureEvidence, forecastLeisureRange, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
@@ -30,10 +30,10 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
   essential: { label: "Autre quotidien indispensable", icon: "housing", anchor: "necessary-title" },
   "work-adrien": { label: "Adrien", icon: "profiles" },
   "work-manon": { label: "Manon", icon: "profiles" },
-  leisure: { label: "Sorties, restos et loisirs", icon: "restaurant", anchor: "flexible-title" },
+  leisure: { label: "Sorties, restos, loisirs et achats prévus", icon: "restaurant", anchor: "flexible-title" },
   savings: { label: "Épargne et cagnottes", icon: "savings" },
   optional: { label: "Activités et habitudes facultatives", icon: "activity", anchor: "flexible-title" },
-  projects: { label: "Achats et sorties prévus", icon: "purchase" },
+  projects: { label: "Cartes et achats prévus", icon: "purchase" },
   margin: { label: "Tester un nouvel achat", icon: "overview" },
 };
 
@@ -43,23 +43,29 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope,
   readingMode: "future" | "current" | "legacy" = "legacy"): ForecastModule[] {
   const steps = forecastBudgetReading(journey.amounts, {}, readingMode === "future" ? journey.postRanges : undefined);
-  const specific = steps.some(step => step.id === "leisure");
+  const specific = journey.amounts.leisure !== undefined;
+  const leisureRange = forecastLeisureRange(journey.amounts, journey.postRanges);
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
     const goal = id === "groceries" || id === "tobacco-vape" || id === "leisure" ? goals?.report[id] : undefined;
     const showGoal = goals && goal && (goals.mode !== "read" || goal.target !== null);
-    return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
+    const step = steps.find(step => step.id === id);
+    const evidence = id === "leisure" ? forecastLeisureEvidence(journey) : journey.evidence?.[id];
+    const range = id === "leisure" ? leisureRange : journey.postRanges?.[id];
+    const detail = id === "leisure" ? <>{details.leisure}{details.projects}</> : details[id];
+    return { id, ...(id === "leisure" ? { aliases: ["projects"] } : {}),
+      label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
-      illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
-      budgetMode: readingMode, engaged: readingMode === "current" && id !== "resources" ? forecastEngaged(journey.evidence?.[id]) : undefined,
-      note: journey.postRanges?.[id] && journey.postRanges[id].low !== journey.postRanges[id].high
-        ? `Prévu · ${forecastMoney(journey.postRanges[id].low)} à ${forecastMoney(journey.postRanges[id].high)}` : notes[id],
-      evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
+      illustration: id === "optional" && specific ? "categories" : icon, budget: step,
+      budgetMode: readingMode, engaged: readingMode === "current" && id !== "resources" ? forecastEngaged(evidence) : undefined,
+      note: range && range.low !== null && range.high !== null && range.low !== range.high
+        ? `Prévu · ${forecastMoney(range.low)} à ${forecastMoney(range.high)}` : notes[id],
+      evidence, evidenceTotal: step?.amount ?? journey.amounts[id], goal, goalAction: goals?.mode === "edit",
       detail: showGoal ? <>
         <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
           actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />
-        {details[id]}
-      </> : details[id] };
+        {detail}
+      </> : detail };
   }
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
@@ -71,8 +77,7 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
         ...(journey.amounts.essential !== "0.00" || journey.amounts.vehicle === undefined ? [row("essential")] : [])] },
     ...(work.length ? [{ id: "work", title: "Dépenses liées au travail", icon: "profiles", variant: "plan", rows: work.map(row) } satisfies ForecastModule] : []),
     { id: "other-spending", title: "Loisirs et autres dépenses", icon: "activity", variant: "plan",
-      rows: [...(specific ? [row("leisure")] : []),
-        ...(!specific || journey.amounts.optional !== "0.00" ? [row("optional")] : []), row("projects")] },
+      rows: [...(!specific || journey.amounts.optional !== "0.00" ? [row("optional")] : []), row("leisure")] },
     ...(!modulating ? [{ id: "purchase", title: "Achats en plus", icon: "purchase", variant: "plan", rows: [row("margin")] } satisfies ForecastModule] : []),
   ];
 }

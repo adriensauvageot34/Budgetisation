@@ -232,7 +232,7 @@ assert.doesNotMatch(html, /Engagements et cartes prévues/u);
 const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },
   initialFocus: { row: "planned" } });
 assert.doesNotMatch(emptyDraftStory, /Engagements et cartes prévues|Brouillon Composer/u);
-assert.match(emptyDraftStory, /data-budget-step="projects"[^>]*data-row-open="true".*Préparer une dépense/u);
+assert.match(emptyDraftStory, /data-budget-step="leisure"[^>]*data-row-open="true".*Préparer une dépense/u);
 const savedDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 1 } });
 assert.match(savedDraftStory, /Engagements et cartes prévues.*Brouillon Composer/u);
 assert.doesNotMatch(savedDraftStory, /Préparer une dépense/u);
@@ -244,7 +244,7 @@ const fixedStates = forecastFixedEvidence([
   { state: "EXPECTED", amount: "45.00" },
   { state: "CANCELLED", amount: "20.00" },
 ]);
-assert.deepEqual(fixedStates, { paid: "70.00", pending: "75.00", due: "45.00" });
+assert.deepEqual(fixedStates, { paid: "70.00", bank: "70.00", pending: "75.00", due: "45.00" });
 const decision = presentForecastDecision(sampleScenario, live.referencePlan, []);
 const fixedOnly = presentForecastDecision({ ...sampleScenario, planningReference: { ...sampleScenario.planningReference,
   certainOutflows: { ...sampleScenario.planningReference.certainOutflows,
@@ -253,11 +253,12 @@ const fixedOnly = presentForecastDecision({ ...sampleScenario, planningReference
 assert.equal(fixedOnly.commitments.pending, "0.00", "Fixed debits stay out of Composer commitments");
 assert(Number(fixedOnly.reserved) > 0, "Fixed debits remain in the summary to verify");
 assert.equal(decision.essentialRemaining, total(budget.evidence.fixed.due, sampleScenario.economicPlan.narrative.prediction.essentialRemaining.central));
-assert.match(html, /data-forecast-module="other-spending".*Loisirs et autres dépenses.*data-budget-step="leisure".*data-budget-step="projects"/);
+assert.match(html, /data-forecast-module="other-spending".*Loisirs et autres dépenses.*data-budget-step="leisure"/);
+assert.doesNotMatch(html, /data-budget-step="projects"/);
 assert.match(html, /data-forecast-toolbar/);
 assert.match(html, /Fin de mois/);
 assert.match(html, /data-forecast-account/);
-assert.match(html, /Reste après ce poste/);
+assert.match(html, /Estimation du mois.*Déjà engagé/);
 const { previewForecastExtra } = require("../src/app/mois-a-venir/forecast-extra-action.ts");
 assert.deepEqual(await previewForecastExtra("250.00", null, "080,25"), { margin: "169.75", bank: null });
 assert.deepEqual(await previewForecastExtra("50.00", "20.00", "80"), { margin: "-30.00", bank: "-60.00" });
@@ -282,10 +283,10 @@ assert(partialStages.every(stage => stage.remaining === null));
 assert.equal(partialStages[1].amount, budget.amounts.fixed);
 const experiment = forecastBudgetReading(budget.amounts, { purchase: "15.00", savings: "25.00" });
 assert.equal(total(experiment.find(stage => stage.id === "optional").remaining, "25.00"), stages.find(stage => stage.id === "optional").remaining);
-assert.equal(experiment.find(stage => stage.id === "projects").amount, total(budget.amounts.projects, "15.00"));
+assert.equal(experiment.find(stage => stage.id === "leisure").amount, total(budget.amounts.leisure ?? "0.00", budget.amounts.projects, "15.00"));
 assert.equal(total(experiment.at(-1).remaining, "40.00"), budget.amounts.margin);
 assert.match(html, /data-forecast-variant="plan"/);
-for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Loisirs et autres dépenses", "Courses alimentaires", "Tabac et vape", "Épargne et cagnottes", "Achats et sorties prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
+for (const title of ["Ressources du mois", "Charges fixes", "Fin de mois", "Voiture", "Dépenses liées au travail", "Loisirs et autres dépenses", "Courses alimentaires", "Tabac et vape", "Épargne et cagnottes", "Sorties, restos, loisirs et achats prévus", "Charges contraintes", "À moduler", "Réduire une estimation", "Ajouter au budget", "Tester une réservation"]) assert(html.includes(title), title);
 const emptyResiduals = stages.filter(stage => ["essential", "optional"].includes(stage.id) && stage.amount === "0.00").map(stage => stage.id);
 assert.deepEqual([...html.matchAll(/data-budget-step="([^"]+)"/g)].map(match => match[1]), stages.filter(stage => !emptyResiduals.includes(stage.id)).map(stage => stage.id));
 assert(html.indexOf('data-budget-step="savings"') < html.indexOf('data-forecast-module="modulation"'));
