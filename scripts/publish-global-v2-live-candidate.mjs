@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createCipheriv, createECDH, createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import Module, { createRequire } from "node:module";
+import { gzipSync } from "node:zlib";
 import ts from "typescript";
 import { createClient } from "@supabase/supabase-js";
 import { assertGlobalFoodAuthorityMonotonicity, readActiveGlobalFoodAuthority, selectGlobalFoodBackgroundVisibility } from "./lib/global-food-authority-monotonicity.mjs";
@@ -45,6 +46,7 @@ const candidateSourceRevision = args.get("--candidate-source-revision");
 const expectedActivePublication = args.get("--expected-active-publication");
 const expectedPeriod = args.get("--expected-period");
 const concise = args.has("--concise");
+const sealKey = args.get("--seal-key");
 if (!/^[0-9a-f]{40}$/u.test(implementationIdentity ?? "") || !/^\d{4}-\d{2}-\d{2}T/u.test(asOf ?? "") || !/^[0-9a-f-]{36}$/u.test(householdId ?? "")) {
   throw new TypeError("Usage: --household-id=<uuid> --implementation-sha=<40 hex> --as-of=<Instant> [--dry-run]");
 }
@@ -197,6 +199,7 @@ const { data: existingDraft, error: draftReadError } = await client.from("analyt
   .eq("publication_id", publicationId).maybeSingle();
 if (draftReadError) throw draftReadError;
 if (existingDraft === null) {
+  if (sealKey !== undefined) throw new TypeError("GLOBAL_SEAL_EXPORT_REQUIRES_EXISTING_DRAFT");
   const { error: beginError } = await client.from("analytics_publications").insert({
     publication_id: publicationId, household_id: householdId, scope_kind: "global", as_of_month: asOfMonth,
     source_revision: sourceRevision, base_analytics_revision: baseRevision,
@@ -207,6 +210,23 @@ if (existingDraft === null) {
 } else if (existingDraft.status !== "draft" || existingDraft.global_manifest !== null
   || Number(existingDraft.source_revision) !== sourceRevision || Number(existingDraft.base_analytics_revision) !== baseRevision) {
   throw new TypeError("GLOBAL_DRAFT_RESUME_MISMATCH");
+}
+
+if (sealKey !== undefined) {
+  // The receiving process keeps the private key. Build logs contain only the
+  // encrypted manifest so a database session can seal a fully staged draft.
+  const sender = createECDH("prime256v1");
+  const senderPublicKey = sender.generateKeys(undefined, "compressed");
+  const sharedSecret = sender.computeSecret(Buffer.from(sealKey, "base64url"));
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(sharedSecret).digest(), iv);
+  const ciphertext = Buffer.concat([cipher.update(gzipSync(JSON.stringify(manifestWire))), cipher.final()]);
+  const envelope = Buffer.concat([senderPublicKey, iv, cipher.getAuthTag(), ciphertext]).toString("base64url");
+  const chunks = envelope.match(/.{1,1200}/gu);
+  for (const [index, chunk] of chunks.entries()) process.stdout.write(`GLOBAL_SEAL_CHUNK ${index}/${chunks.length} ${chunk}\n`);
+  process.exitCode = 0;
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit();
 }
 
 const artifactRows = candidate.artifacts.map((entry) => ({
