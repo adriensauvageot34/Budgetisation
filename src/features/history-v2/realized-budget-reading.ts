@@ -2,12 +2,13 @@ import "server-only";
 
 import Big from "big.js";
 import type { MetricValue } from "@/core/history-v2";
-import { addMoney, isZeroMoney, parseMoney, subtractMoney, type Money } from "@/core/money";
+import { addMoney, compareMoney, isZeroMoney, parseMoney, subtractMoney, type Money } from "@/core/money";
+import type { RealizedBudgetDetails, RealizedVariablePost } from "@/domain/phase2/realized-budget-posts";
 import type { HistorySpendingSegmentDetailParams, MonthBalanceSummaryReadModel, MonthQuickOverviewReadModel, MonthSpendingNatureReadModel } from "@/query-api";
 import { publicationMetasAreCoherent } from "./publication-coherence";
 
 export type RealizedBudgetPart = {
-  key: "opening" | "credits" | "fixed" | "constrained" | "essential" | "optional" | "other" | "total" | "bridge" | "closing";
+  key: RealizedVariablePost | "opening" | "credits" | "fixed" | "constrained" | "essential" | "optional" | "total" | "bridge" | "closing";
   amount: MetricValue<Money>;
   rest?: MetricValue<Money>;
   contributors?: readonly { id: string; label: string; amount: Money }[];
@@ -29,7 +30,7 @@ const variablePosts = [
 ] as const;
 
 export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, spending?: MonthSpendingNatureReadModel,
-  overview?: MonthQuickOverviewReadModel, bank?: BankStatement | null): RealizedBudgetReading {
+  overview?: MonthQuickOverviewReadModel, bank?: BankStatement | null, detailed?: RealizedBudgetDetails): RealizedBudgetReading {
   const actual = summary?.actualValue.visibility === "VISIBLE" ? summary.actualValue.data : undefined;
   if (actual?.status !== "KNOWN" && actual?.status !== "PARTIAL") return { basis: "expenses", rows: [] };
   const rows: RealizedBudgetPart[] = [];
@@ -62,13 +63,21 @@ export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, sp
       assigned = value;
     }
 
-    for (const { key, necessity } of variablePosts) {
-      const cell = matrix?.cells.find(cell => cell.key === necessity + "__VARIABLE");
-      if (!cell) continue;
-      const segment = published.find(({ segment }) => segment.necessity === necessity && segment.behavior === "VARIABLE");
-      rows.push({ key, amount: observedAmount(cell.amount), params: { necessity, behavior: "VARIABLE" },
-        contributors: contributorsFor(segment) });
-      assigned = addMoney(assigned, cell.amount);
+    if (detailed && actual.status === "KNOWN" && compareMoney(detailed.total, actual.value) === 0
+      && compareMoney(detailed.fixed, assigned) === 0) {
+      for (const { key, amount, contributors } of detailed.posts) {
+        rows.push({ key, amount: observedAmount(amount), contributors });
+        assigned = addMoney(assigned, amount);
+      }
+    } else {
+      for (const { key, necessity } of variablePosts) {
+        const cell = matrix?.cells.find(cell => cell.key === necessity + "__VARIABLE");
+        if (!cell) continue;
+        const segment = published.find(({ segment }) => segment.necessity === necessity && segment.behavior === "VARIABLE");
+        rows.push({ key, amount: observedAmount(cell.amount), params: { necessity, behavior: "VARIABLE" },
+          contributors: contributorsFor(segment) });
+        assigned = addMoney(assigned, cell.amount);
+      }
     }
 
     const rest = subtractMoney(actual.value, assigned);

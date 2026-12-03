@@ -22,6 +22,7 @@ import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { forecastFocusHref } from "../../forecast-links";
 import { day, forecastMoney } from "../../forecast-budget";
 import { realizedBudgetReading } from "@/features/history-v2/realized-budget-reading";
+import { readRealizedBudgetPosts } from "@/server/phase2/read-realized-budget-posts";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bilan du mois · Composer" };
@@ -39,12 +40,14 @@ export default async function ComposerBalancePage({
   if (monthKey >= planningDate(context.household.timezone).slice(0, 7)) redirect(composerCalendarHref(monthKey));
   const month = parseYearMonth(monthKey);
   const dailySeries = readBalanceDailySeries(month);
-  const [initialState, subcategories, goals, review, bank] = await Promise.all([
+  const subcategoryPresentation = withProductAuthentication(readAuthenticatedSubcategoryPresentation);
+  const [initialState, subcategories, goals, review, bank, budgetPosts] = await Promise.all([
     readHistoryBalance(month),
-    withProductAuthentication(readAuthenticatedSubcategoryPresentation),
+    subcategoryPresentation,
     readMonthGoalReview(month).catch(() => ({})),
     withProductAuthentication(() => readForecastReview(month)).catch(() => undefined),
     readBankMonthBalance(context.household.householdId, month).catch(() => null),
+    readRealizedBudgetPosts(month, subcategoryPresentation).catch(() => undefined),
   ]);
   const button = styles.reconstructionLink;
   const budgetReading = realizedBudgetReading(
@@ -52,6 +55,7 @@ export default async function ComposerBalancePage({
     initialState.spendingNature.status === "success" ? initialState.spendingNature.response.data : undefined,
     initialState.overview.status === "success" ? initialState.overview.response.data : undefined,
     bank,
+    budgetPosts,
   );
 
   return <>

@@ -804,4 +804,49 @@ check(() => {
     .rows.map(row => row.key), ["credits", "total"]);
   assert.deepEqual(realizedBudgetReading().rows, []);
 });
+const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
+check(() => {
+  const component = (subcategory, value, options = {}) => {
+    const { person = null, preciseType = null, fixed = false, constrained = false, optional = false } = options;
+    return { amount: money(value), fixed, constrained, optional, observation: {
+      subcategory, amount: money(value), date: "2026-05-01", operationId: subcategory, person, preciseType,
+      merchant: null, nature: fixed ? "Fixe" : "Variable", importance: optional ? "Optionnelle" : null,
+    } };
+  };
+  const detail = projectRealizedBudgetPosts([
+    component("Abonnement télécom", 100, { fixed: true }),
+    component("Courses alimentaires", 42, { constrained: true }),
+    component("Courses alimentaires", -2, { constrained: true }),
+    component("Vape / cigarette électronique", 12),
+    component("Carburant", 20),
+    component("Café au travail", 3, { person: "Adrien" }),
+    component("Restaurant", 8, { person: "Manon", preciseType: "Repas du midi au travail" }),
+    component("Restaurant", 15),
+    component("Activité / loisir", 25, { optional: true }),
+    component("Vêtements", 10),
+    component("", 5),
+  ]);
+  assert.equal(detail.total, "238");
+  assert.equal(detail.fixed, "100");
+  assert.deepEqual(detail.posts.map(({ key, amount }) => [key, amount]), [
+    ["groceries", "40"], ["tobacco-vape", "12"], ["vehicle", "20"], ["work-adrien", "3"], ["work-manon", "8"],
+    ["restaurants", "15"], ["activities", "25"], ["other", "10"], ["uncategorized", "5"],
+  ]);
+  assert.equal(detail.posts[0].contributors[0].amount, "40");
+  const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
+  const visible = data => ({ visibility: "VISIBLE", data });
+  const summary = { publicationMeta: meta, actualValue: visible({ status: "KNOWN", value: detail.total }) };
+  const spending = { publicationMeta: meta, matrix: { visibility: "HIDDEN" },
+    behavior: visible({ result: { status: "KNOWN", value: [{ key: "FIXED", amount: "100" }] } }) };
+  const bank = { opening: 10000, credits: 22000, debits: 24825, closing: 7175 };
+  const reading = realizedBudgetReading(summary, spending, undefined, bank, detail);
+  assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest.value]), [
+    ["opening", "100"], ["credits", "320"], ["fixed", "220"], ["groceries", "180"], ["tobacco-vape", "168"],
+    ["vehicle", "148"], ["work-adrien", "145"], ["work-manon", "137"], ["restaurants", "122"], ["activities", "97"],
+    ["other", "87"], ["uncategorized", "82"], ["total", "82"], ["bridge", "71.75"], ["closing", "71.75"],
+  ]);
+  const unmatched = realizedBudgetReading(summary, spending, undefined, bank, { ...detail, total: "240" });
+  assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
+  assert.equal(unmatched.rows.at(-1).rest.value, "71.75");
+});
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

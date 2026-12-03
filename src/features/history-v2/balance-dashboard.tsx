@@ -324,10 +324,21 @@ const balanceBudgetLabels = {
   opening: { label: "Solde bancaire au début du mois", icon: "expenses" },
   credits: { label: "Crédits bancaires", icon: "expenses" },
   fixed: { label: "Charges fixes", icon: "housing" },
+  groceries: { label: "Courses alimentaires", icon: "groceries" },
+  "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
+  vehicle: { label: "Voiture", icon: "car" },
+  license: { label: "Permis de conduire", icon: "car" },
+  daily: { label: "Autre quotidien indispensable", icon: "housing" },
+  "work-adrien": { label: "Dépenses de travail · Adrien", icon: "profiles" },
+  "work-manon": { label: "Dépenses de travail · Manon", icon: "profiles" },
+  "work-other": { label: "Autres dépenses de travail", icon: "profiles" },
+  restaurants: { label: "Restaurants et livraisons", icon: "restaurant" },
+  activities: { label: "Activités et sorties", icon: "activity" },
   constrained: { label: "Charges variables contraintes", icon: "car" },
   essential: { label: "Quotidien indispensable", icon: "groceries" },
   optional: { label: "Loisirs et achats facultatifs", icon: "activity" },
   other: { label: "Autres dépenses", icon: "categories" },
+  uncategorized: { label: "Dépenses à catégoriser", icon: "categories" },
   total: { label: "Total dépensé", icon: "overview" },
   bridge: { label: "Écart entre dépenses et débits bancaires", icon: "categories" },
   closing: { label: "Solde bancaire en fin de mois", icon: "expenses" },
@@ -348,10 +359,11 @@ function RealizedBudgetRows({ reading: { basis, rows } }: { readonly reading: Re
     {rows.map(({ key, amount, rest, contributors, params }) => {
       const { label, icon } = balanceBudgetLabels[key];
       const open = !root && selected === key;
+      const expandable = !!params || !!contributors?.length;
       const positiveMovement = !["opening", "closing", "total"].includes(key) && Number(metricValue(amount)) > 0;
       const trigger = <>
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
-          <span>{label}</span>{params && <ChevronDown size={12} aria-hidden />}</span>
+          <span>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
         <span className={styles.budgetRealizedMoney}>{key !== "closing" && <>
           {positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" />
         </>}</span>
@@ -365,19 +377,19 @@ function RealizedBudgetRows({ reading: { basis, rows } }: { readonly reading: Re
       return <BalanceAtom key={key} name={"realized-" + key} priority={key === "total" ? 114 : 98}
         minimum={root ? 0 : 1}>
         <div className={styles.budgetRealizedRow} data-realized-post={key} data-open={open || undefined}>
-          {params ? <button className={styles.budgetRealizedLine} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}
+          {expandable ? <button className={styles.budgetRealizedLine} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}
             onClick={() => onLayout(() => {
               if (root) reset();
               setSelected(open ? undefined : key);
             })}>{trigger}</button> : <div className={styles.budgetRealizedLine}>{trigger}</div>}
-          {open && params && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
+          {open && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
             {!!contributors?.length && <ul aria-label="Principaux postes">
               {contributors.map(item => <li key={item.id}><span>{item.label}</span><strong>{formatMoney(item.amount)}</strong></li>)}
             </ul>}
-            <button type="button" className={styles.textButton} onClick={() => {
+            {params && <button type="button" className={styles.textButton} onClick={() => {
               setSelected(undefined);
               onOpen({ target: { kind: "segment", params }, label });
-            }}>Voir le détail du poste <span aria-hidden>→</span></button>
+            }}>Voir le détail du poste <span aria-hidden>→</span></button>}
           </div>}
         </div>
       </BalanceAtom>;

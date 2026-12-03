@@ -25,7 +25,7 @@ const templates: Readonly<Record<string, LeisureType>> = {
   restaurant: "restaurant", "fast-food": "takeaway", delivery: "takeaway",
   bar: "bar", "night-out": "night", party: "night", activity: "activity", gift: "gift",
 };
-const observationType = (row: EconomicReferenceEntry) =>
+export const classifyLeisureObservation = (row: EconomicReferenceEntry) =>
   leisureForecastKeys.some(key => matchesForecastCategory(key, row)) ? subcategories[row.subcategory] ?? "other" : undefined;
 
 type PlannedCard = Pick<PlannedExpense, "id" | "targetMonth" | "familyKey" | "subtypeKey" | "costItems" | "status" | "context">
@@ -55,8 +55,8 @@ export function projectForecastLeisureDetail(evidence: MonthPredictionEvidence |
     return month >= history.startMonth && month <= history.endMonth && month < before
       && (history.closedMonths?.includes(month) ?? true);
   }) ?? [];
-  const past = Map.groupBy(usable, observationType);
-  const current = Map.groupBy(observed.filter(row => row.date.startsWith(targetMonth) && row.date <= cutoff), observationType);
+  const past = Map.groupBy(usable, classifyLeisureObservation);
+  const current = Map.groupBy(observed.filter(row => row.date.startsWith(targetMonth) && row.date <= cutoff), classifyLeisureObservation);
   const commitments = new Map<LeisureType, { planned: Big; reserved: Big; unpriced: number }>();
   const add = (type: LeisureType, amount: string | null, reserved = false) => {
     const entry = commitments.get(type) ?? { planned: new Big(0), reserved: new Big(0), unpriced: 0 };
