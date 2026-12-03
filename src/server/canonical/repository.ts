@@ -1666,13 +1666,22 @@ export class CanonicalRepository {
       ]);
       const sourcesByEvent = groupBy(sources, "purchase_event_id");
       const timingByEvent = groupBy(timingAssertions, "purchase_event_id");
-      const consumptionKeys = sources.flatMap((row) =>
-        row.membership_kind === "CONSUMPTION_COMPONENT"
-          ? [canonicalString(row, ["canonical_component_key"], "purchase_events")]
+      // Purchase-native components have their own authority and are absent from
+      // the operation-backed economic facts required by this projection.
+      const operationBackedEvents = events.filter((event) => {
+        const id = canonicalString(event, ["purchase_event_id"], "purchase_events");
+        const consumption = (sourcesByEvent.get(id) ?? []).filter(({ membership_kind }) => membership_kind === "CONSUMPTION_COMPONENT");
+        return consumption.length === 0 || consumption.some(({ purchase_economic_component_id }) => purchase_economic_component_id == null);
+      });
+      const consumptionKeys = operationBackedEvents.flatMap((event) => {
+        const id = canonicalString(event, ["purchase_event_id"], "purchase_events");
+        return (sourcesByEvent.get(id) ?? []).flatMap((source) => source.membership_kind === "CONSUMPTION_COMPONENT"
+          ? [canonicalString(source, ["canonical_component_key"], "purchase_events")]
           : []);
+      });
       const economicComponents = await this.loadEconomicFactsByComponentKeys(consumptionKeys);
       return dedupePurchaseEvents(
-        events.map((event) => {
+        operationBackedEvents.map((event) => {
           const id = canonicalString(event, ["purchase_event_id"], "purchase_events");
           return projectPurchaseEventFact({
             household: this.household,
