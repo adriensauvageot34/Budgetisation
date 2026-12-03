@@ -778,11 +778,30 @@ check(() => {
   const summary = { publicationMeta: meta, actualValue: visible(known(money(180))) };
   const overview = { publicationMeta: meta, flows: { bankInflows: visible(known(money(250))) } };
   const spending = { publicationMeta: meta, behavior: visible(models.behavior), matrix: visible(models.matrix) };
-  assert.deepEqual(realizedBudgetReading(summary, spending, overview).map(({ key, amount }) => [key, amount.value]), [
-    ["credits", "250"], ["fixed", "100"], ["constrained", "10"], ["essential", "40"], ["optional", "25"], ["other", "5"], ["total", "180"],
+  const rows = reading => reading.rows.map(({ key, amount, rest }) => [key, amount.value, rest?.value]);
+  const credits = realizedBudgetReading(summary, spending, overview);
+  assert.equal(credits.basis, "credits");
+  assert.deepEqual(rows(credits), [
+    ["credits", "250", "250"], ["fixed", "-100", "150"], ["constrained", "-10", "140"], ["essential", "-40", "100"],
+    ["optional", "-25", "75"], ["other", "-5", "70"], ["total", "180", "70"],
   ]);
+  const bank = { opening: 10000, credits: 22000, debits: 19025, closing: 12975 };
+  const account = realizedBudgetReading(summary, spending, overview, bank);
+  assert.equal(account.basis, "account");
+  assert.deepEqual(rows(account), [
+    ["opening", "100", "100"], ["credits", "220", "320"], ["fixed", "-100", "220"], ["constrained", "-10", "210"],
+    ["essential", "-40", "170"], ["optional", "-25", "145"], ["other", "-5", "140"], ["total", "180", "140"],
+    ["bridge", "-10.25", "129.75"], ["closing", "129.75", "129.75"],
+  ]);
+  const expenses = realizedBudgetReading(summary, spending);
+  assert.equal(expenses.basis, "expenses");
+  assert.deepEqual(rows(expenses).at(-1), ["total", "180", "0"]);
+  const partial = { ...summary, actualValue: visible({ status: "PARTIAL", value: money(180), partialMeaning: "OBSERVED_ONLY" }) };
+  const partialBudget = realizedBudgetReading(partial, spending, overview, bank);
+  assert.equal(partialBudget.basis, "credits");
+  assert.equal(partialBudget.rows.at(-1).rest.status, "PARTIAL");
   assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, overview)
-    .map(row => row.key), ["credits", "total"]);
-  assert.deepEqual(realizedBudgetReading(), []);
+    .rows.map(row => row.key), ["credits", "total"]);
+  assert.deepEqual(realizedBudgetReading().rows, []);
 });
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

@@ -51,6 +51,7 @@ export default async function ComposerBalancePage({
     initialState.summary.status === "success" ? initialState.summary.response.data : undefined,
     initialState.spendingNature.status === "success" ? initialState.spendingNature.response.data : undefined,
     initialState.overview.status === "success" ? initialState.overview.response.data : undefined,
+    bank,
   );
 
   return <>

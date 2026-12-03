@@ -1,16 +1,26 @@
 import "server-only";
 
+import Big from "big.js";
 import type { MetricValue } from "@/core/history-v2";
 import { addMoney, isZeroMoney, parseMoney, subtractMoney, type Money } from "@/core/money";
 import type { HistorySpendingSegmentDetailParams, MonthBalanceSummaryReadModel, MonthQuickOverviewReadModel, MonthSpendingNatureReadModel } from "@/query-api";
 import { publicationMetasAreCoherent } from "./publication-coherence";
 
 export type RealizedBudgetPart = {
-  key: "credits" | "fixed" | "constrained" | "essential" | "optional" | "other" | "total";
+  key: "opening" | "credits" | "fixed" | "constrained" | "essential" | "optional" | "other" | "total" | "bridge" | "closing";
   amount: MetricValue<Money>;
+  rest?: MetricValue<Money>;
   contributors?: readonly { id: string; label: string; amount: Money }[];
   params?: HistorySpendingSegmentDetailParams;
 };
+export type RealizedBudgetReading = {
+  basis: "account" | "credits" | "expenses";
+  rows: readonly RealizedBudgetPart[];
+};
+type BankStatement = { opening: number; closing: number; credits: number; debits: number };
+const fromCents = (value: number) => parseMoney(new Big(value).div(100).toFixed(2));
+const known = (value: Money): MetricValue<Money> => ({ status: "KNOWN", value });
+const zero = parseMoney("0");
 
 const variablePosts = [
   { key: "constrained", necessity: "CONSTRAINED" },
@@ -19,16 +29,15 @@ const variablePosts = [
 ] as const;
 
 export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, spending?: MonthSpendingNatureReadModel,
-  overview?: MonthQuickOverviewReadModel): readonly RealizedBudgetPart[] {
+  overview?: MonthQuickOverviewReadModel, bank?: BankStatement | null): RealizedBudgetReading {
   const actual = summary?.actualValue.visibility === "VISIBLE" ? summary.actualValue.data : undefined;
-  if (actual?.status !== "KNOWN" && actual?.status !== "PARTIAL") return [];
+  if (actual?.status !== "KNOWN" && actual?.status !== "PARTIAL") return { basis: "expenses", rows: [] };
   const rows: RealizedBudgetPart[] = [];
   const observedAmount = (value: Money): MetricValue<Money> => actual.status === "PARTIAL"
-    ? { ...actual, value, partialMeaning: "OBSERVED_ONLY" } : { status: "KNOWN", value };
+    ? { ...actual, value, partialMeaning: "OBSERVED_ONLY" } : known(value);
   const credits = overview?.flows.bankInflows;
-  if (credits?.visibility === "VISIBLE" && publicationMetasAreCoherent([summary?.publicationMeta, overview?.publicationMeta])) {
-    rows.push({ key: "credits", amount: credits.data });
-  }
+  const observedCredits = credits?.visibility === "VISIBLE" && publicationMetasAreCoherent([summary?.publicationMeta, overview?.publicationMeta])
+    ? credits.data : undefined;
 
   if (spending && publicationMetasAreCoherent([summary?.publicationMeta, spending.publicationMeta])) {
     const behavior = spending.behavior.visibility === "VISIBLE" ? spending.behavior.data.result : undefined;
@@ -42,7 +51,6 @@ export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, sp
     }
     const hasBehavior = behavior?.status === "KNOWN" || behavior?.status === "PARTIAL";
     const fixed = hasBehavior ? behavior.value.find(bucket => bucket.key === "FIXED") : undefined;
-    const zero = parseMoney("0");
     let assigned = zero;
 
     if (fixed || behavior?.status === "KNOWN") {
@@ -64,10 +72,35 @@ export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, sp
     }
 
     const rest = subtractMoney(actual.value, assigned);
-    if (rows.some(row => row.key !== "credits") && !isZeroMoney(rest)) {
+    if (rows.length && !isZeroMoney(rest)) {
       rows.push({ key: "other", amount: observedAmount(rest) });
     }
   }
 
-  return [...rows, { key: "total", amount: actual }];
+  const useBank = bank != null && actual.status === "KNOWN";
+  const monthlyCredits = useBank ? known(fromCents(bank.credits)) : observedCredits;
+  const hasCredits = monthlyCredits?.status === "KNOWN" || monthlyCredits?.status === "PARTIAL";
+  const basis = useBank ? "account" : hasCredits ? "credits" : "expenses";
+  const opening = useBank ? fromCents(bank.opening) : zero;
+  let remaining = hasCredits ? addMoney(opening, monthlyCredits.value) : actual.value;
+  const restAmount = (value: Money): MetricValue<Money> => monthlyCredits?.status === "PARTIAL"
+    ? { ...monthlyCredits, value, partialMeaning: "OBSERVED_ONLY" } : observedAmount(value);
+  const result: RealizedBudgetPart[] = [];
+  if (useBank) result.push({ key: "opening", amount: known(opening), rest: known(opening) });
+  if (hasCredits) result.push({ key: "credits", amount: monthlyCredits, rest: restAmount(remaining) });
+  for (const row of rows) {
+    const amount = row.amount.status === "KNOWN" || row.amount.status === "PARTIAL"
+      ? { ...row.amount, value: subtractMoney(zero, row.amount.value) } : row.amount;
+    if (amount.status === "KNOWN" || amount.status === "PARTIAL") remaining = addMoney(remaining, amount.value);
+    result.push({ ...row, amount, rest: restAmount(remaining) });
+  }
+  if (!rows.length) remaining = subtractMoney(remaining, actual.value);
+  result.push({ key: "total", amount: actual, rest: restAmount(remaining) });
+  if (useBank) {
+    const bridge = subtractMoney(actual.value, fromCents(bank.debits));
+    if (!isZeroMoney(bridge)) result.push({ key: "bridge", amount: known(bridge), rest: known(addMoney(remaining, bridge)) });
+    const closing = known(fromCents(bank.closing));
+    result.push({ key: "closing", amount: closing, rest: closing });
+  }
+  return { basis, rows: result };
 }

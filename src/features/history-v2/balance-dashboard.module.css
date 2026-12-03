@@ -534,9 +534,9 @@
 .panel[data-panel="budget"] .panelBody { gap: 3px; }
 .budgetRealizedRow { border-radius: 7px; background: #fcf8fe; }
 .budgetRealizedRow[data-open], button.budgetRealizedLine:hover { background: #f0e5f7; }
-.budgetRealizedLine {
+.budgetRealizedLine, .budgetRealizedColumns {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(64px, .39fr) minmax(88px, .49fr);
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -546,14 +546,19 @@
   font-weight: 730;
   font-variant-numeric: tabular-nums;
 }
-.budgetRealizedLine > span:first-of-type { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.budgetRealizedColumns { font-size: .68rem; color: var(--muted-label); }
+.budgetRealizedColumns > :not(:first-child), .budgetRealizedMoney, .budgetRealizedRest { text-align: end; }
+.budgetRealizedLabel { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.budgetRealizedLabel img { flex: none; }
+.budgetRealizedRest { padding: 2px 6px; border-radius: 6px; background: #eae2f4; color: #573580; font-weight: 810; }
+.budgetRealizedRest[data-shortfall] { background: #f3dfe9; color: #8d2c50; }
 .budgetRealizedLine svg { color: var(--primary); flex: none; }
 .budgetRealizedLine[aria-expanded="true"] svg { rotate: 180deg; }
 .budgetRealizedLine img { width: 21px; height: 21px; }
 .atom[data-density="1"] .budgetRealizedLine { padding-block: 1px; }
 .atom[data-density="1"] .budgetRealizedLine img { width: 17px; height: 17px; }
-.budgetRealizedRow[data-realized-post="credits"] { color: #335f82; background: #e8edf7; }
-.budgetRealizedRow[data-realized-post="total"] { color: #553681; background: #eee3f7; }
+.budgetRealizedRow:is([data-realized-post="opening"], [data-realized-post="credits"]) { color: #335f82; background: #e8edf7; }
+.budgetRealizedRow:is([data-realized-post="total"], [data-realized-post="closing"]) { color: #553681; background: #eee3f7; }
 .budgetRealizedDetail { padding: 2px 7px 4px; }
 .budgetRealizedDetail ul {
   display: grid;

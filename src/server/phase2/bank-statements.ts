@@ -88,14 +88,19 @@ export async function readBankMonthBalance(householdId: string, month: string) {
   const statements = await readStatements(householdId, "BANK");
   if (statements.length === 0 || statements.some(({ asOf, startsOn }) => asOf < end || startsOn > month + "-01")) return null;
   let closing = 0;
-  let variation = 0;
+  let credits = 0;
+  let debits = 0;
   for (const statement of statements) {
     closing += statement.balance;
     for (const row of statement.months) {
       const net = row.deposits - row.withdrawals;
       if (row.month > month) closing -= net;
-      if (row.month === month) variation += net;
+      if (row.month === month) {
+        credits += row.deposits;
+        debits += row.withdrawals;
+      }
     }
   }
-  return { opening: closing - variation, variation, closing };
+  const variation = credits - debits;
+  return { opening: closing - variation, variation, closing, credits, debits };
 }
