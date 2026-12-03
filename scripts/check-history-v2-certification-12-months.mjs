@@ -257,6 +257,15 @@ for (const month of artifactMonths) {
 const calendarByMonth = new Map(calendarArtifacts.map((artifact) => [artifact.month, artifact]));
 const dailyByMonth = new Map(dailyArtifacts.map((artifact) => [artifact.month, artifact]));
 
+function scopedMonthFacts(month, loadedFacts) {
+  const scope = { subject: { kind: "household" }, time: { kind: "month", month } };
+  const amountByComponent = new Map(dailyByMonth.get(month).allocationEntries.map(({ componentKey, amount }) => [componentKey, amount]));
+  return selectEconomicComponentsForScope(loadedFacts, scope).map(fact => ({
+    ...fact,
+    net: amountByComponent.get(String(fact.canonicalComponentKey)) ?? zero,
+  }));
+}
+
 function factValue(fact, key) {
   const value = fact[key];
   return value?.kind === "resolved" ? value.value ?? value.id : undefined;
@@ -362,6 +371,7 @@ function pivotMonthIds(typicalCategory) {
 }
 
 const monthData = new Map();
+const referenceFacts = new Map();
 for (const month of live ? [...displayMonths].filter(month => months.includes(month)).sort() : months) {
   console.error(`history_v2_sources ${month}`);
   const range = rangeFor(month);
@@ -392,12 +402,8 @@ for (const month of live ? [...displayMonths].filter(month => months.includes(mo
       .filter((ref) => ref.startsWith("moment:")).map((ref) => ref.slice("moment:".length))))] : [];
   // Causal net is not a Daily allocation: retain before/after-period components.
   const momentRelations = historyAnalytics.projectCanonicalMomentRelations(await repository.loadEconomicFactsByMomentIds(momentIds));
-  const scope = { subject: { kind: "household" }, time: { kind: "month", month } };
-  const amountByComponent = new Map(dailyArtifact.allocationEntries.map(({ componentKey, amount }) => [componentKey, amount]));
-  const facts = selectEconomicComponentsForScope(loadedFacts, scope).map((fact) => ({
-    ...fact,
-    net: amountByComponent.get(String(fact.canonicalComponentKey)) ?? zero,
-  }));
+  const facts = scopedMonthFacts(month, loadedFacts);
+  referenceFacts.set(month, facts);
   const analyticsAuthority = await historyAnalytics.resolveHistoryV2BalanceAnalyticsAuthority({
     resolver: factResolver,
     month,
@@ -424,6 +430,11 @@ for (const month of live ? [...displayMonths].filter(month => months.includes(mo
     dailyArtifact,
     expenseDescriptors: expenseDescriptorsFor(month, facts, dailyArtifact, operations, momentRelations, calendarArtifact),
   });
+}
+for (const month of months) {
+  if (!referenceFacts.has(month)) {
+    referenceFacts.set(month, scopedMonthFacts(month, await repository.loadEconomicFacts(rangeFor(month))));
+  }
 }
 
 const allExpenseDescriptors = [...new Map(
@@ -527,14 +538,14 @@ function categoryComposition(data, categoryId) {
   }
   const pivots = pivotMonthIds(typical);
   const rows = pivots.map((month) => {
-    const source = monthData.get(month);
+    const facts = referenceFacts.get(month);
     const amountsByStableId = Object.fromEntries(
       groupFactsAmount(
-        source?.facts.filter((fact) => categoryOf(fact) === categoryId) ?? [],
+        facts?.filter((fact) => categoryOf(fact) === categoryId) ?? [],
         subcategoryOf,
       ),
     );
-    return { month, complete: true, amountsByStableId };
+    return { month, complete: facts !== undefined, amountsByStableId };
   });
   return balance.computeTypicalCompositionBaseline({
     pivotMonthIds: pivots,
@@ -881,8 +892,8 @@ function historyQueryDependencies(data, request, readModel) {
     category_history: () => {
       const typical = categoryState(data).typicalRows.get(request.params.categoryId);
       return set(typical?.availability !== "known" ? [] : pivotMonthIds(typical).map((month) => ({
-        month, sourceAvailable: monthData.has(month),
-        facts: set(monthData.get(month)?.facts.filter((fact) => categoryOf(fact) === request.params.categoryId) ?? []),
+        month, sourceAvailable: referenceFacts.has(month),
+        facts: set(referenceFacts.get(month)?.filter((fact) => categoryOf(fact) === request.params.categoryId) ?? []),
       })));
     },
     economic_components: () => set(data.facts),
