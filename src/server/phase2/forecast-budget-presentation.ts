@@ -5,6 +5,7 @@ import { plannedLineGross } from "@/domain/phase2/planned-money";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import type { MonthEconomicPlan, MonthScenario } from "./month-scenario";
 import type { MonthReferencePlan } from "./month-reference";
+import { forecastHistorySlot, leisureForecastKeys, monthlyEssentialKey, MONTHLY_FORECAST_FIRST_TARGET } from "./forecast-monthly-history";
 
 export const essentialStageKeys = ["groceries", "tobacco-vape"] as const;
 export const forecastWorkKeys = {
@@ -29,11 +30,13 @@ export type ForecastDecision = {
   bankEnd: string | null;
 };
 type DecisionCard = { grossCost: string; status: string; needsRealityConfirmation: boolean; observedMatch?: unknown;
+  id?: string;
   costItems?: PlannedExpenseScenarioEntry["costItems"];
-  context: { project?: { unpricedComponents?: readonly unknown[] }; repair?: unknown } };
+  context: { project?: { unpricedComponents?: readonly unknown[] }; repair?: unknown; savingsFunding?: { useReservation?: boolean } } };
 export type BudgetJourney = {
   amounts: Amounts;
   evidence?: Partial<Record<ForecastStage, ForecastEvidence>>;
+  postRanges?: Partial<Record<ForecastStage, { low: string; central: string; high: string }>>;
   observed: string | null;
   range: { quiet: string; usual: string; expensive: string } | null;
 };
@@ -59,7 +62,7 @@ export function categoryForecastEvidence(categories: NonNullable<MonthEconomicPl
   if (!categories.length) return {};
   const keys = new Set(categories.map(category => category.key));
   const overdue = total(...cards.filter(card => !card.observedMatch && card.needsRealityConfirmation)
-    .flatMap(card => (card.costItems ?? []).filter(item => item.baselineKey && keys.has(item.baselineKey)).map(plannedLineGross)));
+    .flatMap(card => (card.costItems ?? []).filter(item => keys.has(forecastHistorySlot(item, card.context) ?? "")).map(plannedLineGross)));
   return {
     planned: difference(total(...categories.map(category => category.plannedEconomic)), overdue),
     pending: total(overdue, ...categories.map(category => category.declaredRealizedEconomic)),
@@ -70,7 +73,7 @@ export function categoryForecastEvidence(categories: NonNullable<MonthEconomicPl
 
 export function presentForecastDecision(scenario: MonthScenario, reference: MonthReferencePlan | undefined, cards: readonly DecisionCard[]): ForecastDecision {
   const plan = scenario.economicPlan;
-  const prediction = plan?.narrative.prediction;
+  const prediction = scenario.spendingPrediction ?? plan?.narrative.prediction;
   const fixed = forecastFixedEvidence(scenario.planningReference.certainOutflows.items);
   const outstanding = cards.filter(card => !card.observedMatch);
   const overdue = total(...outstanding.filter(card => card.needsRealityConfirmation).map(card => card.grossCost));
@@ -94,14 +97,14 @@ export function presentForecastDecision(scenario: MonthScenario, reference: Mont
 
 export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthReferencePlan, cards: readonly DecisionCard[] = []): BudgetJourney {
   const plan = scenario.economicPlan;
-  const prediction = plan?.narrative.prediction;
+  const prediction = scenario.spendingPrediction ?? plan?.narrative.prediction;
   const fixed = scenario.planningReference.certainOutflows;
-  const essential = plan?.necessaryVariables.total.central ?? reference?.necessaryTotal.central ?? null;
+  const essential = prediction?.essentialProvision.central ?? plan?.necessaryVariables.total.central ?? reference?.necessaryTotal.central ?? null;
   const essentialAmount = (key: typeof essentialStageKeys[number]) => {
-    if (plan && prediction) return prediction.essential.find(category => category.key === key)?.baselineProvision.central ?? null;
+    if (prediction) return prediction.essential.find(category => category.key === key)?.baselineProvision.central ?? null;
     return reference?.necessary.find(category => category.key === key)?.central ?? null;
   };
-  const optional = plan?.flexibleVariables.total.central ?? reference?.flexibleTotal.central ?? null;
+  const optional = prediction?.optionalProvision.central ?? plan?.flexibleVariables.total.central ?? reference?.flexibleTotal.central ?? null;
   const grouped = (keys: readonly string[], constrained = false) => {
     const predictions = (constrained ? prediction?.essential : prediction?.optional)?.filter(row => keys.includes(row.key));
     const values = predictions?.map(row => row.baselineProvision.central)
@@ -111,13 +114,13 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   };
   const adrien = grouped(forecastWorkKeys["work-adrien"]);
   const manon = grouped(forecastWorkKeys["work-manon"]);
-  const leisure = grouped(["household-restaurants"]);
+  const leisure = grouped(leisureForecastKeys);
   const vehicle = grouped(["manon-work-mobility"], true);
   const remainder = difference(optional, total(adrien.amount ?? "0.00", manon.amount ?? "0.00", leisure.amount ?? "0.00"));
   const essentials = splitEssential(difference(essential, vehicle.amount ?? "0.00"), essentialAmount("groceries"), essentialAmount("tobacco-vape"));
   const repairs = cards.filter(card => card.context.repair && !card.observedMatch);
   const repairsCost = total(...repairs.map(card => card.grossCost))!;
-  const project = difference(plan?.plannedExpenses.netImpact.central ?? null, repairsCost);
+  const project = difference(plan?.plannedExpenses.netImpact.central ?? prediction?.projectImpact.central ?? null, repairsCost);
   const fixedAmount = plan?.certainOutflows.total ?? (fixed.items.length ? fixed.total : null);
   const fixedEvidence = forecastFixedEvidence(fixed.items);
   const observed = prediction ? total(fixedEvidence.paid ?? null, prediction.importedEssential, prediction.importedOptional) : null;
@@ -125,6 +128,21 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   const categoryEvidence = (key: typeof essentialStageKeys[number]): ForecastEvidence => prediction
     ? categoryForecastEvidence(prediction.essential.filter(category => category.key === key), cards)
     : { estimated: essentialAmount(key) };
+  const groupRanges: Partial<Record<ForecastStage, readonly string[]>> = {
+    groceries: ["groceries"], "tobacco-vape": ["tobacco-vape"], vehicle: ["manon-work-mobility"],
+    "work-adrien": forecastWorkKeys["work-adrien"], "work-manon": forecastWorkKeys["work-manon"],
+    essential: [monthlyEssentialKey], leisure: leisureForecastKeys,
+  };
+  const postRanges = prediction?.monthlyHistoryPeriod ? Object.fromEntries(Object.entries(groupRanges).flatMap(([stage, keys]) => {
+    const categories = [...prediction.essential, ...prediction.optional].filter(row => keys.includes(row.key));
+    if (!categories.length) return [];
+    const extra = stage === "vehicle" ? repairsCost : "0.00";
+    return [[stage, {
+      low: total(extra, ...categories.map(row => row.baselineProvision.low))!,
+      central: total(extra, ...categories.map(row => row.baselineProvision.central))!,
+      high: total(extra, ...categories.map(row => row.baselineProvision.high))!,
+    }]];
+  })) : undefined;
   return {
     amounts: { resources: plan?.economicResources ?? null, fixed: fixedAmount,
       ...essentials, ...(vehicle.amount !== null || repairs.length ? { vehicle: total(vehicle.amount ?? "0.00", repairsCost) } : {}),
@@ -134,11 +152,12 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
       savings: plan?.savingsAllocations.total ?? total(...scenario.inputs.declaredOutflows.map(item => item.amount)),
       optional: remainder, projects: project, margin: final?.central ?? null },
     observed,
+    postRanges,
     evidence: {
       fixed: fixedEvidence,
       groceries: categoryEvidence("groceries"),
       "tobacco-vape": categoryEvidence("tobacco-vape"),
-      essential: { estimated: essentials.essential },
+      essential: prediction ? categoryForecastEvidence(prediction.essential.filter(row => row.key === monthlyEssentialKey), cards) : { estimated: essentials.essential },
       vehicle: { ...vehicle.evidence,
         planned: total(vehicle.evidence.planned ?? "0.00", ...repairs.filter(card => card.status === "PLANNED" && !card.needsRealityConfirmation).map(card => card.grossCost)),
         pending: total(vehicle.evidence.pending ?? "0.00", ...repairs.filter(card => card.status !== "PLANNED" || card.needsRealityConfirmation).map(card => card.grossCost)) },
@@ -146,6 +165,25 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
       optional: { estimated: remainder },
     },
     range: final ? { quiet: final.lowConsumption, usual: final.central, expensive: final.highConsumption } : null,
+  };
+}
+
+export function presentMinimumMonth(scenario: MonthScenario, cards: readonly DecisionCard[]) {
+  const prediction = scenario.spendingPrediction ?? scenario.economicPlan?.narrative.prediction;
+  const history = prediction?.monthlyHistoryPeriod;
+  const fixed = scenario.planningReference.certainOutflows;
+  if (scenario.targetMonth < MONTHLY_FORECAST_FIRST_TARGET || !history || !fixed.items.length
+    || !prediction.essential.some(row => row.key === "groceries" && row.monthlyHistory)
+    || !prediction.essential.some(row => row.key === "tobacco-vape" && row.monthlyHistory)) return null;
+  const rows = prediction.essential.flatMap(row => row.minimumMonth === undefined ? [] : [{
+    key: row.key, label: row.label, amount: row.minimumMonth,
+  }]);
+  const matched = new Set(scenario.observationMatches.map(row => row.plannedExpenseId));
+  const repairs = cards.filter(card => card.context.repair && !card.observedMatch && (!card.id || !matched.has(card.id)));
+  const repairTotal = total(...repairs.map(card => card.grossCost))!;
+  const constraints = total(...rows.map(row => row.amount), repairTotal)!;
+  return {
+    fixed: fixed.total, constraints, amount: total(fixed.total, constraints)!, rows, repairTotal, history,
   };
 }
 

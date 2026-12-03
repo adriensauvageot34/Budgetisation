@@ -469,6 +469,7 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     userPlannedEventDelta: string | null; undeclaredEventDelta: null;
     fixedExpenseTotal: string | null; excludedFixedTotal: string;
     economicPlan: MonthEconomicPlan | null;
+    spendingPrediction?: RemainingMonthPrediction | null;
     planningReference: Pick<ReturnType<typeof deriveMonthPlanningReference>, "resources" | "certainOutflows" | "balance">;
     observationMatches: Readonly<ReturnType<typeof reconcilePlannedObservations>["matches"]>;
     benefitWallets: BenefitWalletProjections;
@@ -561,7 +562,7 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     userPlannedEventDelta: null,
     undeclaredEventDelta: null, fixedExpenseTotal: forecast.obligations.central === null ? null
       : euros(new Big(forecast.obligations.central).minus(excludedFixedTotal)), excludedFixedTotal: euros(excludedFixedTotal),
-    economicPlan, benefitWallets, planningReference: { balance, resources, certainOutflows },
+    economicPlan, spendingPrediction: economicPlan?.narrative.prediction ?? mealPrediction, benefitWallets, planningReference: { balance, resources, certainOutflows },
     observationMatches: economicPlan?.narrative.prediction?.reconciliation ?? reconciliation.matches,
     economicCost, freeToSpend, cashPrudent, benefitPotential, availableNow,
   };

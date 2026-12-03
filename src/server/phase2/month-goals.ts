@@ -12,6 +12,7 @@ import { needsRealityConfirmation } from "@/domain/phase2/planned-mutations";
 import type { PlanScenarioPreview } from "@/domain/phase2/planner/compiler-contract";
 import { plannedContextGoal } from "./forecast-plan-contexts";
 import { slotReferenceKeys } from "./planner/plan-slot-resolver";
+import { forecastHistorySlot, monthlyLeisureKey } from "./forecast-monthly-history";
 
 const zero = "0.00";
 type GoalCard = Pick<PlannedExpense, "familyKey" | "subtypeKey" | "status" | "context" | "costItems"> & {
@@ -143,15 +144,20 @@ export function projectForecastGoals({ month, settings: raw, prediction, referen
     if (target === null && (!includeUnset || key === "household-restaurants")) continue;
     const referenceKey = key === "leisure" ? "household-restaurants" : key;
     const category = categories.find(row => row.key === referenceKey);
+    const additionalLeisure = key === "leisure" ? categories.find(row => row.key === monthlyLeisureKey) : undefined;
     const historical = [...reference?.necessary ?? [], ...reference?.flexible ?? []].find(row => row.key === referenceKey);
-    const observedOther = key === "leisure" ? sumEconomic(observed.filter(row => !matchesForecastCategory(referenceKey, row) && matchesLeisureSubcategory(row.subcategory))) : zero;
+    const observedOther = additionalLeisure?.observedEconomic ?? (key === "leisure"
+      ? sumEconomic(observed.filter(row => !matchesForecastCategory(referenceKey, row) && matchesLeisureSubcategory(row.subcategory))) : zero);
     let booked = zero, declared = zero, pending = zero, withinPlannedPending = zero, known = true;
     for (const card of cards) {
       if (card.observedMatch) continue;
       if (category && card.needsRealityConfirmation && card.status === "PLANNED")
         withinPlannedPending = total(withinPlannedPending, ...card.costItems.filter(line => line.baselineKey === referenceKey).map(plannedLineGross))!;
+      if (additionalLeisure && card.needsRealityConfirmation && card.status === "PLANNED")
+        withinPlannedPending = total(withinPlannedPending, ...card.costItems.filter(line => forecastHistorySlot(line, card.context) === monthlyLeisureKey).map(plannedLineGross))!;
       if (goalPostForCard(card) !== key) continue;
-      const amounts = card.costItems.filter(line => !line.baselineKey && costItemCashTreatment(line) !== "ECONOMIC_ONLY").map(plannedLineGross);
+      const amounts = card.costItems.filter(line => !line.baselineKey && costItemCashTreatment(line) !== "ECONOMIC_ONLY"
+        && !(additionalLeisure && forecastHistorySlot(line, card.context) === monthlyLeisureKey)).map(plannedLineGross);
       if (card.context.project?.unpricedComponents?.length) known = false;
       if (card.status === "DECLARED_REALIZED") declared = total(declared, ...amounts)!;
       else if (card.needsRealityConfirmation) pending = total(pending, ...amounts)!;
@@ -162,17 +168,19 @@ export function projectForecastGoals({ month, settings: raw, prediction, referen
     const base = controlledBase ? total(observedBase, goalPlan?.remaining[referenceKey] ?? null)
       : category?.projectedMonth.central ?? historical?.central ?? null;
     const plannedPlan = goalPlan?.planned[key] === undefined ? zero : goalPlan.planned[key];
-    const extras = total(observedOther, declared, pending, booked, plannedPlan);
+    const extras = total(additionalLeisure?.projectedMonth.central ?? observedOther, declared, pending, booked, plannedPlan);
     const paid = total(observedBase, observedOther)!;
     const comparable = history && completeMonths ? goalComparable(key, history, month, completeMonths) : undefined;
     const comparableReference = key !== "leisure" && historical?.low != null && historical.central != null && historical.high != null
       ? { low: historical.low, central: historical.central, high: historical.high } : undefined;
     result[key] = goalReading(key, target, total(base, extras), {
-      observed: paid, confirmedByUser: total(category?.declaredRealizedEconomic ?? zero, declared)!,
-      planned: total(difference(category?.plannedEconomic ?? zero, withinPlannedPending), booked, plannedPlan ?? zero)!,
+      observed: paid, confirmedByUser: total(category?.declaredRealizedEconomic ?? zero, additionalLeisure?.declaredRealizedEconomic ?? zero, declared)!,
+      planned: total(difference(total(category?.plannedEconomic ?? zero, additionalLeisure?.plannedEconomic ?? zero), withinPlannedPending), booked, plannedPlan ?? zero)!,
       reserved: total(pending, withinPlannedPending)!,
-      estimated: controlledBase ? goalPlan?.remaining[referenceKey] ?? undefined : category?.remainingForecastEconomic.central,
-      comparable: comparable ?? comparableReference, partial: partial || !known || base === null || plannedPlan === null,
+      estimated: controlledBase ? goalPlan?.remaining[referenceKey] ?? undefined
+        : additionalLeisure ? total(category?.remainingForecastEconomic.central ?? zero, additionalLeisure.remainingForecastEconomic.central)! : category?.remainingForecastEconomic.central,
+      comparable: (key === "leisure" ? undefined : category?.monthlyHistory) ?? comparable ?? comparableReference,
+      partial: partial || !known || base === null || plannedPlan === null,
     });
   }
   return result;

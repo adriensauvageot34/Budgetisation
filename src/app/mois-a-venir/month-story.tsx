@@ -32,7 +32,8 @@ import { BenefitPostFunding, forecastBenefitWallets } from "./forecast-benefit-w
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
-import { categoryForecastEvidence, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision } from "@/server/phase2/forecast-budget-presentation";
+import { categoryForecastEvidence, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision, presentMinimumMonth } from "@/server/phase2/forecast-budget-presentation";
+import { leisureForecastKeys } from "@/server/phase2/forecast-monthly-history";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -58,6 +59,7 @@ export const statisticalLabels: Readonly<Record<string, string>> = {
 };
 const methodLabels: Record<string, string> = {
   MONTHLY_P25_MEDIAN_P75_12M: "Fourchette issue des 12 derniers mois (quartiles et médiane).",
+  MONTHLY_P25_MEDIAN_P75: "Fourchette issue des mois de référence (quartiles et médiane).",
   WORKDAY_SCENARIO_OBSERVED_UNIT_COST: "Estimation à partir du coût observé par repas et des jours travaillés.",
   CANONICAL_MOBILITY_WORKDAY_SCENARIO: "Trajets domicile–travail et détour déjeuner, avec cinq jours sur site par semaine.",
   DECLARED_ATTRIBUTION_ONSITE_DAYS_X_DAILY_DISTRIBUTION: "Estimation à partir des jours sur site et des dépenses quotidiennes observées.",
@@ -110,12 +112,13 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     .toSorted((a, b) => Number(b.reserved > 0) - Number(a.reserved > 0));
   const confirmedLinks = (card: PlannedExpenseCard) => card.observedMatch?.observedRef.kind === "OPERATION"
     ? savingsPayments.filter(payment => payment.operationId === card.observedMatch?.observedRef.id) : [];
-  const prediction = plan?.narrative.prediction;
+  const prediction = scenario.spendingPrediction ?? plan?.narrative.prediction;
   const modulating = !readOnly || Boolean(replayTrial);
   const current = !readOnly && today.startsWith(targetMonth);
   const { certainOutflows, resources, balance } = scenario.planningReference;
   const decision = plan ? projectMonthDecision(plan, parseMonthDecisionSettings(rawSettings), targetMonth, today, plannedExpenses, memory) : null;
   const journey = presentBudgetJourney(scenario, reference, plannedExpenses);
+  const minimum = presentMinimumMonth(scenario, plannedExpenses);
   const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
   const tracking = summarizeCardTracking(trackPlannedCards(targetMonth, today, plannedExpenses, draftCards ?? planCards));
   const monthGoals = { month: targetMonth, report: projectForecastGoals({
@@ -128,10 +131,11 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   }), mode: !readOnly ? "edit" as const : simulation ? "trial" as const : "read" as const, composerHref };
   const spending = estimatedMonthSpending(scenario, { referencePlan: reference, predictionEvidence, calibration }, plannedExpenses, today);
   const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
-  const categories = (optional: boolean): ForecastRow[] => prediction && decision
+  const categories = (optional: boolean): ForecastRow[] => prediction
     ? (optional ? prediction.optional : prediction.essential).map(category => {
-      const display = decision.visible.categoryDisplay[category.key]!;
-      const repere = references.get(category.key);
+      const display = decision?.visible.categoryDisplay[category.key];
+      const historical = category.monthlyHistory;
+      const repere = historical ?? references.get(category.key);
       const evidence = categoryForecastEvidence([category], plannedExpenses);
       const remaining = category.remainingForecastEconomic.central;
       const focus = Number(remaining) === 0 && Number(evidence.planned) > 0
@@ -142,6 +146,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       return {
         id: category.key, label: category.label, value: forecastMoney(category.projectedMonth.central),
         evidence, evidenceTotal: category.projectedMonth.central,
+        note: historical ? `Habituel · ${forecastMoney(historical.low)} à ${forecastMoney(historical.high)}` : undefined,
         detail: <ForecastPost amount={category.projectedMonth.central} focus={focus} evidence={evidence} benchmark={repere}
           context={prediction.currentImportsMissing ? "Imports partiels" : undefined}>
           <ForecastPostOperations title="Achats observés" rows={payments.map(item => ({
@@ -150,10 +155,19 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
           }))} />
           {sourceCards.length > 0 && <div className={connectionStyles.goalLinks}>{sourceCards.map(card =>
             <ForecastJump key={card.id} row="projects" item={card.id}>Voir {card.title}</ForecastJump>)}</div>}
-          <ForecastBreakdown rows={[{ id: "estimate-method", label: "Comment l’estimation est calculée",
+          {historical && <div>
+            <ForecastFacts rows={[
+              ["Fourchette prévue ce mois", `${forecastMoney(category.projectedMonth.low)} à ${forecastMoney(category.projectedMonth.high)}`],
+              ["Médiane des mois observés", forecastMoney(historical.central)],
+              ...(category.minimumMonth ? [["Budget serré pour ce mois", forecastMoney(category.minimumMonth)] as const] : []),
+              [`Plus bas observé · ${monthLabel(historical.minimumObservedMonth)}`, forecastMoney(historical.minimumObserved)],
+            ]} />
+            <small>{historical.months.length} mois avec des données utilisables. La fourchette habituelle contient la moitié centrale des montants observés.</small>
+          </div>}
+          {display && <ForecastBreakdown rows={[{ id: "estimate-method", label: "Comment l’estimation est calculée",
             detail: <RemainingForecastMethod category={category} display={display}
-              control={readOnly ? undefined : decision.categoryControls.find(candidate => candidate.key === category.key)}
-              importsMissing={prediction.currentImportsMissing} /> }]} />
+              control={readOnly ? undefined : decision?.categoryControls.find(candidate => candidate.key === category.key)}
+              importsMissing={prediction.currentImportsMissing} /> }]} />}
         </ForecastPost>,
       };
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
@@ -168,7 +182,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     const rows = optionalRows.filter(row => keys.includes(row.id));
     return rows.length === 1 ? rows[0]!.detail : <ForecastBreakdown rows={rows} />;
   };
-  const presentedOptionalKeys = [...forecastWorkKeys["work-adrien"], ...forecastWorkKeys["work-manon"], "household-restaurants"];
+  const presentedOptionalKeys = new Set<string>([...forecastWorkKeys["work-adrien"], ...forecastWorkKeys["work-manon"], ...leisureForecastKeys]);
   const fixed = journey.evidence?.fixed ?? {};
   const chargeOperations: ForecastPostOperation[] = certainOutflows.items.filter(item => item.state !== "CANCELLED").map(item => {
     const status = item.state === "OBSERVED" ? "paid"
@@ -296,7 +310,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     vehicle: "Trajets de Manon · carburant estimé",
     "work-adrien": "Repas et cafés au travail",
     "work-manon": "Repas au travail",
-    leisure: "Restaurants et livraisons dans l’enveloppe",
+    leisure: "Restaurants, sorties et achats facultatifs",
     essential: "Autres dépenses indispensables estimées",
     savings: "Argent mis de côté pour des projets",
     optional: "Habitudes et activités estimées",
@@ -330,12 +344,15 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     </>,
     "tobacco-vape": essentialDetail("tobacco-vape"),
     vehicle: <>{essentialDetail("manon-work-mobility")}
+      {prediction?.fuelPurchaseHistory && <ForecastFacts rows={[
+        ["Pleins payés habituellement", `${forecastMoney(prediction.fuelPurchaseHistory.low)} à ${forecastMoney(prediction.fuelPurchaseHistory.high)} / mois`],
+      ]} />}
       <ForecastBreakdown rows={cardRows.filter(row => plannedExpenses.some(card => card.id === row.id && card.context.repair))} useFocus />
       {modulating && <ForecastJump row="repair-trial">Tester un devis de réparation</ForecastJump>}</>,
     essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
     "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
-    leisure: <><BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />{optionalDetail(["household-restaurants"])}</>,
+    leisure: <><BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />{optionalDetail(leisureForecastKeys)}</>,
     savings: <>
       {goalRows.length > 0 && <ForecastBreakdown rows={goalRows} useFocus />}
       {plan && (goalRows.length === 0 || plan.savingsAllocations.items.some(item => !item.annualGoalRef?.startsWith(savingsGoalRef))) &&
@@ -347,7 +364,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         id: item.id, label: item.label, value: forecastMoney(item.amount), note: day(item.dueDate ?? null),
       }))} />}
     </>,
-    optional: <ForecastBreakdown rows={optionalRows.filter(row => !presentedOptionalKeys.includes(row.id))} />,
+    optional: <ForecastBreakdown rows={optionalRows.filter(row => !presentedOptionalKeys.has(row.id))} />,
     projects: <>
       {plan && <ForecastFacts rows={[[ "Montant brut des cartes prises en compte", forecastMoney(plan.plannedExpenses.grossCost) ],
         [ "Couvert par les enveloppes", forecastMoney(plan.plannedExpenses.absorbedByBaseline.central) ],
@@ -371,10 +388,27 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     .filter(item => !current || !item.date || item.date >= today)
     .toSorted((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   const daily = adjustable(true);
-  const right: ForecastModule[] = [forecastBenefitWallets({
+  const right: ForecastModule[] = [];
+  if (minimum) right.push({
+    id: "month-minimum", title: "Budget serré", icon: "housing", variant: "attention",
+    rows: [{
+      id: "minimum-total", label: "Minimum estimé pour le mois", value: forecastMoney(minimum.amount),
+      note: `${forecastMoney(minimum.fixed)} fixes + ${forecastMoney(minimum.constraints)} de charges contraintes`,
+      detail: <>
+        <ForecastFacts rows={[
+          ["Charges fixes du mois", forecastMoney(minimum.fixed)],
+          ...minimum.rows.map(row => [row.label, forecastMoney(row.amount)] as const),
+          ...(Number(minimum.repairTotal) > 0 ? [["Réparations prévues", forecastMoney(minimum.repairTotal)] as const] : []),
+        ]} />
+        <p>Les montants des mois les plus économes servent de repère. Les dépenses contraintes observées et les cartes déjà comptées dans ces postes restent couvertes, même si elles dépassent ce repère.</p>
+        <small>{monthLabel(minimum.history.start)} à {monthLabel(minimum.history.end)} · Hors épargne et dépenses facultatives</small>
+      </>,
+    }],
+  });
+  right.push(forecastBenefitWallets({
     wallets: scenario.benefitWallets, readOnly,
     personNames: predictionEvidence?.personNamesById ?? Object.fromEntries(persons.map(person => [person.personId, person.displayName])),
-  })];
+  }));
   if (modulating) right.push(forecastModulation({
     daily: daily.some(row => row.key === "groceries") ? daily : [{ key: "groceries", label: "Courses alimentaires", available: null }, ...daily],
     optional: adjustable(false), activities: cardRows.filter(card => adjustableCards.has(card.id)), groceryCard: groceryCard?.id,
@@ -431,7 +465,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
           detail: readOnly ? <ForecastLines rows={cardRows} /> : plannedControl }] : []),
     ],
   });
-  const forecastHighlights = !current ? [essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key)), optionalRows].flatMap(rows => rows
+  const forecastHighlights = !current && !prediction?.monthlyHistoryPeriod ? [essentialRows.filter(row => !essentialStageKeys.some(key => row.id === key)), optionalRows].flatMap(rows => rows
     .filter(row => references.get(row.id)?.central != null)
     .sort((a, b) => Number(references.get(b.id)?.central) - Number(references.get(a.id)?.central)).slice(0, 1)) : [];
   if (forecastHighlights.length) right.push({

@@ -50,7 +50,9 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
     return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
-      note: notes[id], evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
+      note: journey.postRanges?.[id] && journey.postRanges[id].low !== journey.postRanges[id].high
+        ? `Prévu · ${forecastMoney(journey.postRanges[id].low)} à ${forecastMoney(journey.postRanges[id].high)}` : notes[id],
+      evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
       detail: showGoal ? <>
         <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
           actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />

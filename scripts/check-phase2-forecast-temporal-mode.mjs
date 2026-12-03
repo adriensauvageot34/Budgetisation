@@ -66,6 +66,36 @@ await test("MODE-04-PLANNED-ABSORPTION", () => {
   const tobacco = category(run(asOf, { ...evidence, currentEconomicEntries: [actual("tobacco-vape", "80.00")] }, [project("40.00", "tobacco-vape")]), "tobacco-vape");
   assert.equal(tobacco.remaining.central, "180.00"); assert.equal(tobacco.projectedMonth.central, "300.00");
 });
+await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
+  const months = ["2025-08", "2025-09", "2025-10", "2026-09", "2026-10", "2026-11"];
+  const historical = months.flatMap((m, index) => [
+    actual("groceries", String(200 + 20 * index), { date: `${m}-05` }),
+    actual("tobacco-vape", "100.00", { date: `${m}-05` }),
+    actual("household-restaurants", "80.00", { date: `${m}-05` }),
+    actual("household-restaurants", "120.00", { date: `${m}-05`, subcategory: "Activité / loisir", nature: "Variable", importance: "Optionnelle" }),
+  ]);
+  const december = "2026-12", decemberReference = { ...reference, targetMonth: december };
+  const facts = { ...evidence, history: { ...evidence.history, startMonth: months[0], endMonth: months.at(-1), economicEntries: historical },
+    currentEconomicEntries: [actual("groceries", "240.00", { date: "2026-12-01" })] };
+  const groceriesCard = project("30.00", "groceries", { targetMonth: december, plannedDate: "2026-12-20" });
+  const activityCard = { ...project("40.00", null, { targetMonth: december, plannedDate: "2026-12-21" }),
+    costItems: [{ id: randomUUID(), quantity: "1", unitAmount: "40.00", label: "Activité", assetKey: null, modulePath: ["activity"], baselineKey: null }] };
+  const result = forecastRemainingMonth(decemberReference, facts, "2026-12-03", [groceriesCard, activityCard]);
+  const g = category(result, "groceries");
+  assert.deepEqual(g.monthlyHistory.months, months);
+  assert.deepEqual([g.monthlyHistory.low, g.monthlyHistory.central, g.monthlyHistory.high], ["225.00", "250.00", "275.00"]);
+  assert.equal(g.monthlyHistory.minimumObserved, "200.00");
+  assert.equal(g.monthlyHistory.lean, "210.00");
+  assert.equal(g.minimumMonth, "270.00");
+  assert.deepEqual(g.projectedMonth, { low: "270.00", central: "270.00", high: "275.00" });
+  const activity = category(result, "other-leisure");
+  assert.equal(activity.plannedEconomic, "40.00");
+  assert.equal(activity.remaining.central, "80.00");
+  assert.equal(result.projectImpact.central, "20.00");
+  const january = forecastRemainingMonth({ ...reference, targetMonth: "2027-01" }, facts, "2026-12-03", []);
+  assert.equal(category(january, "groceries").projectedMonth.central, "250.00");
+  assert.deepEqual(january.monthlyHistoryPeriod, { start: "2025-08", end: "2026-11" });
+});
 await test("MODE-05-DECLARED-STILL-ACTIVE", () => {
   const p = project("50.00"), planned = category(run(asOf, evidence, [p]), "household-restaurants");
   const declared = category(run(asOf, evidence, [{ ...p, status: "DECLARED_REALIZED" }]), "household-restaurants");

@@ -123,8 +123,6 @@ export async function loadMonthForecastAuthorities(client: SupabaseClient, house
   const readReference = () => readForecastReferenceHistory(client, householdId, start, endExclusive);
   const history = cache ? await cache.read(`forecast-reference:${publication.publication_id}:${start}:${endExclusive}`, readReference)
     : await readReference();
-  const referenceStart = new Date(`${background.period.endMonth}-01T12:00:00Z`);
-  referenceStart.setUTCMonth(referenceStart.getUTCMonth() - 11);
   return {
     publication, background, recurrenceDetails, categoryNeedDetails, routineDetails,
     transformation: { visibility: (one("analysis_global_transformations") as { visibility: string }).visibility },
@@ -132,7 +130,7 @@ export async function loadMonthForecastAuthorities(client: SupabaseClient, house
     recurrenceOperations: recurrenceOperations as ForecastOperation[],
     incomeOperations: incomeOperations as ForecastOperation[],
     categories: categoriesResult.data ?? [], needs: needsResult.data ?? [],
-    referenceEvidence: { startMonth: referenceStart.toISOString().slice(0, 7), endMonth: background.period.endMonth, ...history },
+    referenceEvidence: { startMonth: background.period.startMonth, endMonth: background.period.endMonth, ...history },
   };
 }
 

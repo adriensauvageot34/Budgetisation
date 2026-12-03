@@ -12,6 +12,7 @@ import { BENEFIT_PROVIDERS, type BenefitProvider } from "@/domain/phase2/benefit
 import type { CanonicalBenefitWallet, BenefitLedgerEntry } from "./benefit-wallet-funding";
 import { monthInputsSchema } from "./month-scenario";
 import type { MonthSourceCache } from "./month-source-cache";
+import { MONTHLY_FORECAST_FIRST_TARGET, MONTHLY_FORECAST_HISTORY_START } from "./forecast-monthly-history";
 
 /** Purchase identity replaces its bank components; funding never adds a second cost. */
 export function mergePredictionPurchases(bank: readonly EconomicReferenceEntry[], purchases: readonly {
@@ -49,6 +50,8 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   const endMonth = latest.data?.date_bancaire?.slice(0, 7) ?? (allowEmptyHistory ? previous.toISOString().slice(0, 7) : null);
   if (!endMonth) throw new TypeError("MONTH_PREDICTION_HISTORY_MISSING");
   const first = new Date(`${endMonth}-01T12:00:00Z`); first.setUTCMonth(first.getUTCMonth() - 11);
+  if (targetMonth >= MONTHLY_FORECAST_FIRST_TARGET && endMonth >= MONTHLY_FORECAST_HISTORY_START)
+    first.setTime(Date.parse(`${MONTHLY_FORECAST_HISTORY_START}-01T12:00:00Z`));
   const startDate = first.toISOString().slice(0, 10);
   const end = new Date(`${targetMonth}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1);
   const endExclusive = end.toISOString().slice(0, 10);
@@ -74,7 +77,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   // Funding, coverage and balances have their own writers. Only reuse the
   // canonical rows covered by the historical proof.
   const readHistoricalRows = () => Promise.all([
-    page("Evidence_BankOperations", offset => client.from("operations").select("operation_id,date_bancaire,personne_concernee,type_precis,marchand,merchant_id,need_id,montant,flux,recurrence_series_id,reference_contrat,transfert_associe_operation_id,source_system")
+    page("Evidence_BankOperations", offset => client.from("operations").select("operation_id,date_bancaire,personne_concernee,type_precis,marchand,merchant_id,need_id,montant,flux,recurrence_series_id,reference_contrat,transfert_associe_operation_id,source_system,nature_fixe_variable,importance")
       .gte("date_bancaire", startDate).lt("date_bancaire", endExclusive).lte("date_bancaire", asOf).order("operation_id").range(offset, offset + 999)),
     page("Evidence_CanonicalCosts", offset => client.from("financial_economic_cost_canonical").select("operation_id,subcategory_id,canonical_economic_net,canonical_component_key")
       .order("canonical_component_key").range(offset, offset + 999)),
@@ -117,7 +120,8 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
     return op && name && Number(cost.canonical_economic_net) >= 0 ? [{ operationId: op.operation_id, date: op.date_bancaire,
       amount: String(cost.canonical_economic_net), subcategory: name, canonicalComponentKey: cost.canonical_component_key,
       person: need?.personne_concernee ?? op.personne_concernee, need: need?.name ?? null, preciseType: op.type_precis,
-      merchant: op.marchand, merchantId: op.merchant_id, funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true }] : [];
+      merchant: op.marchand, merchantId: op.merchant_id, nature: op.nature_fixe_variable, importance: op.importance,
+      funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true }] : [];
   });
   const limitations = new Set<string>();
   const walletPurchaseIds = new Set(benefitLedger.filter(row => row.entry_kind === "PURCHASE_DEBIT").map(row => row.purchase_event_id));
@@ -152,6 +156,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       person: need?.personne_concernee ?? op?.personne_concernee ?? null, need: need?.name ?? null,
       preciseType: event.semantic_purpose === "WORK_LUNCH" ? "Repas du midi au travail" : op?.type_precis ?? null,
       merchant: op?.marchand ?? null, merchantId: event.merchant_id ?? op?.merchant_id ?? null,
+      nature: op?.nature_fixe_variable ?? null, importance: op?.importance ?? null,
       funding: distribution, fundingComplete,
       bankPaymentObserved: fundingComplete && funds.filter(f => f.funding_kind === "BANK_CARD").every(f => f.amount_status === "KNOWN" && operationById.has(f.bank_operation_id)) } satisfies EconomicReferenceEntry }];
   });

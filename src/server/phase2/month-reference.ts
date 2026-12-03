@@ -13,6 +13,7 @@ export type EconomicReferenceEntry = Readonly<{ operationId: string; date: strin
   subcategory: string; person: string | null; preciseType: string | null; merchant: string | null;
   purchaseEventId?: string; canonicalComponentKey?: string; need?: string | null; merchantId?: string | null;
   amountStatus?: "KNOWN" | "PARTIAL"; funding?: Readonly<Partial<Record<"BANK" | "SWILE" | "EDENRED", string>>>;
+  nature?: string | null; importance?: string | null;
   fundingComplete?: boolean; occurrenceCount?: number; bankPaymentObserved?: boolean }>;
 export type MobilityReferenceLeg = Readonly<{ date: string; origin: string; destination: string; fuelCost: string; id?: string }>;
 export type MonthReferenceEvidence = Readonly<{ startMonth: string; endMonth: string;
@@ -95,7 +96,7 @@ export function referenceMobilityDays(legs: readonly MobilityReferenceLeg[]) {
 export function buildMonthReference(evidence: MonthReferenceEvidence, targetMonth: string,
   recurrenceDates: readonly { componentKey: string; date: string }[], { allowPartial = false } = {}): MonthReferencePlan {
   const months = monthSequence(evidence.startMonth, evidence.endMonth);
-  if (months.length !== 12) throw new TypeError("REFERENCE_TWELVE_MONTH_SUPPORT_REQUIRED");
+  if (!months.length) throw new TypeError("REFERENCE_MONTH_SUPPORT_REQUIRED");
   const rows = evidence.economicEntries.filter((entry) => entry.date.slice(0, 7) >= evidence.startMonth
     && entry.date.slice(0, 7) <= evidence.endMonth);
   const monthly = (matches: (entry: EconomicReferenceEntry) => boolean) => months.map((month) =>
@@ -110,15 +111,15 @@ export function buildMonthReference(evidence: MonthReferenceEvidence, targetMont
   const tobaccoRows = rows.filter((entry) => TOBACCO_SUBCATEGORIES.some((name) => name === entry.subcategory));
   const restaurantRows = rows.filter((entry) => RESTAURANT_SUBCATEGORIES.some((name) => name === entry.subcategory));
   const groceries = distribution("groceries", monthly((entry) => entry.subcategory === "Courses alimentaires"),
-    groceriesRows.length, "MONTHLY_P25_MEDIAN_P75_12M", ["financial_economic_cost_canonical", "subcategory:Courses alimentaires"], null, true);
+    groceriesRows.length, "MONTHLY_P25_MEDIAN_P75", ["financial_economic_cost_canonical", "subcategory:Courses alimentaires"], null, true);
   const tobacco = distribution("tobacco-vape", monthly((entry) => TOBACCO_SUBCATEGORIES.some((name) => name === entry.subcategory)),
-    tobaccoRows.length, "MONTHLY_P25_MEDIAN_P75_12M", ["financial_economic_cost_canonical", ...TOBACCO_SUBCATEGORIES], null, true);
+    tobaccoRows.length, "MONTHLY_P25_MEDIAN_P75", ["financial_economic_cost_canonical", ...TOBACCO_SUBCATEGORIES], null, true);
   const restaurants = distribution("household-restaurants", monthly((entry) => RESTAURANT_SUBCATEGORIES.some((name) => name === entry.subcategory)),
-    restaurantRows.length, "MONTHLY_P25_MEDIAN_P75_12M", ["financial_economic_cost_canonical", ...RESTAURANT_SUBCATEGORIES]);
+    restaurantRows.length, "MONTHLY_P25_MEDIAN_P75", ["financial_economic_cost_canonical", ...RESTAURANT_SUBCATEGORIES]);
   const adrienMealsRows = rows.filter((entry) => entry.subcategory === "Boulangerie"
     && entry.person === "Adrien" && entry.preciseType === "Repas du midi au travail");
   const adrienMeals = distribution("adrien-work-meals", monthly((entry) => adrienMealsRows.includes(entry)),
-    adrienMealsRows.length, "MONTHLY_P25_MEDIAN_P75_12M", ["financial_economic_cost_canonical", "person:Adrien", "type:Repas du midi au travail"], null, true);
+    adrienMealsRows.length, "MONTHLY_P25_MEDIAN_P75", ["financial_economic_cost_canonical", "person:Adrien", "type:Repas du midi au travail"], null, true);
   const manonMealsRows = rows.filter((entry) => entry.subcategory === "Boulangerie"
     && entry.person === "Manon" && entry.preciseType === "Repas du midi au travail");
   if (!allowPartial && manonMealsRows.length === 0) throw new TypeError("MANON_MEAL_UNIT_COST_UNKNOWN");
