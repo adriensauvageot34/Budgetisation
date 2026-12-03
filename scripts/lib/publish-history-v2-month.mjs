@@ -49,7 +49,7 @@ export async function publishHistoryMonth({ client, context, preflight, material
   const artifactRows = staged.artifacts.map(payload => {
     const artifact = identity.historyV2SharedArtifactIdentity(context, month, payload.artifactFamily, "current");
     return {
-      ...baseRow, artifact_row_id: randomUUID(), artifact_key: artifact.artifactKey, artifact_family: artifact.artifactFamily,
+      ...baseRow, artifact_key: artifact.artifactKey, artifact_family: artifact.artifactFamily,
       metric_id: artifact.metricId, scope_hash: artifact.scopeHash, filter_signature: artifact.filterSignature,
       method_version: artifact.methodVersion, payload,
     };
@@ -57,7 +57,7 @@ export async function publishHistoryMonth({ client, context, preflight, material
   const queryRows = staged.queries.map(({ request, data }) => {
     const snapshot = identity.querySnapshotIdentity(context, request, "current");
     return {
-      ...baseRow, query_snapshot_id: randomUUID(), query_key: snapshot.queryKey, resource: snapshot.resource, scope_hash: snapshot.scopeHash,
+      ...baseRow, query_key: snapshot.queryKey, resource: snapshot.resource, scope_hash: snapshot.scopeHash,
       normalized_param_signature: snapshot.normalizedParamSignature, method_signature: snapshot.methodSignature, payload: data,
     };
   });
