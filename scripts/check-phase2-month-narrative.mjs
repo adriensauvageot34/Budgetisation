@@ -223,6 +223,11 @@ assert.equal(leisure[1].planned, "20.00");
 const expandedLeisure = renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"), initialFocus: { row: "leisure" },
   predictionEvidence: leisureEvidence, observedEntries: observedLeisure });
 assert.match(expandedLeisure, /data-leisure-type="restaurant".*Par paiement.*Par mois avec achat.*data-leisure-type="bar".*Bars et apéros/s);
+assert.match(expandedLeisure, /aria-pressed="true"[^>]*-button-ranges"[^>]*>Fourchettes<\/button>/u);
+assert.match(expandedLeisure, /-view-estimates"[^>]*hidden=""/u);
+const forecastLayoutCss = fs.readFileSync(new URL("../src/app/mois-a-venir/forecast-dashboard.module.css", import.meta.url), "utf8");
+assert.doesNotMatch(forecastLayoutCss, /data-detail-overflow/);
+assert.match(forecastLayoutCss, /\.detailBody\[data-detail-pages\]\s*\{[^}]*overflow:\s*auto hidden/u);
 const { presentBudgetJourney, forecastBudgetReading, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
 const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts } = require("../src/server/phase2/month-goals.ts");
 const monthlyGoals = { version: "month-decision@v2", assumptions: {}, goal: "150.00",
@@ -252,6 +257,7 @@ const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { compose
   initialFocus: { row: "planned" } });
 assert.doesNotMatch(emptyDraftStory, /Engagements et cartes prévues|Brouillon Composer/u);
 assert.match(emptyDraftStory, /data-budget-step="leisure"[^>]*data-row-open="true".*Préparer une dépense/u);
+assert.match(emptyDraftStory, /aria-pressed="true"[^>]*-button-projects"[^>]*>Cartes du mois<\/button>/u);
 const savedDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 1 } });
 assert.match(savedDraftStory, /Engagements et cartes prévues.*Brouillon Composer/u);
 assert.doesNotMatch(savedDraftStory, /Préparer une dépense/u);

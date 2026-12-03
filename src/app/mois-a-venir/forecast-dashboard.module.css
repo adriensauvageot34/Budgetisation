@@ -37,7 +37,7 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
 .line[data-row-open] .statusIcon { width: 20px; height: 20px; }
 .line[data-row-open] .statusIcon svg { width: 13px; height: 13px; }
 .detailBody { min-width: 0; font-size: .78rem; line-height: 1.35; color: var(--budget-ink); overflow-wrap: anywhere; }
-.detailBody > p, .detailBody > a { margin-block: 4px; }
+.detailContent > p, .detailContent > a { margin-block: 4px; }
 .detailBody [data-bank-stock-card] { flex-wrap: wrap; gap: 4px 10px; margin-block-start: 5px; padding: 7px 8px; }
 .detailBody [data-bank-stock-card] h4 + p { font-size: 1.05rem; line-height: 1.2; }
 .detailBody [data-month-motion-item="resource"] { padding: 6px 8px; }
@@ -49,7 +49,43 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
 .detailBody [data-project-card] > details[open] > summary h3 { font-size: .85rem; }
 .detailBody [data-project-card] > details[open] > summary :is(div, span) { color: inherit; }
 .detailBody a { text-underline-offset: 2px; }
-.detailBody[data-detail-overflow] { max-block-size: calc(var(--balanced-detail-height) - 2px); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.detailContinuation { display: none; }
+.detailBody[data-detail-pages] {
+  block-size: var(--balanced-detail-height);
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.detailBody[data-detail-pages] .detailContinuation {
+  position: sticky;
+  inset-inline-start: 0;
+  display: block;
+  color: var(--budget-accent);
+  font-size: .68rem;
+  font-weight: 720;
+  line-height: 17px;
+}
+.detailBody[data-detail-pages] .detailContent {
+  block-size: calc(100% - 17px);
+  column-count: 1;
+  column-fill: auto;
+  column-gap: 16px;
+}
+.detailBody[data-detail-pages] :is(button, summary, figure, h3, h4) { break-inside: avoid; }
+.detailBody[data-detail-pages] :is(h3, h4) { break-after: avoid; }
+.detailBody[data-detail-pages] .detailLines { display: block; }
+.detailBody[data-detail-pages] .detailLines > li { break-inside: avoid; }
+.detailViews { display: flex; flex-wrap: wrap; gap: 4px; padding-block: 3px 6px; break-inside: avoid; }
+.detailViews button {
+  padding: 4px 8px;
+  border: 1px solid #e2d4eb;
+  border-radius: 7px;
+  background: #fcf8ff;
+  color: #5e4181;
+  font-size: .73rem;
+  font-weight: 740;
+}
+.detailViews button[aria-pressed="true"] { border-color: #b896d3; background: #e9daf5; color: #3e285c; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: 4px; margin-block: 4px; }
 .facts > div { min-width: 0; padding: 5px 6px; border: 1px solid #e7d7f1; border-radius: 7px; background: #fcf7ff; }
 .facts dt { color: var(--budget-muted); font-size: .7rem; }

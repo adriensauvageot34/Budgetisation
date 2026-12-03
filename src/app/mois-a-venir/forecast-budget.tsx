@@ -15,6 +15,7 @@ import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import { composerKanbanHref } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
 import { MonthGoalEditor } from "./month-goal-controls";
+import { ForecastDetailViews } from "./forecast-detail-views";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const forecastMoney = (amount: string | number | null) => amount === null ? "À confirmer" : euros.format(Number(amount));
@@ -40,7 +41,7 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
 type GoalScope = { month: string; report: MonthGoalReport; mode: "edit" | "trial" | "read"; composerHref?: string };
 
 export function budgetModules(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>,
-  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope,
+  details: Partial<Record<ForecastStage | "leisureRanges", ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope,
   readingMode: "future" | "current" | "legacy" = "legacy"): ForecastModule[] {
   const steps = forecastBudgetReading(journey.amounts, {}, readingMode === "future" ? journey.postRanges : undefined);
   const specific = journey.amounts.leisure !== undefined;
@@ -52,7 +53,14 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
     const step = steps.find(step => step.id === id);
     const evidence = id === "leisure" ? forecastLeisureEvidence(journey) : journey.evidence?.[id];
     const range = id === "leisure" ? leisureRange : journey.postRanges?.[id];
-    const detail = id === "leisure" ? <>{details.leisure}{details.projects}</> : details[id];
+    const goalEditor = showGoal ? <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
+      actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} /> : undefined;
+    const detail = id === "leisure" ? <ForecastDetailViews views={[
+      { id: "ranges", label: "Fourchettes", content: details.leisureRanges },
+      { id: "estimates", label: "Estimations et titres-restaurant", content: details.leisure },
+      { id: "projects", label: "Cartes du mois", content: details.projects },
+      { id: "goal", label: "Objectif", content: goalEditor },
+    ]} /> : <>{goalEditor}{details[id]}</>;
     return { id, ...(id === "leisure" ? { aliases: ["projects"] } : {}),
       label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
@@ -61,11 +69,7 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
       note: range && range.low !== null && range.high !== null && range.low !== range.high
         ? `Prévu · ${forecastMoney(range.low)} à ${forecastMoney(range.high)}` : notes[id],
       evidence, evidenceTotal: step?.amount ?? journey.amounts[id], goal, goalAction: goals?.mode === "edit",
-      detail: showGoal ? <>
-        <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
-          actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} />
-        {detail}
-      </> : detail };
+      detail: id === "leisure" || goalEditor || details[id] ? detail : undefined };
   }
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [

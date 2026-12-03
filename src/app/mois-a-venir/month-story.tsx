@@ -357,12 +357,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
     "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
+    leisureRanges: leisureDetail.length > 0 ? <ForecastLeisureTiles rows={leisureDetail} /> : undefined,
     leisure: <>
-      <ForecastLeisureTiles rows={leisureDetail} />
       <BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />
-      {leisureDetail.length && optionalRows.some(row => leisureForecastKeys.some(key => key === row.id))
-        ? <ForecastBreakdown rows={[{ id: "leisure-estimates", label: "Détail des estimations", detail: optionalDetail(leisureForecastKeys) }]} />
-        : optionalDetail(leisureForecastKeys)}
+      {optionalDetail(leisureForecastKeys)}
     </>,
     savings: <>
       {!readOnly && <Link href={returnToForecast("/cagnottes?month=" + targetMonth, originFor("savings"))} prefetch={false}>Gérer les réservations de ce mois dans Cagnottes</Link>}
@@ -377,7 +375,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       }))} />}
     </>,
     optional: <ForecastBreakdown rows={optionalRows.filter(row => !presentedOptionalKeys.has(row.id))} />,
-    projects: <>
+    projects: (purchaseRows.length > 0 || savedDraft || showEmptyCardActions && (plan || composerHref)) ? <>
       {purchaseRows.length > 0 && <>
         <h3>Cartes du mois</h3>
         <ForecastBreakdown rows={purchaseRows} useFocus />
@@ -387,7 +385,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         {plannedControl}
         {!plan && composerHref && !savedDraft && <Link href={composerHref} prefetch={false}>Préparer une dépense dans Composer</Link>}
       </>}
-    </>,
+    </> : undefined,
     margin: <><ForecastTryPurchase journey={journey} decision={forecastDecision} composerHref={composerHref} />
       {plan ? <><p>{decision?.jointExplanation}</p>
         <p>Solde bancaire estimé en fin de mois <strong>{forecastMoney(plan.bankCash.endOfMonth.central)}</strong></p>

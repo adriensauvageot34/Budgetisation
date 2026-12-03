@@ -10,6 +10,7 @@ import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-dens
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { usePlannedExpenseInteractions } from "./planned-expense-interactions";
 import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, useForecastTrialResult, type ForecastTrialAction } from "./forecast-decision";
+import { ForecastInitialDetailView } from "./forecast-detail-views";
 import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-connections";
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastFocus } from "./forecast-links";
@@ -58,7 +59,7 @@ const desktop = "(min-width: 900px) and (min-height: 570px)";
 function forecastRowDestination(columns: readonly (readonly ForecastModule[])[], id: string) {
   for (const column of columns) for (const module of column) {
     const row = module.rows.find(row => row.detail && (row.id === id || row.aliases?.includes(id)));
-    if (row) return { module: module.id, row: row.id };
+    if (row) return { module: module.id, row: row.id, view: id === row.id ? undefined : id };
   }
 }
 const choiceGroups = {
@@ -77,14 +78,14 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   datedEntries?: readonly ForecastDatedEntry[];
   fundingGoals?: readonly Pick<ForecastSavingsProject, "id" | "label">[];
 }) {
-  const [selection, setSelection] = useState<{ module: string; row: string; item?: string } | undefined>(() => {
+  const [selection, setSelection] = useState<{ module: string; row: string; item?: string; view?: string } | undefined>(() => {
     const destination = initialFocus && forecastRowDestination(columns, initialFocus.row);
     return destination ? { ...destination, item: initialFocus?.item } : undefined;
   });
   const [contextDate, setContextDate] = useState<{ date: string | null; proposed?: string }>();
   const { revision, changeLayout } = useLayoutMotion(motionType);
-  const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
-  const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
+  const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
+  const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
   const detailFocus = useRef<HTMLElement>(null);
   const returnTo = useRef<HTMLElement>(null);
   const detailId = useId();
@@ -93,7 +94,7 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   useEffect(() => {
     if (!pendingExpense || !plannedRow) return;
     const destination = forecastRowDestination(columns, plannedRow);
-    if (!destination || selection?.module === destination.module && selection.row === destination.row) return;
+    if (!destination || selection?.module === destination.module && selection.row === destination.row && selection.view === destination.view) return;
     const frame = requestAnimationFrame(() => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       changeLayout(() => setSelection(destination));
@@ -124,10 +125,15 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   function renderDetail(row: ForecastRow, triggerId: string) {
     return <section className={styles.detail} id={detailId} aria-labelledby={triggerId}
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
-      <div className={styles.detailBody} data-forecast-detail>
-        {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
-        {row.budget && <ForecastBudgetTrialNote step={row.budget} />}
-        <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
+      <div className={styles.detailBody} data-forecast-detail role="region" aria-label="Contenu du poste">
+        <p className={styles.detailContinuation}>La suite se lit vers la droite →</p>
+        <div className={styles.detailContent}>
+          {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
+          {row.budget && <ForecastBudgetTrialNote step={row.budget} />}
+          <ForecastInitialDetailView.Provider value={selection?.view} key={selection?.view}>
+            <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
+          </ForecastInitialDetailView.Provider>
+        </div>
       </div>
     </section>;
   }

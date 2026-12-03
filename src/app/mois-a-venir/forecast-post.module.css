@@ -138,6 +138,10 @@
   background: #fdf9fe;
 }
 
+[data-detail-pages] :is(.layout, .activity, .operations) { display: block; }
+[data-detail-pages] :is(.summary, .operations > li) { break-inside: avoid; }
+[data-detail-pages] .operations > li + li { margin-block-start: 4px; }
+
 .operations li strong {
   font-size: .73rem;
   font-weight: 750;

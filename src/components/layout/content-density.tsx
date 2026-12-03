@@ -36,7 +36,8 @@ function setDensity(atom: Atom, density: number) {
  * Sections keep their DOM order and intrinsic heights. A whole column shares one
  * height budget, so every pixel released by one section is offered to its neighbours.
  */
-export function useAdaptiveColumn(revision: number, detailSelector: string, motionType: string, mediaQuery?: string) {
+export function useAdaptiveColumn(revision: number, detailSelector: string, motionType: string, mediaQuery?: string,
+  detailOverflow: "scroll" | "pages" = "scroll") {
   const column = useRef<HTMLDivElement>(null);
   const fitLayout = useRef<(animate: boolean) => void>(null);
 
@@ -66,6 +67,18 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       if (frame === 0) frame = requestAnimationFrame(() => fit(true));
     }
 
+    function resetDetail() {
+      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow], [data-detail-pages], [data-detail-layout]")) {
+        if (viewport.hasAttribute("data-detail-overflow") || viewport.hasAttribute("data-detail-pages")) {
+          viewport.style.removeProperty("--balanced-detail-height");
+          viewport.removeAttribute("tabindex");
+        }
+        delete viewport.dataset.detailOverflow;
+        delete viewport.dataset.detailPages;
+        delete viewport.dataset.detailLayout;
+      }
+    }
+
     function fit(animate: boolean) {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(verificationFrame);
@@ -74,11 +87,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         for (const animation of animations.values()) animation.cancel();
         animations.clear();
         lastTops.clear();
-        for (const viewport of root.querySelectorAll("[data-detail-overflow], [data-detail-layout]")) {
-          viewport.removeAttribute("data-detail-overflow");
-          viewport.removeAttribute("data-detail-layout");
-          viewport.removeAttribute("tabindex");
-        }
+        resetDetail();
         lastWidth = root.clientWidth;
         lastHeight = root.clientHeight;
         return;
@@ -95,11 +104,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       }
       animations.clear();
 
-      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow], [data-detail-layout]")) {
-        delete viewport.dataset.detailOverflow;
-        delete viewport.dataset.detailLayout;
-        viewport.removeAttribute("tabindex");
-      }
+      resetDetail();
       const list = root.querySelector<HTMLElement>("[data-adaptive-list]");
       list?.style.removeProperty("max-block-size");
       const detail = root.querySelector<HTMLElement>(":scope > [data-adaptive-active]")?.querySelector<HTMLElement>(detailSelector);
@@ -126,7 +131,8 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const distributeSpareHeight = root.hasAttribute("data-adaptive-fill");
       if (distributeSpareHeight) root.style.setProperty("--adaptive-spare-growth", "0");
       for (const atom of atoms) setDensity(atom, atom.minimum);
-      if (detail?.querySelector("[data-adaptive-detail-layout]") && usedHeight() > limit + 1.25) {
+      const adaptiveDetail = detail?.querySelector("[data-adaptive-detail-layout]");
+      if (adaptiveDetail && !adaptiveDetail.closest("[hidden]") && detail && usedHeight() > limit + 1.25) {
         detail.dataset.detailLayout = "compact";
         if (usedHeight() > limit + 1.25) detail.dataset.detailLayout = "rail";
       }
@@ -152,7 +158,8 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         if (!detail || height <= limit + 1.25) return;
         const space = Math.max(48, Math.ceil(detail.getBoundingClientRect().height - (height - limit)));
         detail.style.setProperty("--balanced-detail-height", `${space}px`);
-        detail.dataset.detailOverflow = "";
+        if (detailOverflow === "pages") detail.dataset.detailPages = "";
+        else detail.dataset.detailOverflow = "";
         detail.tabIndex = 0;
       }
       limitDetail(usedHeight());
@@ -224,6 +231,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
     resize.observe(root);
     mutation.observe(root, { childList: true, subtree: true, characterData: true });
     root.addEventListener("load", schedule, true);
+    root.addEventListener("toggle", schedule, true);
     media?.addEventListener("change", schedule);
     document.fonts.addEventListener("loadingdone", schedule);
     fitLayout.current = fit;
@@ -234,11 +242,12 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       resize.disconnect();
       mutation.disconnect();
       root.removeEventListener("load", schedule, true);
+      root.removeEventListener("toggle", schedule, true);
       media?.removeEventListener("change", schedule);
       document.fonts.removeEventListener("loadingdone", schedule);
       for (const animation of animations.values()) animation.cancel();
     };
-  }, [detailSelector, motionType, mediaQuery]);
+  }, [detailSelector, motionType, mediaQuery, detailOverflow]);
 
   useLayoutEffect(() => { fitLayout.current?.(false); }, [revision]);
   return column;
