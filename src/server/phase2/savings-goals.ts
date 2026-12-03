@@ -1,10 +1,11 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { plannerDigest } from "@/domain/phase2/planner/json";
 import type { BootstrapHouseholdRevision } from "@/server/bootstrap/types";
 import { readCanonicalInBatches } from "@/server/canonical/in-batches";
-import { savingsAllocationsAfterPurchases, savingsEuros, savingsGoalRef, type SavingsGoal, type SavingsGoalAllocation, type SavingsMonthEntry, type SavingsPurchase, type SavingsPurchaseAmount, type SavingsPurchaseItem } from "@/domain/phase2/savings-goals";
+import { monthlyTravelSavings, recurringTravelContribution, savingsAllocationsAfterPurchases, savingsEuros, savingsGoalRef, type SavingsGoal, type SavingsGoalAllocation, type SavingsMonthEntry, type SavingsPurchase, type SavingsPurchaseAmount, type SavingsPurchaseItem } from "@/domain/phase2/savings-goals";
 import type { DeclaredSavingsInput } from "@/domain/phase2/savings-allocations";
 
 type GoalRow = {
@@ -141,13 +142,17 @@ export async function readSavingsGoal(client: SupabaseClient, householdId: strin
 }
 
 export async function readSavingsMonthActivity(client: SupabaseClient, householdId: string, month: string, through?: string) {
-  const [{ data, error }, purchases] = await Promise.all([
+  const [{ data, error }, purchases, recurringGoal] = await Promise.all([
     client.from("phase2_savings_goal_month_entries").select("goal_id,label,project,id,target_month,cents,status,accounted")
       .eq("household_id", householdId).eq("target_month", month).order("label").order("id"),
     readPurchaseRows<Pick<PurchaseRow, "goal_id" | "payment_date" | "cents" | "livret_cents" | "operation_id" | "payment_label">>(
       client, householdId, "goal_id,payment_date,cents,livret_cents,operation_id,payment_label", { month }),
+    month >= monthlyTravelSavings.firstMonth ? client.from("phase2_savings_goals")
+      .select("goal_id,label,project,template_key,abandoned,purchased_complete").eq("household_id", householdId)
+      .eq("template_key", monthlyTravelSavings.templateKey).maybeSingle() : null,
   ]);
   if (error) throw error;
+  if (recurringGoal?.error) throw recurringGoal.error;
   const rows = (data as MonthRow[]).map(({ goal_id, target_month, ...row }) => ({ ...row, goalId: goal_id, month: target_month }));
   const knownPurchases: ForecastSavingsPayment[] = purchases.filter(purchase => !through || purchase.payment_date <= through)
     .map(row => ({ goalId: row.goal_id, date: row.payment_date, cents: row.cents, livretCents: row.livret_cents,
@@ -156,7 +161,18 @@ export async function readSavingsMonthActivity(client: SupabaseClient, household
     payment => payment.goalId + ":" + payment.operationId).values(), group => ({
     ...group[0]!, cents: group.reduce((sum, row) => sum + row.cents, 0), livretCents: group.reduce((sum, row) => sum + (row.livretCents ?? 0), 0),
   }));
-  const entries = savingsAllocationsAfterPurchases(rows, knownPurchases, row => row.goalId);
+  const entries: SavingsMonthEntry[] = savingsAllocationsAfterPurchases(rows, knownPurchases, row => row.goalId);
+  const goal = recurringGoal?.data;
+  if (goal) {
+    const contribution = recurringTravelContribution({ project: goal.project as SavingsGoal["project"], templateKey: goal.template_key,
+      abandoned: goal.abandoned, purchasedComplete: goal.purchased_complete }, month, entries.filter(row => row.goalId === goal.goal_id));
+    if (contribution && contribution.toReserve > 0) {
+      const id = createHash("sha256").update(goal.goal_id + ":" + month + ":" + monthlyTravelSavings.templateKey).digest("hex")
+        .slice(0, 32).replace(/^(........)(....)(....)(....)(............)$/u, "$1-$2-$3-$4-$5");
+      entries.push({ id, goalId: goal.goal_id, label: goal.label, project: "travel", month, cents: contribution.toReserve,
+        status: "planned", accounted: false, recurring: true });
+    }
+  }
   const linked = Map.groupBy(knownPurchases, purchase => purchase.goalId);
   const linkedPurchases = Array.from(linked, ([goalId, group]) => ({
     goalId, label: rows.find(row => row.goalId === goalId)?.label ?? "Achats liés à l’objectif",
@@ -175,6 +191,6 @@ export function projectSavingsReservations(entries: readonly SavingsMonthEntry[]
     id: entry.id, kind: "SAVINGS", label: entry.project === "travel" ? `Voyage · ${entry.label}` : entry.label,
     amount: savingsEuros(entry.cents), dueDate: null,
     adjustability: "PROTECTED", source: "ANNUAL_PLAN", annualGoalRef: savingsGoalRef + entry.goalId,
-    ...(entry.status === "planned" ? { availableForLinkedPurchases: true as const } : {}),
+    ...(entry.status === "planned" && !entry.recurring ? { availableForLinkedPurchases: true as const } : {}),
   }));
 }

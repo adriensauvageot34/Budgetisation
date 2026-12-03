@@ -128,7 +128,8 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       amount: String(cost.canonical_economic_net), subcategory: name, canonicalComponentKey: cost.canonical_component_key,
       person: need?.personne_concernee ?? op.personne_concernee, need: need?.name ?? null, preciseType: op.type_precis,
       merchant: op.marchand, merchantId: op.merchant_id, nature: op.nature_fixe_variable, importance: op.importance,
-      funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true }] : [];
+      funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true,
+      bankConfirmedCash: op.source_system === "Banque" ? String(cost.canonical_economic_net) : "0.00" }] : [];
   });
   const limitations = new Set<string>();
   const walletPurchaseIds = new Set(benefitLedger.filter(row => row.entry_kind === "PURCHASE_DEBIT").map(row => row.purchase_event_id));
@@ -149,11 +150,13 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
     const op = ids.map(id => operationById.get(id)).find(Boolean), need = needById.get(event.need_id ?? op?.need_id);
     const distribution: Partial<Record<"BANK" | "SWILE" | "EDENRED", string>> = {};
     let fundingComplete = funds.length > 0;
+    let bankConfirmedCash = new Big(0);
     for (const fund of funds) {
       const source = fund.funding_kind === "BANK_CARD" ? "BANK" : walletById.get(fund.benefit_wallet_id)?.provider;
       if (!["BANK", "SWILE", "EDENRED"].includes(source) || fund.amount_status !== "KNOWN") { fundingComplete = false; continue; }
       const key = source as keyof typeof distribution;
       distribution[key] = new Big(distribution[key] ?? 0).plus(fund.amount).toFixed(2);
+      if (key === "BANK" && operationById.get(fund.bank_operation_id)?.source_system === "Banque") bankConfirmedCash = bankConfirmedCash.plus(fund.amount);
     }
     fundingComplete = fundingComplete && event.gross_amount_status === "KNOWN" && Object.values(distribution).reduce((n, amount) => n.plus(amount!), new Big(0)).eq(event.gross_amount);
     if (event.gross_amount_status === "PARTIAL") limitations.add("PURCHASE_AMOUNT_LOWER_BOUND");
@@ -164,7 +167,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       preciseType: event.semantic_purpose === "WORK_LUNCH" ? "Repas du midi au travail" : op?.type_precis ?? null,
       merchant: op?.marchand ?? null, merchantId: event.merchant_id ?? op?.merchant_id ?? null,
       nature: op?.nature_fixe_variable ?? null, importance: op?.importance ?? null,
-      funding: distribution, fundingComplete,
+      funding: distribution, fundingComplete, bankConfirmedCash: bankConfirmedCash.toFixed(2),
       bankPaymentObserved: fundingComplete && funds.filter(f => f.funding_kind === "BANK_CARD").every(f => f.amount_status === "KNOWN" && operationById.has(f.bank_operation_id)) } satisfies EconomicReferenceEntry }];
   });
   const rows = mergePredictionPurchases(bank, purchases);

@@ -16,7 +16,7 @@ export type ForecastCashPath = {
 };
 export type ForecastBudgetWindow = { income: string; expenses: string; difference: string };
 export type ForecastBudgetRange = readonly [expensive: string, quiet: string];
-export type ForecastBudgetStep = { id: string; amount: string | null; remaining: string | null };
+export type ForecastBudgetStep = { id: string; amount: string | null; remaining: string | null; remainingRange?: readonly [string, string] };
 export type ForecastTrialResult =
   | { ok: true; before: string | null; after: string | null;
     cashBefore: ForecastCashPath; cashAfter: ForecastCashPath;

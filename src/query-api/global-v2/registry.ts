@@ -196,7 +196,7 @@ export const globalV2QueryRegistry = Object.freeze(Object.fromEntries(
         : timelineSemanticResources.has(resource)
         ? Object.freeze({ projection: "timeline-semantic-projection@v1", comparator: "timeline-semantic-comparator@v2", transport: "global-v2-snapshot-only@sh05-v2" })
         : resource === "phase2_month_forecast"
-          ? Object.freeze({ projection: "phase2-month-forecast-assembler@v1", transport: "analytics-query-snapshot@v1" })
+          ? Object.freeze({ projection: "phase2-month-forecast-assembler@v2", transport: "analytics-query-snapshot@v1" })
         : backgroundRhythmResources.has(resource)
           ? resource === "analysis_global_background_rhythms"
             ? Object.freeze({ projection: "global-background-rhythms-query@v2", wire: "global-background-rhythms-compact-wire@v2", transport: "background-near-viewport@v1" })

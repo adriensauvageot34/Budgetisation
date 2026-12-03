@@ -39,7 +39,7 @@ export function forecastHistorySlot(item: CostItem, context?: { repair?: unknown
 }
 
 export type HistoricalMonthRange = Readonly<{
-  low: string; central: string; high: string; lean: string; minimumObserved: string;
+  low: string; central: string; high: string; mean: string; lean: string; minimumObserved: string;
   minimumObservedMonth: string; months: readonly string[];
 }>;
 
@@ -60,6 +60,7 @@ export function historicalMonthRange(rows: readonly EconomicReferenceEntry[], mo
   const amounts = samples.map(sample => sample.amount);
   const quantile = (fraction: number) => new Big(referenceQuantile(amounts, fraction)).toFixed(2);
   const minimum = samples.reduce((lowest, sample) => sample.amount < lowest.amount ? sample : lowest);
-  return { low: quantile(.25), central: quantile(.5), high: quantile(.75), lean: quantile(.10),
+  return { low: quantile(.25), central: quantile(.5), high: quantile(.75),
+    mean: amounts.reduce((sum, amount) => sum.plus(amount), new Big(0)).div(amounts.length).toFixed(2), lean: quantile(.10),
     minimumObserved: new Big(minimum.amount).toFixed(2), minimumObservedMonth: minimum.month, months: samples.map(sample => sample.month) };
 }

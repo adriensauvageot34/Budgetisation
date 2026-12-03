@@ -288,15 +288,15 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
       }
     }
     const final = variant.economicKnown ? variant.scenario.economicPlan?.narrative.final : undefined;
-    const amounts = presentBudgetJourney(variant.scenario, official.forecast.referencePlan,
-      projectPlannedExpenseCards(expenses, ctx.asOf, variant.scenario.observationMatches)).amounts;
+    const budget = presentBudgetJourney(variant.scenario, official.forecast.referencePlan,
+      projectPlannedExpenseCards(expenses, ctx.asOf, variant.scenario.observationMatches));
     const after = afterForecastAddition(margin(variant), edits);
     const goals = projectGoalTrialFromScenario(targetMonth, variant.scenario, official.inputs.decision, official.forecast.referencePlan,
       expenses, ctx.asOf, official.forecast.predictionEvidence?.currentEconomicEntries ?? [], official.ownership.categoryKeys, after,
       variant.preview ? planGoalFacts(variant.preview) : undefined);
     return { ok: true, before: margin(initial), after, goals,
-      budgetAfter: forecastBudgetReading(variant.economicKnown ? amounts : { ...amounts, resources: null }, edits),
-      rangeAfter: final ? [afterForecastAddition(final.highConsumption, edits)!, afterForecastAddition(final.lowConsumption, edits)!] : undefined,
+      budgetAfter: forecastBudgetReading(variant.economicKnown ? budget.amounts : { ...budget.amounts, resources: null }, edits, budget.postRanges),
+      rangeAfter: final && budget.range ? [afterForecastAddition(budget.range.expensive, edits)!, afterForecastAddition(budget.range.quiet, edits)!] : undefined,
       cashBefore: monthCashPath(initial.scenario), cashAfter: withUndatedForecastEdits(monthCashPath(variant.scenario), edits),
       alternativeCash: edits.alternativeDate ? { date: edits.alternativeDate, path: withUndatedForecastEdits(monthCashPath(variant.scenario), edits, edits.alternativeDate) } : undefined,
       next };

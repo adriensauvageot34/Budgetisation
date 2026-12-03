@@ -94,6 +94,7 @@ export async function queryMonthForecast(client: SupabaseClient, householdId: st
     .select("payload,contract_version,method_signature,source_revision,analytics_revision,scope_hash,normalized_param_signature")
     .eq("household_id", householdId).eq("resource", MONTH_FORECAST_RESOURCE)
     .eq("query_key", queryKey).eq("generation_key", identity.publication.publication_id)
+    .eq("method_signature", methodSignature)
     .eq("period_kind", "month").eq("period_month", `${targetMonth}-01`)
     .eq("is_active", true).is("invalidated_at", null).maybeSingle();
   if (error) throw error;

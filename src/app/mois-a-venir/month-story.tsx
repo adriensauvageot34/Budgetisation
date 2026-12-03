@@ -158,7 +158,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
           {historical && <div>
             <ForecastFacts rows={[
               ["Fourchette prévue ce mois", `${forecastMoney(category.projectedMonth.low)} à ${forecastMoney(category.projectedMonth.high)}`],
-              ["Médiane des mois observés", forecastMoney(historical.central)],
+              [current ? "Médiane des mois observés" : "Moyenne des mois observés", forecastMoney(current ? historical.central : historical.mean)],
               ...(category.minimumMonth ? [["Budget serré pour ce mois", forecastMoney(category.minimumMonth)] as const] : []),
               [`Plus bas observé · ${monthLabel(historical.minimumObservedMonth)}`, forecastMoney(historical.minimumObserved)],
             ]} />
@@ -275,7 +275,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         <ForecastTiming id={card.id} date={card.date} dateKind="card" origin={origin} item={"plan-context-" + card.id} />
       </div> };
   }));
-  const goalIds = new Set([...savingsProjects.filter(goal => goal.reserved > 0 || goal.eligible && goal.fundingDate?.startsWith(targetMonth + "-")).map(goal => goal.id),
+  const goalIds = new Set([...savingsProjects.filter(goal => goal.reserved > 0 || goal.recurring || goal.eligible && goal.fundingDate?.startsWith(targetMonth + "-")).map(goal => goal.id),
     ...linkedSavingsPurchases.map(goal => goal.goalId),
     ...plannedExpenses.flatMap(card => card.context.savingsFunding ? [card.context.savingsFunding.goalId] : [])]);
   const goalRows: ForecastRow[] = [...goalIds].flatMap(id => {
@@ -285,8 +285,9 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     const payments = savingsPayments.filter(payment => payment.goalId === id);
     const linkedCards = plannedExpenses.filter(card => card.context.savingsFunding?.goalId === id || confirmedLinks(card).some(payment => payment.goalId === id))
       .map(card => ({ id: card.id, label: card.title }));
-    if (project) return [{ id, label: project.label, value: savingsMoney(project.reserved),
-      note: project.fundingDate ? "Échéance · " + day(project.fundingDate) : undefined,
+    if (project) return [{ id, label: project.label, value: savingsMoney(project.reserved + (project.recurring?.toReserve ?? 0)),
+      note: project.recurring ? savingsMoney(project.recurring.target) + " par mois"
+        : project.fundingDate ? "Échéance · " + day(project.fundingDate) : undefined,
       detail: <ForecastProject project={project} payments={payments} month={targetMonth} origin={origin} cards={linkedCards} canMove={!readOnly}
         assignedToPurchases={total(...linkedCards.map(card => plan?.savingsPurchaseCoverage?.[card.id] ?? "0.00")) ?? undefined} /> }];
     return trace ? [{ id, label: trace.label, value: savingsMoney(trace.boughtCents) + " achetés",
@@ -297,13 +298,14 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
 
   const salaryRows = resources.filter(row => row.key.startsWith("income:"));
   const salaries = salaryRows.length ? total(...salaryRows.map(row => row.amount)) : null;
+  const readingMode = readOnly ? "legacy" : current ? "current" : "future";
   const savedDraft = draft && draft.rootCount > 0 ? draft : undefined;
   const showEmptyCardActions = !readOnly && !applied && cardRows.length === 0;
   const plannedControl = <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
     places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
     observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
   const left = budgetModules(journey, {
-    resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires · " + forecastMoney(salaries),
+    resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires estimés · " + forecastMoney(salaries),
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
     groceries: essentialRows.find(row => row.id === "groceries")?.note,
     "tobacco-vape": essentialRows.find(row => row.id === "tobacco-vape")?.note,
@@ -312,7 +314,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     "work-manon": "Repas au travail",
     leisure: "Restaurants, sorties et achats facultatifs",
     essential: "Autres dépenses indispensables estimées",
-    savings: "Argent mis de côté pour des projets",
+    savings: savingsProjects.some(goal => goal.recurring) ? "Versement mensuel Voyage inclus" : "Argent mis de côté pour des projets",
     optional: "Habitudes et activités estimées",
     projects: "Part en plus des enveloppes",
     margin: "Ressources restantes après les dépenses et les réservations",
@@ -354,6 +356,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
     leisure: <><BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />{optionalDetail(leisureForecastKeys)}</>,
     savings: <>
+      {!readOnly && <Link href={returnToForecast("/cagnottes?month=" + targetMonth, originFor("savings"))} prefetch={false}>Gérer les réservations de ce mois dans Cagnottes</Link>}
       {goalRows.length > 0 && <ForecastBreakdown rows={goalRows} useFocus />}
       {plan && (goalRows.length === 0 || plan.savingsAllocations.items.some(item => !item.annualGoalRef?.startsWith(savingsGoalRef))) &&
         <MonthSavingsSection savings={{ ...plan.savingsAllocations, total: goalRows.length === 0 ? plan.savingsAllocations.total
@@ -382,7 +385,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       </> : !readOnly ? <MonthControlLink section="update">Compléter les ressources</MonthControlLink>
         : <p>Les montants manquants sont indiqués à l’étape « Ressources du mois ».</p>}
     </>,
-  }, modulating, undefined, monthGoals);
+  }, modulating, undefined, monthGoals, readingMode);
 
   const deadlines = certainOutflows.items.filter(item => item.state !== "OBSERVED")
     .filter(item => !current || !item.date || item.date >= today)

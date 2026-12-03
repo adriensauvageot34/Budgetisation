@@ -400,7 +400,7 @@ button.budgetRow:hover { background: #f2e6f9; }
 .budgetRow[aria-expanded="true"] .budgetLabel svg { rotate: 180deg; }
 .budgetPost small { display: block; color: var(--budget-muted); font-size: .69rem; }
 .budgetPost .setBudgetGoal { color: #694686; font-weight: 720; }
-.budgetCost, .budgetLeft { text-align: end; font-variant-numeric: tabular-nums; }
+.budgetCost, .budgetLeft, .budgetCommitment { text-align: end; font-variant-numeric: tabular-nums; }
 .budgetCost { color: #513a67; font-weight: 730; }
 .budgetLeft {
   display: grid;
@@ -413,6 +413,14 @@ button.budgetRow:hover { background: #f2e6f9; }
   color: #563379;
 }
 .budgetLeft strong { font-size: 1.07em; font-weight: 850; }
+.budgetLeft small, .budgetCommitment small { font-size: .64rem; line-height: 1.12; color: var(--budget-muted); }
+.budgetCommitment { min-width: 0; padding: 2px 6px; border-radius: 6px; background: #f0e9f5; }
+.module[data-forecast-variant="plan"] .budgetRow :is(.budgetCommitment, .budgetCost) .statusSet,
+.module[data-forecast-variant="plan"] .atom[data-density="1"] .budgetRow :is(.budgetCommitment, .budgetCost) .statusSet {
+  display: flex; justify-content: flex-end; gap: 2px 4px; padding-block-start: 0;
+}
+.module[data-forecast-variant="plan"] .budgetCommitment .statusSet > span { white-space: normal; }
+[data-forecast-status="bank"] { --status-dot: #327957; }
 .budgetLeft[data-shortfall] { background: #f5e0e8; color: #8d2a52; }
 [data-budget-step="resources"] .budgetCost { font-size: 1.22em; font-weight: 850; color: #345e88; }
 [data-budget-step="resources"] .budgetLeft { background: #e8edf7; color: #345e88; font-weight: 760; }

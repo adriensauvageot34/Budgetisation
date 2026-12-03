@@ -2,7 +2,7 @@ import "server-only";
 
 import Big from "big.js";
 import type { MonthForecastSnapshot } from "./month-forecast-snapshot";
-import { DEFAULT_SAFETY_RESERVE, type ForecastRange } from "./month-forecast";
+import { DEFAULT_SAFETY_RESERVE, salarySources, type ForecastRange } from "./month-forecast";
 import type { StatisticalComponent } from "./month-reference";
 import type { PlannedExpenseScenarioEntry, PlannedBaselineKey } from "./planned-expenses";
 import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned-money";
@@ -273,12 +273,10 @@ function fixedOutflowsWithObservations(forecast: MonthForecastSnapshot, inputs: 
 
 /** Shared inputs for the monthly dashboard and the complete economic projection. */
 function deriveMonthPlanningReference(forecast: MonthForecastSnapshot, inputs: MonthInputs, asOf: ReturnType<typeof makeAsOfContext>, asOfDate: string) {
-  const incomeKeys = [
-    ["income:Digital Learning Contest", "Salaire Adrien"],
-    ["income:Promotrans", "Salaire Manon"],
-  ] as const;
-  const resources: MonthResourceReference[] = incomeKeys.map(([key, label]) => {
-    const sourceAmount = forecast.income.components.find(part => part.key === key)?.central ?? null;
+  const resources: MonthResourceReference[] = salarySources.map(([source, label]) => {
+    const key = "income:" + source;
+    const component = forecast.income.components.find(part => part.key === key);
+    const sourceAmount = (asOf.temporalMode === "FUTURE_MONTH" ? component?.mean ?? component?.central : component?.central) ?? null;
     const override = sourceAmount === null ? undefined : inputs.resourceOverrides[key];
     return { key, label, sourceAmount, amount: override ?? sourceAmount,
       provenance: override === undefined ? "SNAPSHOT" : "MONTH_OVERRIDE", pocket: "BANK_CASH" };
@@ -290,6 +288,14 @@ function deriveMonthPlanningReference(forecast: MonthForecastSnapshot, inputs: M
       provenance: override === undefined ? "USER_DECLARED" : "MONTH_OVERRIDE", pocket: "MEAL_BENEFIT" });
   }
   const evidence = forecast.predictionEvidence;
+  const resourceRange = Object.fromEntries((["low", "central", "high"] as const).map(bound => {
+    const amounts = resources.filter(row => row.pocket === "BANK_CASH" || row.amount !== null).map(row => {
+      if (row.pocket === "MEAL_BENEFIT" || row.provenance === "MONTH_OVERRIDE" || bound === "central" || row.amount === null) return row.amount;
+      const amount = forecast.income.components.find(part => part.key === row.key)?.[bound] ?? row.amount;
+      return bound === "low" && new Big(amount).gt(row.amount) || bound === "high" && new Big(amount).lt(row.amount) ? row.amount : amount;
+    });
+    return [bound, amounts.some(value => value === null) ? null : euros(amounts.reduce((sum, value) => sum.plus(value!), new Big(0)))];
+  })) as ForecastRange;
   const { items, fixedOccurrences } = fixedOutflowsWithObservations(forecast, inputs, asOfDate, evidence?.bankObservations ?? [],
     asOf.coverageBySource.BANK.coverageStatus === "FULL" ? asOf.coverageBySource.BANK.safeThrough : null);
   const certainOutflows = items.reduce((sum, item) => sum.plus(item.amount), new Big(0));
@@ -297,7 +303,7 @@ function deriveMonthPlanningReference(forecast: MonthForecastSnapshot, inputs: M
     const groupItems = items.filter((item) => item.group === label);
     return { label, total: euros(groupItems.reduce((sum, item) => sum.plus(item.amount), new Big(0))), items: groupItems };
   });
-  return { resources, fixedOccurrences, certainOutflows: { items, groups, total: euros(certainOutflows), excludedKeys: inputs.excludedFixedObligations },
+  return { resources, resourceRange, fixedOccurrences, certainOutflows: { items, groups, total: euros(certainOutflows), excludedKeys: inputs.excludedFixedObligations },
     balance: resolveRealBankBalance({ observation: inputs.openingBalance ?? evidence?.manualBankBalanceObservation ?? null, today: asOfDate,
       bank: evidence?.bankObservations ?? [], intervals: evidence?.bankCoverageIntervals }) };
 }
@@ -470,7 +476,7 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     fixedExpenseTotal: string | null; excludedFixedTotal: string;
     economicPlan: MonthEconomicPlan | null;
     spendingPrediction?: RemainingMonthPrediction | null;
-    planningReference: Pick<ReturnType<typeof deriveMonthPlanningReference>, "resources" | "certainOutflows" | "balance">;
+    planningReference: Pick<ReturnType<typeof deriveMonthPlanningReference>, "resources" | "certainOutflows" | "balance"> & { resourceRange?: ForecastRange };
     observationMatches: Readonly<ReturnType<typeof reconcilePlannedObservations>["matches"]>;
     benefitWallets: BenefitWalletProjections;
     economicCost: ForecastRange; freeToSpend: ForecastRange; cashPrudent: ForecastRange;
@@ -562,7 +568,8 @@ export function deriveMonthScenario(forecast: MonthForecastSnapshot, rawInputs: 
     userPlannedEventDelta: null,
     undeclaredEventDelta: null, fixedExpenseTotal: forecast.obligations.central === null ? null
       : euros(new Big(forecast.obligations.central).minus(excludedFixedTotal)), excludedFixedTotal: euros(excludedFixedTotal),
-    economicPlan, spendingPrediction: economicPlan?.narrative.prediction ?? mealPrediction, benefitWallets, planningReference: { balance, resources, certainOutflows },
+    economicPlan, ...(mealPrediction ? { spendingPrediction: mealPrediction } : {}), benefitWallets,
+    planningReference: { balance, resources, certainOutflows, resourceRange: planning.resourceRange },
     observationMatches: economicPlan?.narrative.prediction?.reconciliation ?? reconciliation.matches,
     economicCost, freeToSpend, cashPrudent, benefitPotential, availableNow,
   };

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { require } from "./lib/phase2-ts-loader.mjs";
 import { fixtureCase } from "./lib/phase2-temporal-fixture.mjs";
 const { forecastRemainingMonth } = require("@/server/phase2/remaining-month-forecast.ts");
+const { forecastBudgetReading } = require("@/server/phase2/forecast-budget-presentation.ts");
+const { monthlyTravelSavings, recurringTravelContribution } = require("@/domain/phase2/savings-goals.ts");
 const { activeForecastTemporalMode, DEFAULT_FORECAST_TEMPORAL_MODE, forecastTemporalPolicy } = require("@/server/phase2/forecast-temporal-policy.ts");
 const { sourceCoverage, makeAsOfContext, FORECAST_SOURCES } = require("@/server/phase2/forecast-opportunities.ts");
 const { reconcileFixedOccurrences } = require("@/server/phase2/planned-observation-reconciliation.ts");
@@ -98,6 +100,23 @@ await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
   const january = forecastRemainingMonth({ ...reference, targetMonth: "2027-01" }, facts, "2026-12-03", []);
   assert.equal(category(january, "groceries").projectedMonth.central, "250.00");
   assert.deepEqual(january.monthlyHistoryPeriod, { start: "2025-08", end: "2026-11" });
+});
+await test("FUTURE-BUDGET-RANGE-AND-RECURRING-SAVINGS", () => {
+  const amounts = { resources: "3400.00", fixed: "1150.00", savings: "1200.00", groceries: "500.00",
+    "tobacco-vape": "250.00", essential: "0.00", optional: "0.00", projects: "0.00", margin: null };
+  const ranges = { resources: { low: "3200.00", central: "3400.00", high: "3600.00" },
+    groceries: { low: "400.00", central: "500.00", high: "600.00" } };
+  const rows = forecastBudgetReading(amounts, {}, ranges);
+  assert.deepEqual(rows.find(row => row.id === "savings").remainingRange, ["850.00", "1250.00"]);
+  assert.deepEqual(rows.find(row => row.id === "groceries").remainingRange, ["250.00", "850.00"]);
+  assert.deepEqual(forecastBudgetReading(amounts, { savings: "100.00" }, ranges).at(-1).remainingRange, ["-100.00", "500.00"]);
+  const goal = { project: "travel", templateKey: monthlyTravelSavings.templateKey };
+  assert.equal(recurringTravelContribution(goal, "2026-07", []), null);
+  assert.deepEqual(recurringTravelContribution(goal, "2027-01", []), { target: 120000, toReserve: 120000 });
+  assert.deepEqual(recurringTravelContribution(goal, "2027-02", [
+    { month: "2027-02", status: "saved", cents: 80000 }, { month: "2027-02", status: "planned", cents: 40000 },
+    { month: "2027-01", status: "saved", cents: 50000 },
+  ]), { target: 120000, toReserve: 0 });
 });
 await test("MODE-05-DECLARED-STILL-ACTIVE", () => {
   const p = project("50.00"), planned = category(run(asOf, evidence, [p]), "household-restaurants");

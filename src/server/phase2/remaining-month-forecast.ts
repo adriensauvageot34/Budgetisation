@@ -41,7 +41,7 @@ export type RemainingCategory = Readonly<{ key: string; label: string; alreadyRe
   expectedOccurrences: Readonly<{ low: number; central: number; high: number }> | null;
   conditionalMedianAmount: string | null; plannedOccurrencesAbsorbingHabit: number; plannedOccurrencesExtra: number;
   confidence: "LOW" | "MEDIUM" | "HIGH"; observationCount: number; explanation: string;
-  observedEconomic: string; declaredRealizedEconomic: string; plannedEconomic: string;
+  observedEconomic: string; bankConfirmed?: string; declaredRealizedEconomic: string; plannedEconomic: string;
   pendingExpectedEconomic: CostRange; futureExpectedEconomic: CostRange; remainingForecastEconomic: CostRange;
   expiredExpectedEconomic: string; cancelledEconomic: string; plannedBankCash: string;
   remainingForecastBankCash: FundingRange; expectedFunding: Readonly<Record<"BANK" | "SWILE" | "EDENRED", FundingRange>> & Readonly<{ UNKNOWN?: FundingRange }>;
@@ -227,7 +227,10 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       }
       const publishedFallback = !monthlyHistory && prior && new Big(prior.remaining.high).eq(0) && new Big(part.high ?? 0).gt(0) && prior.observationCount < 3;
       if (publishedFallback) { limitations.add("SAFE_PUBLISHED_MONTHLY_PRIOR"); confidence = "LOW"; }
-      const envelope = monthlyHistory ?? (publishedFallback ? range(k => part[k] ?? 0) : prior!.remaining);
+      const envelope = monthlyHistory && context.temporalMode === "FUTURE_MONTH"
+        ? { low: money(Math.min(Number(monthlyHistory.low), Number(monthlyHistory.mean))), central: monthlyHistory.mean,
+          high: money(Math.max(Number(monthlyHistory.high), Number(monthlyHistory.mean))) }
+        : monthlyHistory ?? (publishedFallback ? range(k => part[k] ?? 0) : prior!.remaining);
       const unconsumed = range(k => positive(new Big(envelope[k]).minus(observed)));
       // Bucket placement can move with the civil date; their sum cannot decay.
       const pendingWeight = draftOpportunities.filter(o => ["PENDING_OBSERVATION", "UNRESOLVED"].includes(o.state))
@@ -440,7 +443,10 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     const usual = months.length ? referenceQuantile(months.map(m => rows.filter(r => r.date.startsWith(m) && Number(r.date.slice(8)) < (context.daysElapsed + 1)).reduce((n, r) => n + Number(r.amount), 0)), .5) : null;
     const safe = context.daysElapsed > 0 && requiredSources.every(s => context.coverageBySource[s].safeThrough !== null && context.coverageBySource[s].safeThrough! >= allDays[Math.max(0, context.daysElapsed - 1)]!);
     const ratio = usual && safe ? observed.toNumber() / usual : null;
+    const bankConfirmed = actualRows.reduce((sum, row) => sum.plus(row.bankConfirmedCash
+      ?? (row.amountStatus !== "PARTIAL" && (!row.purchaseEventId || row.bankPaymentObserved) ? row.funding?.BANK ?? 0 : 0)), new Big(0));
     return { key, label: part.decisionCapabilities?.label ?? labels[key] ?? key, ...(part.decisionCapabilities ? { decisionCapabilities: part.decisionCapabilities } : {}), method, alreadyRealized: money(observed), observedEconomic: money(observed),
+      bankConfirmed: money(bankConfirmed),
       declaredRealizedEconomic: money(declared), plannedEconomic: money(planned), pendingExpectedEconomic: pending,
       futureExpectedEconomic: future, remainingForecastEconomic: remaining, remaining,
       expiredExpectedEconomic: money(resolvedOpportunities.filter(o => o.state === "EXPIRED").reduce((n, o) => n.plus(o.expectedEconomic.central), new Big(0))), cancelledEconomic: "0.00",

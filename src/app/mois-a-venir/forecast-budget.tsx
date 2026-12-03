@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { difference, forecastBudgetReading, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
+import { difference, forecastBudgetReading, forecastEngaged, type BudgetJourney, type ForecastDecision, type ForecastStage } from "@/server/phase2/forecast-budget-presentation";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
@@ -40,8 +40,9 @@ const stageLabels: Record<ForecastStage, { label: string; icon: ClayIconName; an
 type GoalScope = { month: string; report: MonthGoalReport; mode: "edit" | "trial" | "read"; composerHref?: string };
 
 export function budgetModules(journey: BudgetJourney, notes: Partial<Record<ForecastStage, string>>,
-  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope): ForecastModule[] {
-  const steps = forecastBudgetReading(journey.amounts);
+  details: Partial<Record<ForecastStage, ReactNode>>, modulating: boolean, labels: Partial<Record<ForecastStage, string>> = {}, goals?: GoalScope,
+  readingMode: "future" | "current" | "legacy" = "legacy"): ForecastModule[] {
+  const steps = forecastBudgetReading(journey.amounts, {}, readingMode === "future" ? journey.postRanges : undefined);
   const specific = steps.some(step => step.id === "leisure");
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
@@ -50,6 +51,7 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
     return { id, label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: id === "optional" && specific ? "categories" : icon, budget: steps.find(step => step.id === id),
+      budgetMode: readingMode, engaged: readingMode === "current" && id !== "resources" ? forecastEngaged(journey.evidence?.[id]) : undefined,
       note: journey.postRanges?.[id] && journey.postRanges[id].low !== journey.postRanges[id].high
         ? `Prévu · ${forecastMoney(journey.postRanges[id].low)} à ${forecastMoney(journey.postRanges[id].high)}` : notes[id],
       evidence: journey.evidence?.[id], evidenceTotal: journey.amounts[id], goal, goalAction: goals?.mode === "edit",
@@ -62,7 +64,7 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
     { id: "funding", title: "Budget du mois", icon: "overview", variant: "plan",
-      rows: [row("resources"), row("fixed"), row("savings")] },
+      readingMode, rows: [row("resources"), row("fixed"), row("savings")] },
     { id: "essentials", title: "Charges contraintes", icon: "housing", variant: "plan",
       rows: [row("groceries"), row("tobacco-vape"),
         ...(["vehicle", "license"] as const).filter(id => id in journey.amounts).map(row),

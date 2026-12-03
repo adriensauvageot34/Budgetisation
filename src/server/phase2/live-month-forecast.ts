@@ -111,8 +111,8 @@ export async function loadMonthForecastAuthorities(client: SupabaseClient, house
     readPages(offset => client.from("operations").select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
       .in("recurrence_series_id", recurrenceIds).gte("date_bancaire", start).lt("date_bancaire", endExclusive)
       .order("operation_id").range(offset, offset + 999)),
-    readPages(offset => client.from("operations").select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
-      .eq("flux", "Revenu").eq("statut", "Habituel").gte("date_bancaire", start).lt("date_bancaire", endExclusive)
+    readPages(offset => client.from("operations").select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand,contexte_ressource,source_system")
+      .eq("flux", "Revenu").gte("date_bancaire", start).lt("date_bancaire", endExclusive)
       .order("operation_id").range(offset, offset + 999)),
     client.from("categories").select("category_id,nom_canonique"),
     client.from("needs").select("need_id,name"),

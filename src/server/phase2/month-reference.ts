@@ -14,7 +14,7 @@ export type EconomicReferenceEntry = Readonly<{ operationId: string; date: strin
   purchaseEventId?: string; canonicalComponentKey?: string; need?: string | null; merchantId?: string | null;
   amountStatus?: "KNOWN" | "PARTIAL"; funding?: Readonly<Partial<Record<"BANK" | "SWILE" | "EDENRED", string>>>;
   nature?: string | null; importance?: string | null;
-  fundingComplete?: boolean; occurrenceCount?: number; bankPaymentObserved?: boolean }>;
+  fundingComplete?: boolean; occurrenceCount?: number; bankPaymentObserved?: boolean; bankConfirmedCash?: string }>;
 export type MobilityReferenceLeg = Readonly<{ date: string; origin: string; destination: string; fuelCost: string; id?: string }>;
 export type MonthReferenceEvidence = Readonly<{ startMonth: string; endMonth: string;
   closedMonths?: readonly string[];

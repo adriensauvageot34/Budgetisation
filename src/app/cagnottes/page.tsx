@@ -19,7 +19,7 @@ import { total } from "@/server/phase2/forecast-budget-presentation";
 import { readClosingGoal } from "@/server/phase2/read-month-goals";
 import { goalReading } from "@/server/phase2/month-goals";
 import { MonthGoalBadge } from "../mois-a-venir/month-goal-display";
-import { effectiveSavingsAllocations, savingsBudgetKinds, savingsEuros, savingsGoalProgress, savingsLivretUsed, savingsMoney, savingsPriorities, savingsProgressPercent, savingsProjects, savingsReconciledReservations, savingsStatuses, savingsTemplates, summarizeSavingsGoals,
+import { effectiveSavingsAllocations, recurringTravelContribution, savingsBudgetKinds, savingsEuros, savingsGoalProgress, savingsLivretUsed, savingsMoney, savingsPriorities, savingsProgressPercent, savingsProjects, savingsReconciledReservations, savingsStatuses, savingsTemplates, summarizeSavingsGoals,
   type SavingsGoal, type SavingsGoalAllocation, type SavingsStatus } from "@/domain/phase2/savings-goals";
 import { savingsDeadlineGap, savingsFundingDate, savingsFundingMonths } from "@/domain/phase2/savings-schedule";
 import { ARCHIVED_REALIZED_MONTHS, IMPORTED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
@@ -341,6 +341,7 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
   planned: Awaited<ReturnType<typeof readPlannedExpenses>>;
 }) {
   const progress = savingsGoalProgress(goal);
+  const recurring = recurringTravelContribution(goal, month, effectiveSavingsAllocations(goal));
   const target = goal.targetCents ?? 0;
   const percent = savingsProgressPercent(progress.funded, target);
   const payableMonths = savingsFundingMonths(goal, months);
@@ -375,6 +376,9 @@ function GoalCard({ goal, months, month, today, selected, reportId, proposal, de
         <span className={styles.percentChip}>{percent} % financés</span></>}
     </div>
     <FundingTrack budget={target} {...progress} label={`Financement · ${goal.label}`} />
+    {recurring && <p className={styles.footnote}>
+      {savingsMoney(recurring.target)} par mois · {savingsMoney(recurring.toReserve)} inclus dans les Prévisions de {monthLabel(month)}
+    </p>}
     <div className={styles.stateRow}>
       <span className={styles.purchaseState}><PurchaseIcon size={14} aria-hidden /> {purchaseStatus}</span>
       {progress.saved > 0 && <span className={styles.purchaseState} data-status="saved"><PiggyBank size={14} aria-hidden />
