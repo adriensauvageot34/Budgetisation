@@ -761,4 +761,28 @@ check(() => {
   assert.equal(unknownDetail.causalExpenses.data.status, "UNKNOWN");
   assert.equal(unknownDetail.associatedExpenses.visibility, "HIDDEN");
 });
+const { require: requirePhase2 } = await import("./lib/phase2-ts-loader.mjs");
+const { realizedBudgetReading } = requirePhase2("@/features/history-v2/realized-budget-reading");
+check(() => {
+  const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
+  const visible = data => ({ visibility: "VISIBLE", data });
+  const known = value => ({ status: "KNOWN", value });
+  const models = engine.buildSpendingAxes({ actual: money(180), components: [
+    { componentKey: "rent", amount: money(80), necessity: "CONSTRAINED", behavior: "FIXED", nonNegative: true },
+    { componentKey: "membership", amount: money(20), necessity: "OPTIONAL", behavior: "FIXED", nonNegative: true },
+    { componentKey: "fuel", amount: money(10), necessity: "CONSTRAINED", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "groceries", amount: money(40), necessity: "INDISPENSABLE", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "outing", amount: money(25), necessity: "OPTIONAL", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "unknown", amount: money(5), nonNegative: true },
+  ] });
+  const summary = { publicationMeta: meta, actualValue: visible(known(money(180))) };
+  const overview = { publicationMeta: meta, flows: { bankInflows: visible(known(money(250))) } };
+  const spending = { publicationMeta: meta, behavior: visible(models.behavior), matrix: visible(models.matrix) };
+  assert.deepEqual(realizedBudgetReading(summary, spending, overview).map(({ key, amount }) => [key, amount.value]), [
+    ["credits", "250"], ["fixed", "100"], ["constrained", "10"], ["essential", "40"], ["optional", "25"], ["other", "5"], ["total", "180"],
+  ]);
+  assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, overview)
+    .map(row => row.key), ["credits", "total"]);
+  assert.deepEqual(realizedBudgetReading(), []);
+});
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

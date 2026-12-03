@@ -25,9 +25,10 @@ import { MoneyMetric, formatMoney } from "./renderers";
 import { historyV2Href, overlayTargetKey, parseHistoryOverlaySearch } from "./route-state";
 import type { BalanceDailySeries, HistoryOverlayTarget, HistoryV2InitialState } from "./types";
 import { useHistoryPageState } from "./use-history-page-state";
+import type { RealizedBudgetPart } from "./realized-budget-reading";
 import styles from "./balance-dashboard.module.css";
 
-type PanelKind = "summary" | "categories" | "spending" | "life";
+type PanelKind = "budget" | "summary" | "categories" | "spending" | "life";
 type Placement = "distribution";
 const emptyLinks: ReadonlySet<string> = new Set();
 
@@ -81,7 +82,7 @@ function DetailSlot({ kind, target, placement }: {
   return (target ? isActive(target, placement) : root?.target.kind === kind) ? detail : null;
 }
 
-export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, categoryBySubcategory, dailySeries, includeFixed, forecastReview }: {
+export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, categoryBySubcategory, dailySeries, includeFixed, forecastReview, budgetReading }: {
   readonly month: YearMonth;
   readonly initialState: Extract<HistoryV2InitialState, { kind: "balance" }>;
   readonly initialDetail?: HistoryOverlayTarget;
@@ -90,6 +91,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   readonly dailySeries: Promise<BalanceDailySeries | null>;
   readonly includeFixed?: boolean;
   readonly forecastReview?: ReactNode;
+  readonly budgetReading: readonly RealizedBudgetPart[];
 }) {
   const state = useHistoryPageState(month, initialState);
   const { revision, changeLayout } = useLayoutMotion("balance-layout");
@@ -266,8 +268,12 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
       }}>
       <div className={styles.panelGrid}>
         <div ref={left} className={styles.column} data-side="left">
+          {budgetReading.length > 1 && <BalanceRegion kind="budget" headingId={id + "-budget-heading"} title="Budget réalisé" icon="overview">
+            <RealizedBudgetRows rows={budgetReading} />
+          </BalanceRegion>}
           <BalanceRegion kind="summary" headingId={id + "-summary-heading"} title="Dépenses du mois" icon="expenses">
             {summary ? <SummaryCard model={summary} dailySeries={dailySeries} overview={overview} onOpen={showDetail} includeFixed={includeFixed}
+              showTotal={budgetReading.length <= 1} showCredits={!budgetReading.some(row => row.key === "credits")}
               onPreview={date => prepare(date ? { kind: "journal", date: parseLocalDate(date) } : undefined)} />
               : <DataStatus failed={state.summary.status === "error"} />}
           </BalanceRegion>
@@ -314,11 +320,55 @@ function DataStatus({ failed }: { readonly failed: boolean }) {
     <p role="status" className={styles.note}>{failed ? "Données indisponibles pour ce mois." : "Chargement…"}</p>
   </BalanceAtom>;
 }
-function SummaryCard({ model, onOpen, dailySeries, overview, onPreview, includeFixed }: {
+const balanceBudgetLabels = {
+  credits: { label: "Crédits bancaires", icon: "expenses" },
+  fixed: { label: "Charges fixes", icon: "housing" },
+  constrained: { label: "Charges variables contraintes", icon: "car" },
+  essential: { label: "Quotidien indispensable", icon: "groceries" },
+  optional: { label: "Loisirs et achats facultatifs", icon: "activity" },
+  other: { label: "Autres dépenses", icon: "categories" },
+  total: { label: "Total dépensé", icon: "overview" },
+} satisfies Record<RealizedBudgetPart["key"], { label: string; icon: ClayIconName }>;
+
+function RealizedBudgetRows({ rows }: { readonly rows: readonly RealizedBudgetPart[] }) {
+  const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
+  const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
+  const id = useId();
+  return rows.map(({ key, amount, contributors, params }) => {
+    const { label, icon } = balanceBudgetLabels[key];
+    const open = !root && selected === key;
+    const trigger = <><ClayIcon name={icon} size={22} />
+      <span>{label}{params && <ChevronDown size={12} aria-hidden />}</span>
+      <MoneyMetric metric={amount} /></>;
+    const panelId = id + "-" + key;
+    return <BalanceAtom key={key} name={"realized-" + key} priority={key === "total" ? 114 : 98}
+      minimum={root ? 0 : 1}>
+      <div className={styles.budgetRealizedRow} data-realized-post={key} data-open={open || undefined}>
+        {params ? <button className={styles.budgetRealizedLine} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}
+          onClick={() => onLayout(() => {
+            if (root) reset();
+            setSelected(open ? undefined : key);
+          })}>{trigger}</button> : <div className={styles.budgetRealizedLine}>{trigger}</div>}
+        {open && params && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
+          {!!contributors?.length && <ul aria-label="Principaux postes">
+            {contributors.map(item => <li key={item.id}><span>{item.label}</span><strong>{formatMoney(item.amount)}</strong></li>)}
+          </ul>}
+          <button type="button" className={styles.textButton} onClick={() => {
+            setSelected(undefined);
+            onOpen({ target: { kind: "segment", params }, label });
+          }}>Voir le détail du poste <span aria-hidden>→</span></button>
+        </div>}
+      </div>
+    </BalanceAtom>;
+  });
+}
+function SummaryCard({ model, onOpen, dailySeries, overview, onPreview, includeFixed, showTotal, showCredits }: {
   readonly model: MonthBalanceSummaryReadModel;
   readonly onOpen: OpenDetail;
   readonly dailySeries: Promise<BalanceDailySeries | null>;
   readonly includeFixed?: boolean;
+  readonly showTotal: boolean;
+  readonly showCredits: boolean;
   readonly overview?: MonthQuickOverviewReadModel;
   readonly onPreview: (date?: string) => void;
 }) {
@@ -332,18 +382,18 @@ function SummaryCard({ model, onOpen, dailySeries, overview, onPreview, includeF
   const rank = metricValue(visibleValue(model.historicalRank));
   const minimum = metricValue(visibleValue(model.minimalValue));
   const flows = publicationMetasAreCoherent([model.publicationMeta, overview?.publicationMeta]) ? overview?.flows : undefined;
-  const bankInflows = visibleValue(flows?.bankInflows);
+  const bankInflows = showCredits ? visibleValue(flows?.bankInflows) : undefined;
   const bankOutflows = visibleValue(flows?.bankOutflows);
   return <>
-    <BalanceAtom name="total" priority={100} minimum={1}>
+    {(showTotal || delta !== undefined) && <BalanceAtom name="total" priority={100} minimum={showTotal ? 1 : 0}>
       <div className={styles.spentHeader}>
-        {actual ? <MoneyMetric metric={actual} className={styles.bigAmount} /> : <strong>Dépenses à confirmer</strong>}
+        {showTotal && (actual ? <MoneyMetric metric={actual} className={styles.bigAmount} /> : <strong>Dépenses à confirmer</strong>)}
         {delta !== undefined && <span className={styles.delta} data-direction={direction}>
           {direction === -1 ? <ArrowDownRight size={15} aria-hidden /> : direction === 1 ? <ArrowUpRight size={15} aria-hidden /> : null}
           {direction === 0 ? "Au niveau habituel" : `${formatMoney((Number(delta) < 0 ? delta.slice(1) : delta) as typeof delta)} ${direction === -1 ? "sous" : "au-dessus de"} l’habitude`}
         </span>}
       </div>
-    </BalanceAtom>
+    </BalanceAtom>}
     {(metricValue(actual) !== undefined || metricValue(typical) !== undefined) && <BalanceAtom name="habit" priority={81}>
       <SpendingComparison actual={metricValue(actual)} typical={metricValue(typical)} range={zone} />
     </BalanceAtom>}

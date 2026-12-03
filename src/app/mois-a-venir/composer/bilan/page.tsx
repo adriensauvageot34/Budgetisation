@@ -21,6 +21,7 @@ import { readForecastReview } from "@/server/phase2/forecast-review";
 import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { forecastFocusHref } from "../../forecast-links";
 import { day, forecastMoney } from "../../forecast-budget";
+import { realizedBudgetReading } from "@/features/history-v2/realized-budget-reading";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bilan du mois · Composer" };
@@ -46,6 +47,11 @@ export default async function ComposerBalancePage({
     readBankMonthBalance(context.household.householdId, month).catch(() => null),
   ]);
   const button = styles.reconstructionLink;
+  const budgetReading = realizedBudgetReading(
+    initialState.summary.status === "success" ? initialState.summary.response.data : undefined,
+    initialState.spendingNature.status === "success" ? initialState.spendingNature.response.data : undefined,
+    initialState.overview.status === "success" ? initialState.overview.response.data : undefined,
+  );
 
   return <>
     <AppToolbarContent className={styles.compactToolbar}>
@@ -61,7 +67,7 @@ export default async function ComposerBalancePage({
         <h1 className={button + " " + balanceStyles.balanceTitle} aria-current="page">Bilan du mois</h1>
       </nav>
     </AppToolbarContent>
-    <ComposerBalanceDashboard key={month} month={month} initialState={initialState}
+    <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading}
       subcategoryLabels={subcategories.labels} categoryBySubcategory={subcategories.categories}
       initialDetail={parseHistoryOverlaySearch(search)} dailySeries={dailySeries} includeFixed={search.charges === "toutes"}
       forecastReview={<details className={balanceStyles.forecastReview}>
