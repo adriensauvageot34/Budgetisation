@@ -7,7 +7,7 @@ import process from "node:process";
 import Module, { createRequire } from "node:module";
 import { gzipSync } from "node:zlib";
 import ts from "typescript";
-import { createClient } from "@supabase/supabase-js";
+import { createAnalyticsPublicationClient } from "./lib/analytics-publication-client.mjs";
 import { assertGlobalFoodAuthorityMonotonicity, readActiveGlobalFoodAuthority, selectGlobalFoodBackgroundVisibility } from "./lib/global-food-authority-monotonicity.mjs";
 
 const require = createRequire(import.meta.url);
@@ -54,32 +54,7 @@ if (stageOnly && (requestedBackgroundVisibility !== "PURCHASE_AWARE_PILOT" || !/
   || !/^[0-9a-f-]{36}$/u.test(expectedActivePublication ?? ""))) {
   throw new TypeError("C6_STAGE_ONLY_GUARDS_REQUIRED");
 }
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!url || !key) throw new TypeError("Server-only Supabase credentials required");
-// New sb_secret keys are API keys, not JWTs. The Data API accepts them in
-// apikey; stripping the SDK's Bearer header avoids JWT validation of the key.
-const usesSecretApiKey = key.startsWith("sb_secret_");
-const publicationFetch = async (input, init) => {
-  const request = new Request(input, init);
-  const headers = new Headers(request.headers);
-  if (usesSecretApiKey) headers.delete("Authorization");
-  const authenticatedRequest = new Request(request, { headers });
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const response = await fetch(authenticatedRequest.clone());
-    if (response.ok || attempt === 2) return response;
-    const body = await response.clone().text();
-    const clockSkew = response.status === 401 && body.includes("JWT issued at future");
-    const readTimeout = request.method === "GET" && body.includes('"57014"');
-    if (!clockSkew && !readTimeout) return response;
-    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-  }
-  throw new TypeError("SUPABASE_API_RETRY_EXHAUSTED");
-};
-const client = createClient(url, key, {
-  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  global: { fetch: publicationFetch },
-});
+const client = createAnalyticsPublicationClient();
 const { GLOBAL_V2_LIVE_PROJECT, createGlobalV2CandidateContext, prepareGlobalV2LiveCandidate } = require(path.resolve(root, "src/server/analytics/global-v2-production-orchestrator.ts"));
 const { serializeGlobalV2PublicationManifest } = require(path.resolve(root, "src/server/analytics/materialization/global-v2.ts"));
 const { canonicalSerializeQueryParams } = require(path.resolve(root, "src/query-api/request/cache-key.ts"));

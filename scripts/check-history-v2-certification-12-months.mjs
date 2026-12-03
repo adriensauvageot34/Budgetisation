@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import Big from "big.js";
 import ts from "typescript";
-import { createClient } from "@supabase/supabase-js";
+import { createAnalyticsPublicationClient } from "./lib/analytics-publication-client.mjs";
 
 import { createFixtureSupabaseClient, loadFixtureTables } from "./lib/fixture-supabase-client.mjs";
 import { assertCurrentMinimalCertification, currentMinimalEvidenceFile } from "./lib/history-v2-current-minimal-evidence.mjs";
@@ -163,9 +163,7 @@ function fixtureContext() {
     asOf: revision.updated_at,
   };
 }
-const liveClient = live ? createClient(process.env.SUPABASE_URL,
-  process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY,
-  { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } }) : null;
+const liveClient = live ? createAnalyticsPublicationClient() : null;
 const { createGlobalV2CandidateContext } = live
   ? require(path.join(repositoryRoot, "src/server/analytics/global-v2-production-orchestrator.ts")) : {};
 const runtimeContext = live

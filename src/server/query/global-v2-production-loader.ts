@@ -52,7 +52,8 @@ async function activeGeneration(input: { readonly client: SupabaseClient; readon
     .is("invalidated_at", null);
   if (countError !== null) throw countError;
   if (count !== manifest.requiredQueryKeys.length) throw new TypeError("GLOBAL_ACTIVE_MANIFEST_INCOMPLETE");
-  if (String(input.context.dataRevision) !== manifest.sourceRevision || Number(input.context.analyticsRevision) !== publicationMeta.revision) {
+  // Publishing a monthly balance advances the household revision independently of this active global publication.
+  if (String(input.context.dataRevision) !== manifest.sourceRevision || Number(input.context.analyticsRevision) < publicationMeta.revision) {
     throw new TypeError("GLOBAL_ACTIVE_GENERATION_REVISION_MISMATCH");
   }
   return {
