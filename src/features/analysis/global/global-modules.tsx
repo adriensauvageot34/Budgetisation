@@ -30,7 +30,7 @@ export function GlobalOverviewModule({ model }: { readonly model: AnalysisGlobal
   return (
     <div className={styles.metricGrid}>
       {counters.map(([label, metric]) => <Surface key={label} variant="outlined"><span className="eyebrow">{label}</span><MetricDisplay metric={metric} variant="hero" /></Surface>)}
-      <Surface variant="raised"><span className="eyebrow">Consommation économique nette</span><MetricDisplay metric={model.economicConsumptionNetAttributable.envelope} variant="hero" /></Surface>
+      <Surface variant="raised"><span className="eyebrow">Dépenses nettes sur la période</span><MetricDisplay metric={{ ...model.economicConsumptionNetAttributable.envelope, unit: "EUR" }} variant="hero" /></Surface>
     </div>
   );
 }

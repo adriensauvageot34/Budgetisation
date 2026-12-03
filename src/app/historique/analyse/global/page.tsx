@@ -1,13 +1,10 @@
 import { notFound, redirect } from "next/navigation";
 import { AnalysisGlobalPage } from "@/features/analysis";
-import type { AnalysisGlobalInitialReadModel } from "@/query-api";
-import { queryResourceKeys } from "@/query-api";
 import { parseRootNavigation, scopeForRoot, serializeRootNavigation } from "@/navigation";
 import type { HistoryRootContext } from "@/navigation";
 import { getBootstrapContext } from "@/server/bootstrap/context";
 import { isAllowedGlobalAsOf, resolveDefaultGlobalAsOf } from "@/server/bootstrap/global-as-of";
-import { executeAuthenticatedQuery } from "@/server/query/runtime";
-import { queryResultToState, withProductAuthentication } from "@/app/product-query";
+import { withProductAuthentication } from "@/app/product-query";
 import { DesktopFrame } from "@/ui/layout/desktop-frame";
 
 export const metadata = { title: "Analyse globale" };
@@ -59,18 +56,11 @@ export default async function AnalysisGlobalRoute({
   if (selectedPersonId && !context.persons.some(({ personId }) => personId === selectedPersonId)) notFound();
   const scope = scopeForRoot(canonicalRoute);
   if (scope === null || scope.time.kind !== "global") notFound();
-  const result = await withProductAuthentication(() => executeAuthenticatedQuery({
-    resource: queryResourceKeys.analysisGlobalInitial,
-    scope,
-    params: {},
-  }));
-
   return (
     <AnalysisGlobalPage
       route={canonicalRoute}
       scope={scope}
       persons={context.persons.map(({ personId, displayName }) => ({ id: personId, label: displayName }))}
-      initialState={queryResultToState<AnalysisGlobalInitialReadModel>(result)}
     />
   );
 }
