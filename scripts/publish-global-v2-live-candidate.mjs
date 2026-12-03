@@ -43,8 +43,8 @@ const stageOnly = args.has("--stage-only");
 const requestedBackgroundVisibility = args.get("--background-visibility") ?? "DEFAULT";
 const candidateSourceRevision = args.get("--candidate-source-revision");
 const expectedActivePublication = args.get("--expected-active-publication");
-const expectedFirstMonth = args.get("--expected-first-month");
-const expectedLastMonth = args.get("--expected-last-month");
+const expectedPeriod = args.get("--expected-period");
+const concise = args.has("--concise");
 if (!/^[0-9a-f]{40}$/u.test(implementationIdentity ?? "") || !/^\d{4}-\d{2}-\d{2}T/u.test(asOf ?? "") || !/^[0-9a-f-]{36}$/u.test(householdId ?? "")) {
   throw new TypeError("Usage: --household-id=<uuid> --implementation-sha=<40 hex> --as-of=<Instant> [--dry-run]");
 }
@@ -103,8 +103,9 @@ const actualSeries = candidate.snapshots
   .flatMap(({ payload }) => payload.series ?? [])
   .find(({ seriesId }) => seriesId === "economic:actual");
 const analyzedMonths = actualSeries?.points.map(({ unitKey }) => unitKey) ?? [];
-if (expectedFirstMonth !== undefined || expectedLastMonth !== undefined) {
+if (expectedPeriod !== undefined) {
   const { addMonths, parseYearMonth } = require(path.resolve(root, "src/core/time/index.ts"));
+  const [expectedFirstMonth, expectedLastMonth] = expectedPeriod.split(":");
   const first = parseYearMonth(expectedFirstMonth);
   const last = parseYearMonth(expectedLastMonth);
   const count = (Number(last.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(last.slice(5)) - Number(first.slice(5)) + 1;
@@ -177,7 +178,8 @@ const summary = {
     friendVisits: editorial.persons[1].socialLife.friendVisits.map((friend) => ({ label: friend.label, visitCount: friend.visitCount })),
   },
 };
-if (dryRun) { process.stdout.write(`${JSON.stringify({ ...summary, dryRun: true }, null, 2)}\n`); process.exit(0); }
+const report = concise ? { sourceRevision, baseRevision, period: summary.period, snapshotCount: summary.snapshotCount } : summary;
+if (dryRun) { process.stdout.write(`${JSON.stringify({ ...report, dryRun: true }, null, 2)}\n`); process.exit(0); }
 
 if (stageOnly) {
   const { data: active, error: activeError } = await client.from("analytics_publications")
@@ -256,4 +258,4 @@ assert.equal(Number(published?.[0]?.analytics_revision), baseRevision + 1);
 const { data: active, error: activeError } = await client.from("analytics_publications").select("publication_id,published_analytics_revision").eq("publication_id", publicationId).single();
 if (activeError) throw activeError;
 assert.equal(active?.published_analytics_revision, baseRevision + 1);
-process.stdout.write(`${JSON.stringify({ ...summary, published: true }, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify({ ...report, published: true }, null, 2)}\n`);
