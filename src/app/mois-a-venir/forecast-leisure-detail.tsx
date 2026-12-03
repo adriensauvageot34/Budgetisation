@@ -21,12 +21,12 @@ function priceRange(value: { low: string; high: string }) {
 
 export function ForecastLeisureTiles({ rows }: { rows: readonly ForecastLeisureDetail[] }) {
   if (!rows.length) return null;
-  return <section className={styles.module} aria-label="Repères par type de sortie ou d’achat">
+  return <section className={styles.module} data-adaptive-detail-layout aria-label="Repères par type de sortie ou d’achat">
     <header>
       <h3>Combien coûtent vos sorties et achats&nbsp;?</h3>
       <p>Les fourchettes couvrent la moitié centrale des montants observés. Le repère mensuel concerne les mois où cette dépense a été relevée.</p>
     </header>
-    <ul className={styles.tiles}>
+    <ul className={styles.tiles} aria-label="Fourchettes par type de dépense" tabIndex={0}>
       {rows.map(row => {
         const { label, icon } = visuals[row.type];
         return <li key={row.type} className={styles.tile} data-leisure-type={row.type}>

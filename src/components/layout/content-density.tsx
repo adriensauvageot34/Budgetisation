@@ -74,8 +74,9 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         for (const animation of animations.values()) animation.cancel();
         animations.clear();
         lastTops.clear();
-        for (const viewport of root.querySelectorAll("[data-detail-overflow]")) {
+        for (const viewport of root.querySelectorAll("[data-detail-overflow], [data-detail-layout]")) {
           viewport.removeAttribute("data-detail-overflow");
+          viewport.removeAttribute("data-detail-layout");
           viewport.removeAttribute("tabindex");
         }
         lastWidth = root.clientWidth;
@@ -94,8 +95,9 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       }
       animations.clear();
 
-      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow]")) {
+      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow], [data-detail-layout]")) {
         delete viewport.dataset.detailOverflow;
+        delete viewport.dataset.detailLayout;
         viewport.removeAttribute("tabindex");
       }
       const list = root.querySelector<HTMLElement>("[data-adaptive-list]");
@@ -124,6 +126,10 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const distributeSpareHeight = root.hasAttribute("data-adaptive-fill");
       if (distributeSpareHeight) root.style.setProperty("--adaptive-spare-growth", "0");
       for (const atom of atoms) setDensity(atom, atom.minimum);
+      if (detail?.querySelector("[data-adaptive-detail-layout]") && usedHeight() > limit + 1.25) {
+        detail.dataset.detailLayout = "compact";
+        if (usedHeight() > limit + 1.25) detail.dataset.detailLayout = "rail";
+      }
       const upgrades = atoms.flatMap(atom => Array.from({ length: maxDensity - atom.minimum }, (_, index) => {
         const level = atom.minimum + index + 1;
         // Showing an additional piece of information ranks ahead of enlarging
