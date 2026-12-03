@@ -17,6 +17,7 @@ export type EconomicReferenceEntry = Readonly<{ operationId: string; date: strin
   fundingComplete?: boolean; occurrenceCount?: number; bankPaymentObserved?: boolean }>;
 export type MobilityReferenceLeg = Readonly<{ date: string; origin: string; destination: string; fuelCost: string; id?: string }>;
 export type MonthReferenceEvidence = Readonly<{ startMonth: string; endMonth: string;
+  closedMonths?: readonly string[];
   economicEntries: readonly EconomicReferenceEntry[]; mobilityLegs: readonly MobilityReferenceLeg[];
   /** Read-only local history diagnostic. Never used as a forecast fuel estimate. */
   incompleteMobilityLegs?: readonly Omit<MobilityReferenceLeg, "fuelCost">[] }>;

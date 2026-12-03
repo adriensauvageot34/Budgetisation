@@ -137,7 +137,9 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
   const months: string[] = []; for (let cursor = start; cursor <= end; cursor = monthAt(cursor, 1)) months.push(cursor);
   const historical = evidence.history.economicEntries.filter(r => r.date.slice(0, 7) >= start && r.date.slice(0, 7) <= end && r.date < `${boundary}-01`);
   const historyMonths: string[] = [];
-  for (let cursor = evidence.history.startMonth; useMonthlyHistory && cursor <= end; cursor = monthAt(cursor, 1)) historyMonths.push(cursor);
+  for (let cursor = evidence.history.startMonth; useMonthlyHistory && cursor <= end; cursor = monthAt(cursor, 1)) {
+    if (evidence.history.closedMonths?.includes(cursor) ?? true) historyMonths.push(cursor);
+  }
   const budgetHistory = new Map<string, HistoricalMonthRange>();
   if (useMonthlyHistory) for (const key of monthlyHistoricalKeys) {
     const bankOnly = key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey;

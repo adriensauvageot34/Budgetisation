@@ -43,14 +43,21 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   const timezone = options.timezone ?? household?.data?.timezone ?? "Europe/Paris";
   const asOf = options.asOfDate ?? planningDate(timezone);
   const boundary = targetMonth < asOf.slice(0, 7) ? targetMonth : asOf.slice(0, 7);
-  const latest = await snapshotWork("Evidence_LatestDate", () => client.from("operations").select("date_bancaire").lt("date_bancaire", `${boundary}-01`)
-    .order("date_bancaire", { ascending: false }).limit(1).maybeSingle());
-  if (latest.error) throw latest.error;
+  const monthlyBudget = targetMonth >= MONTHLY_FORECAST_FIRST_TARGET;
+  const closed = monthlyBudget ? await snapshotWork("Evidence_ClosedFinancialMonths", () => client.from("analysis_periods").select("month")
+    .eq("household_id", householdId).eq("is_closed", true).eq("finance_status", "complete")
+    .gte("month", `${MONTHLY_FORECAST_HISTORY_START}-01`).lt("month", `${boundary}-01`).order("month")) : null;
+  if (closed?.error) throw closed.error;
+  const closedHistoryMonths = closed?.data?.map(row => row.month.slice(0, 7));
+  const latest = !closedHistoryMonths?.length ? await snapshotWork("Evidence_LatestDate", () => client.from("operations").select("date_bancaire")
+    .lt("date_bancaire", `${boundary}-01`).order("date_bancaire", { ascending: false }).limit(1).maybeSingle()) : null;
+  if (latest?.error) throw latest.error;
   const previous = new Date(`${boundary}-01T12:00:00Z`); previous.setUTCMonth(previous.getUTCMonth() - 1);
-  const endMonth = latest.data?.date_bancaire?.slice(0, 7) ?? (allowEmptyHistory ? previous.toISOString().slice(0, 7) : null);
+  const endMonth = closedHistoryMonths?.at(-1) ?? latest?.data?.date_bancaire?.slice(0, 7)
+    ?? (allowEmptyHistory ? previous.toISOString().slice(0, 7) : null);
   if (!endMonth) throw new TypeError("MONTH_PREDICTION_HISTORY_MISSING");
   const first = new Date(`${endMonth}-01T12:00:00Z`); first.setUTCMonth(first.getUTCMonth() - 11);
-  if (targetMonth >= MONTHLY_FORECAST_FIRST_TARGET && endMonth >= MONTHLY_FORECAST_HISTORY_START)
+  if (monthlyBudget && endMonth >= MONTHLY_FORECAST_HISTORY_START)
     first.setTime(Date.parse(`${MONTHLY_FORECAST_HISTORY_START}-01T12:00:00Z`));
   const startDate = first.toISOString().slice(0, 10);
   const end = new Date(`${targetMonth}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1);
@@ -207,6 +214,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   ]));
   const latestObservedBookingDate = operations.map(o => o.date_bancaire).sort().at(-1) ?? null;
   return { benefitWalletEvidence: { wallets: canonicalWallets, ledger, openingObservations }, timezone, asOfDate: asOf, manualBankBalanceObservation, history: { startMonth: startDate.slice(0, 7), endMonth,
+    ...(closedHistoryMonths ? { closedMonths: closedHistoryMonths } : {}),
     economicEntries: rows.filter(r => r.date.slice(0, 7) <= endMonth),
     incompleteMobilityLegs: legs.filter(l => l.estimated_fuel_cost === null && l.travel_date.slice(0, 7) <= endMonth).map(l => ({ id: l.mobility_leg_id, date: l.travel_date, origin: l.origin_source_label, destination: l.destination_source_label })), mobilityLegs: mobility.filter(l => l.date.slice(0, 7) <= endMonth) },
     currentEconomicEntries: rows.filter(r => r.date.startsWith(targetMonth)), currentMobilityLegs: mobility.filter(l => l.date.startsWith(targetMonth)),

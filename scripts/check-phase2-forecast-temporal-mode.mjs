@@ -75,7 +75,8 @@ await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
     actual("household-restaurants", "120.00", { date: `${m}-05`, subcategory: "Activité / loisir", nature: "Variable", importance: "Optionnelle" }),
   ]);
   const december = "2026-12", decemberReference = { ...reference, targetMonth: december };
-  const facts = { ...evidence, history: { ...evidence.history, startMonth: months[0], endMonth: months.at(-1), economicEntries: historical },
+  const facts = { ...evidence, history: { ...evidence.history, startMonth: months[0], endMonth: months.at(-1), closedMonths: months,
+    economicEntries: [...historical, actual("groceries", "1.00", { date: "2026-08-03" })] },
     currentEconomicEntries: [actual("groceries", "240.00", { date: "2026-12-01" })] };
   const groceriesCard = project("30.00", "groceries", { targetMonth: december, plannedDate: "2026-12-20" });
   const activityCard = { ...project("40.00", null, { targetMonth: december, plannedDate: "2026-12-21" }),
