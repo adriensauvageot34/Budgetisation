@@ -6,7 +6,7 @@ import { plannedLineGross } from "@/domain/phase2/planned-money";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import type { MonthEconomicPlan, MonthScenario } from "./month-scenario";
 import type { MonthReferencePlan } from "./month-reference";
-import { forecastHistorySlot, leisureForecastKeys, monthlyEssentialKey, MONTHLY_FORECAST_FIRST_TARGET } from "./forecast-monthly-history";
+import { forecastHistorySlot, isForecastFuelUsage, leisureForecastKeys, monthlyEssentialKey, monthlyFuelKey, MONTHLY_FORECAST_FIRST_TARGET } from "./forecast-monthly-history";
 
 export const essentialStageKeys = ["groceries", "tobacco-vape"] as const;
 export const forecastWorkKeys = {
@@ -142,7 +142,7 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   const adrien = grouped(forecastWorkKeys["work-adrien"]);
   const manon = grouped(forecastWorkKeys["work-manon"]);
   const leisure = grouped(leisureForecastKeys);
-  const vehicle = grouped(["manon-work-mobility"], true);
+  const vehicle = grouped(["manon-work-mobility", monthlyFuelKey], true);
   const projectOverage = (categories: NonNullable<typeof prediction>["essential"] = [], bound: keyof ForecastRange = "central") =>
     withCommitments ? total(...categories.map(row => difference(row.projectedMonth[bound], row.baselineProvision[bound])))! : "0.00";
   const remainder = difference(total(optional, projectOverage(prediction?.optional)), total(adrien.amount ?? "0.00", manon.amount ?? "0.00", leisure.amount ?? "0.00"));
@@ -159,7 +159,7 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
     ? categoryForecastEvidence(prediction.essential.filter(category => category.key === key), cards)
     : { estimated: essentialAmount(key) };
   const groupRanges: Partial<Record<ForecastStage, readonly string[]>> = {
-    groceries: ["groceries"], "tobacco-vape": ["tobacco-vape"], vehicle: ["manon-work-mobility"],
+    groceries: ["groceries"], "tobacco-vape": ["tobacco-vape"], vehicle: ["manon-work-mobility", monthlyFuelKey],
     "work-adrien": forecastWorkKeys["work-adrien"], "work-manon": forecastWorkKeys["work-manon"],
     essential: [monthlyEssentialKey], leisure: leisureForecastKeys,
   };
@@ -226,7 +226,8 @@ function forecastProjectCommitments(prediction: NonNullable<MonthEconomicPlan["n
   const matched = new Set(prediction.reconciliation.map(row => row.plannedExpenseId));
   const pending = total(...cards.filter(card => !card.context.repair && !card.observedMatch && (!card.id || !matched.has(card.id))
     && (card.status !== "PLANNED" || card.needsRealityConfirmation))
-    .flatMap(card => (card.costItems ?? []).filter(item => !assigned.has(forecastHistorySlot(item, card.context) ?? "")).map(plannedLineGross)))!;
+    .flatMap(card => (card.costItems ?? []).filter(item => !assigned.has(forecastHistorySlot(item, card.context) ?? "")
+      && !(assigned.has(monthlyFuelKey) && isForecastFuelUsage(item))).map(plannedLineGross)))!;
   const boundedPending = Big(pending).lt(amount) ? pending : amount;
   return { planned: difference(amount, boundedPending), pending: boundedPending };
 }

@@ -229,6 +229,49 @@ const forecastLayoutCss = fs.readFileSync(new URL("../src/app/mois-a-venir/forec
 assert.doesNotMatch(forecastLayoutCss, /data-detail-overflow/);
 assert.match(forecastLayoutCss, /\.detailBody\[data-detail-pages\]\s*\{[^}]*overflow:\s*auto hidden/u);
 const { presentBudgetJourney, forecastBudgetReading, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
+const fuelMonths = ["2026-08", "2026-09", "2026-11"];
+const fuelEntry = (date, amount) => ({ operationId: "fuel:" + date, date, amount, bankConfirmedCash: amount,
+  subcategory: "Carburant", nature: "Variable", importance: "Optionnelle", person: null, preciseType: null, merchant: null });
+const fuelFacts = { ...evidence, history: { ...evidence.history, endMonth: "2026-11", closedMonths: fuelMonths,
+  economicEntries: [...evidence.history.economicEntries, ...fuelMonths.map((month, i) => fuelEntry(month + "-12", String(80 + i * 40))),
+    fuelEntry("2026-10-12", "500.00"), fuelEntry("2026-12-01", "999.00")] },
+  currentEconomicEntries: [fuelEntry("2026-12-02", "60.00"), fuelEntry("2026-12-22", "999.00")] };
+const fuelReference = { ...forecast.referencePlan, targetMonth: "2026-12" };
+const fuelCard = { ...project("20.00", null, "2026-12-15"), targetMonth: "2026-12",
+  costItems: [{ ...item("20.00", "transport:fuel_usage", ["transport"]), baselineKey: null }] };
+const fuelPrediction = forecastRemainingMonth(fuelReference, fuelFacts, "2026-12-03", [fuelCard], {}, {}, "FULL_MONTH_SAFE");
+const fuel = fuelPrediction.essential.find(row => row.key === "fuel-purchases");
+assert.deepEqual(fuel.projectedMonth, { low: "100.00", central: "120.00", high: "140.00" });
+assert.deepEqual(fuel.remainingForecastBankCash, { low: "40.00", central: "60.00", high: "80.00" });
+assert.equal(fuel.bankConfirmed, "60.00");
+assert.equal(fuelPrediction.fuelUsageIncluded, "20.00");
+assert.equal(fuelPrediction.projectImpact.central, "0.00");
+assert.equal(fuelPrediction.essential.some(row => row.key === "manon-work-mobility"), false);
+assert.equal(fuelPrediction.optional.find(row => row.key === "other-leisure"), undefined, "Fuel is not an optional purchase");
+assert.equal(Number(fuelPrediction.fuelUse.commute.central) + Number(fuelPrediction.fuelUse.other.central), 120);
+assert(Number(fuelPrediction.fuelUse.commute.central) > 20, "Incomplete GPS history does not set the number of workdays");
+assert(Number(fuelPrediction.fuelUse.other.high) > Number(fuelPrediction.fuelUse.other.low));
+const nextFuel = forecastRemainingMonth({ ...fuelReference, targetMonth: "2027-01" }, fuelFacts, "2026-12-03", [], {}, {}, "FULL_MONTH_SAFE");
+assert.deepEqual(nextFuel.essential.find(row => row.key === "fuel-purchases").projectedMonth, fuel.projectedMonth);
+const withoutGps = forecastRemainingMonth(fuelReference, { ...fuelFacts, history: { ...fuelFacts.history, mobilityLegs: [] } },
+  "2026-12-03", [], {}, {}, "FULL_MONTH_SAFE");
+assert.equal(withoutGps.fuelUse.commute, null);
+assert.equal(withoutGps.fuelUse.other, null);
+assert.deepEqual(withoutGps.essential.find(row => row.key === "fuel-purchases").projectedMonth, fuel.projectedMonth);
+const fuelWorld = { ...live, meta: { ...live.meta, targetMonth: "2026-12" }, referencePlan: fuelReference, predictionEvidence: fuelFacts };
+let fuelScenario;
+try {
+  process.env.PHASE2_FORECAST_TEMPORAL_MODE = "FULL_MONTH_SAFE";
+  fuelScenario = deriveMonthScenario(fuelWorld, { ...inputs, fixedAmountOverrides: {}, confirmedObligations: [] }, null, "2026-12-03", [fuelCard]);
+} finally {
+  process.env.PHASE2_FORECAST_TEMPORAL_MODE = "AS_OF_TEMPORAL";
+}
+const fuelJourney = presentBudgetJourney(fuelScenario, fuelReference, [fuelCard]);
+assert.equal(fuelJourney.amounts.vehicle, "120.00");
+assert.deepEqual(fuelJourney.postRanges.vehicle, fuel.projectedMonth);
+const fuelMarkup = renderStory({ scenario: fuelScenario, reference: fuelReference, targetMonth: "2026-12", today: "2026-12-03",
+  initialFocus: { row: "vehicle" }, predictionEvidence: fuelFacts });
+assert.match(fuelMarkup, /Manon · Domicile–travail.*Autres trajets · part estimée.*Pleins et historique bancaire/su);
 const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts } = require("../src/server/phase2/month-goals.ts");
 const monthlyGoals = { version: "month-decision@v2", assumptions: {}, goal: "150.00",
   categoryTargets: { groceries: "420.00", leisure: "200.00" } };

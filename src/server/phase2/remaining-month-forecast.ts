@@ -10,8 +10,9 @@ import { forecastTemporalPolicy, type ForecastTemporalMode } from "./forecast-te
 import { makeAsOfContext, opportunityState, requiredForecastSources, safeToExpire, emptyCostRange, sumCostRanges,
   type AsOfContext, type EvidenceSource, type SourceCoverage, type ForecastOpportunity, type OpportunityState } from "./forecast-opportunities";
 import { economicObservations, reconcilePlannedObservations, type BankObservation, type PlannedObservationMatch } from "./planned-observation-reconciliation";
-import { cashFuelSubcategory, forecastHistorySlot, historicalMonthRange, isAdditionalLeisure, isOtherConstraint, monthlyEssentialKey, monthlyHistoricalKeys,
+import { cashFuelSubcategory, forecastHistorySlot, historicalMonthRange, isAdditionalLeisure, isForecastFuelUsage, isOtherConstraint, monthlyEssentialKey, monthlyFuelKey, monthlyHistoricalKeys,
   monthlyLeisureKey, MONTHLY_FORECAST_FIRST_TARGET, type HistoricalMonthRange } from "./forecast-monthly-history";
+import { forecastFuelUse, type ForecastFuelUse } from "./forecast-fuel-use";
 
 export type CostRange = Readonly<{ low: string; central: string; high: string }>;
 export type FundingRange = Readonly<{ low: string | null; central: string | null; high: string | null }>;
@@ -57,7 +58,8 @@ export type RemainingMonthPrediction = Readonly<{ essential: readonly RemainingC
   essentialRemaining: CostRange; optionalRemaining: CostRange; importedEssential: string; importedOptional: string;
   remainingDays: number; remainingWorkdays: number; observedThrough: string | null; latestObservedBookingDate: string | null;
   currentImportsMissing: boolean; trainingMonths: readonly string[]; limitationCodes: readonly string[];
-  fuelPurchaseHistory?: HistoricalMonthRange; monthlyHistoryPeriod?: { start: string; end: string } }>;
+  fuelPurchaseHistory?: HistoricalMonthRange; fuelUse?: ForecastFuelUse; fuelUsageIncluded?: string;
+  monthlyHistoryPeriod?: { start: string; end: string } }>;
 export type ForecastCalibration = Readonly<Partial<Record<string, { bias: string; absoluteError: string; count: number; horizon: string }>>>;
 const keys = ["low", "central", "high"] as const;
 const money = (n: Big | number | string) => new Big(n).round(2).toFixed(2);
@@ -73,6 +75,7 @@ export function remainingMonthDays(month: string, asOf: string) {
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
 const workday = (date: string) => ![0, 6].includes(weekday(date));
 export const matchesForecastCategory = (key: string, row: EconomicReferenceEntry): boolean => {
+  if (key === monthlyFuelKey) return row.subcategory === cashFuelSubcategory;
   const workMeal = row.need === "Repas du midi au travail" || row.preciseType === "Repas du midi au travail";
   if (key === "adrien-work-meals" || key === "manon-work-meals") return workMeal && row.person === (key === "adrien-work-meals" ? "Adrien" : "Manon");
   if (key === "adrien-work-coffee") return row.subcategory === "Café au travail" && (row.person === "Adrien" || row.person === null);
@@ -88,7 +91,8 @@ export const matchesForecastCategory = (key: string, row: EconomicReferenceEntry
 };
 const labels: Record<string, string> = { groceries: "Courses", "tobacco-vape": "Tabac & vape", "manon-work-mobility": "Trajets travail · Manon",
   "adrien-work-meals": "Repas travail · Adrien", "manon-work-meals": "Repas travail · Manon", "adrien-work-coffee": "Café travail · Adrien", "household-restaurants": "Restaurants et livraisons",
-  [monthlyLeisureKey]: "Activités et achats facultatifs", [monthlyEssentialKey]: "Autres charges variables nécessaires" };
+  [monthlyLeisureKey]: "Activités et achats facultatifs", [monthlyEssentialKey]: "Autres charges variables nécessaires",
+  [monthlyFuelKey]: "Pleins et achats de carburant" };
 const byDay = (rows: readonly EconomicReferenceEntry[]) => {
   const map = new Map<string, number>(); for (const row of rows) map.set(row.date, (map.get(row.date) ?? 0) + Number(row.amount)); return map;
 };
@@ -96,7 +100,7 @@ const fundingZero = (): FundingRange => emptyCostRange();
 /** Source-complete history can estimate funding. Missing eligible wallet history leaves Bank unknown. */
 function expectedFunding(key: string, remaining: CostRange, rows: readonly EconomicReferenceEntry[], months: readonly string[], evidence: MonthPredictionEvidence) {
   if (key === "manon-work-mobility") return { BANK: fundingZero(), SWILE: fundingZero(), EDENRED: fundingZero() };
-  if (key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey)
+  if (key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey || key === monthlyFuelKey)
     return { BANK: remaining, SWILE: fundingZero(), EDENRED: fundingZero() };
   if (new Big(remaining.high).eq(0)) return { BANK: fundingZero(), SWILE: fundingZero(), EDENRED: fundingZero() };
   // Dated personal meal funding is resolved once in benefit-wallet-funding.ts.
@@ -142,8 +146,11 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
   }
   const budgetHistory = new Map<string, HistoricalMonthRange>();
   if (useMonthlyHistory) for (const key of monthlyHistoricalKeys) {
-    const bankOnly = key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey;
-    const history = historicalMonthRange(evidence.history.economicEntries.filter(row => matchesForecastCategory(key, row)),
+    const bankOnly = key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey || key === monthlyFuelKey;
+    const entries = evidence.history.economicEntries.filter(row => matchesForecastCategory(key, row));
+    if (key === monthlyFuelKey && !entries.some(row => row.amountStatus !== "PARTIAL"
+      && historyMonths.includes(row.date.slice(0, 7)) && Number(row.amount) > 0)) continue;
+    const history = historicalMonthRange(entries,
       historyMonths, bankOnly ? evidence.completeMonthsBySource?.BANK : []);
     if (history) budgetHistory.set(key, history);
   }
@@ -174,12 +181,16 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     }
     return { habitual: [...habitual.values()], extra: extra.size, occupied };
   };
-  const supplemental = [monthlyEssentialKey, monthlyLeisureKey].flatMap<StatisticalComponent>(key => {
+  const supplemental = [monthlyEssentialKey, monthlyLeisureKey, monthlyFuelKey].flatMap<StatisticalComponent>(key => {
     const history = budgetHistory.get(key);
     return history ? [{ key, ...history, method: "MONTHLY_P25_MEDIAN_P75", observationCount: history.months.length,
       provenance: ["financial_economic_cost_canonical"], note: null }] : [];
   });
-  const categories = [...reference.necessary, ...reference.flexible, ...supplemental].map(part => {
+  const fuelPurchaseHistory = budgetHistory.get(monthlyFuelKey);
+  const cardFuelUsage = fuelPurchaseHistory ? activeExpenses.flatMap(expense => expense.costItems).filter(isForecastFuelUsage)
+    .reduce((sum, item) => sum.plus(plannedLineGross(item)), new Big(0)) : new Big(0);
+  const necessary = fuelPurchaseHistory ? reference.necessary.filter(part => part.key !== "manon-work-mobility") : reference.necessary;
+  const categories = [...necessary, ...reference.flexible, ...supplemental].map(part => {
     const key = part.key, optional = key === monthlyLeisureKey || reference.flexible.some(p => p.key === key), requiredSources = requiredForecastSources(key);
     const monthlyHistory = budgetHistory.get(key);
     const rows = historical.filter(r => matchesForecastCategory(key, r)), actualRows = current.filter(r => matchesForecastCategory(key, r));
@@ -231,7 +242,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
         ? { low: money(Math.min(Number(monthlyHistory.low), Number(monthlyHistory.mean))), central: monthlyHistory.mean,
           high: money(Math.max(Number(monthlyHistory.high), Number(monthlyHistory.mean))) }
         : monthlyHistory ?? (publishedFallback ? range(k => part[k] ?? 0) : prior!.remaining);
-      const unconsumed = range(k => positive(new Big(envelope[k]).minus(observed)));
+      const unconsumed = range(k => positive((key === monthlyFuelKey ? maximum(cardFuelUsage, envelope[k]) : new Big(envelope[k])).minus(observed)));
       // Bucket placement can move with the civil date; their sum cannot decay.
       const pendingWeight = draftOpportunities.filter(o => ["PENDING_OBSERVATION", "UNRESOLVED"].includes(o.state))
         .reduce((n, o) => n + Number(o.expectedEconomic.central), 0);
@@ -471,14 +482,16 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
           : method === "WORKDAYS" ? "Chaque journée distingue observation, projet, attente et possibilité future. La présence dépend du jour de semaine observé."
             : "Les sorties restantes dépendent du nombre de sessions, de leur position dans le mois et des projets déjà prévus." } satisfies RemainingCategory;
   });
-  const essential = categories.filter(c => c.key === monthlyEssentialKey || reference.necessary.some(p => p.key === c.key));
+  const essential = categories.filter(c => c.key === monthlyEssentialKey || c.key === monthlyFuelKey || necessary.some(p => p.key === c.key));
   const optional = categories.filter(c => c.key === monthlyLeisureKey || reference.flexible.some(p => p.key === c.key));
-  const absorbedByHabit = sumCostRanges(categories.map(c => c.absorbedByHabit));
+  // The trip cards carry usage, while the allowance already provides for the
+  // purchases. Only raise that allowance when the known usage exceeds it.
+  const absorbedByHabit = sumCostRanges([...categories.map(c => c.absorbedByHabit), range(() => cardFuelUsage)]);
   const gross = activeExpenses.reduce((n, e) => e.costItems.reduce((s, i) => s.plus(plannedLineGross(i)), n), new Big(0));
   const projectImpact = range(k => gross.minus(absorbedByHabit[k]));
   const essentialProvision = sumCostRanges(essential.map(c => c.baselineProvision)), optionalProvision = sumCostRanges(optional.map(c => c.baselineProvision));
-  const fuelPurchaseHistory = useMonthlyHistory ? historicalMonthRange(evidence.history.economicEntries.filter(row => row.subcategory === cashFuelSubcategory),
-    historyMonths, evidence.completeMonthsBySource?.BANK) : null;
+  const fuel = essential.find(category => category.key === monthlyFuelKey);
+  const fuelUse = fuel ? forecastFuelUse(evidence, allDays, asOf, fuel.projectedMonth) : undefined;
   return { essential, optional, modelVersion: policy.modelVersion, forecastTemporalMode: policy.mode, temporalMode: context.temporalMode, asOfContext: context,
     reconciliation: reconciliation.matches, trainingMonths: months, joint: { method: "CATEGORY_FALLBACK", comparableMonths: months.length,
       low: { essential: essentialProvision.low, optional: optionalProvision.low, impact: projectImpact.low },
@@ -487,7 +500,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     importedEssential: money(essential.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))), importedOptional: money(optional.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))),
     remainingDays: days.length, remainingWorkdays: working.length, observedThrough: evidence.latestObservedBookingDate ?? evidence.observedThrough,
     latestObservedBookingDate: evidence.latestObservedBookingDate ?? evidence.observedThrough,
-    ...(fuelPurchaseHistory ? { fuelPurchaseHistory } : {}),
+    ...(fuelPurchaseHistory ? { fuelPurchaseHistory, fuelUse, fuelUsageIncluded: money(cardFuelUsage) } : {}),
     ...(historyMonths.length ? { monthlyHistoryPeriod: { start: historyMonths[0]!, end: historyMonths.at(-1)! } } : {}),
     currentImportsMissing: context.temporalMode !== "FUTURE_MONTH" && categories.some(c => !c.coverage.sufficientForExpiration),
     limitationCodes: [...new Set([...(evidence.limitationCodes ?? []), ...categories.flatMap(c => c.limitationCodes)])].sort() };

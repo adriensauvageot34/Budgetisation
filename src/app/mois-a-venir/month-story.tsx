@@ -33,7 +33,7 @@ import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
 import { categoryForecastEvidence, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision, presentMinimumMonth } from "@/server/phase2/forecast-budget-presentation";
-import { leisureForecastKeys } from "@/server/phase2/forecast-monthly-history";
+import { leisureForecastKeys, monthlyFuelKey } from "@/server/phase2/forecast-monthly-history";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
 import Link from "next/link";
@@ -72,6 +72,11 @@ const noteLabels: Record<string, string> = {
   "adrien-work-coffee": "L’attribution à Adrien est déclarée.",
 };
 const approximate = (value: string | number | null) => value === null ? money(null) : "≈ " + money(value);
+function fuelRangeLabel(range: { low: string; central: string; high: string } | null) {
+  if (!range) return "À confirmer";
+  const center = forecastMoney(range.central);
+  return range.low === range.high ? center : `${center} · ${forecastMoney(range.low)} à ${forecastMoney(range.high)}`;
+}
 
 function statisticalRow(part: StatisticalComponent): ForecastRow {
   const hasBounds = part.low !== null && part.high !== null;
@@ -175,6 +180,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     }) : (optional ? reference?.flexible ?? [] : reference?.necessary ?? []).map(statisticalRow);
 
   const essentialRows = categories(false), optionalRows = categories(true);
+  const fuelUse = prediction?.fuelUse;
   const groceries = prediction?.essential.find(category => category.key === "groceries");
   const groceryRhythm = predictionEvidence && groceries
     ? readGroceryRhythm(predictionEvidence, targetMonth, today, !groceries.coverage.sufficientForExpiration) : null;
@@ -313,7 +319,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
     groceries: essentialRows.find(row => row.id === "groceries")?.note,
     "tobacco-vape": essentialRows.find(row => row.id === "tobacco-vape")?.note,
-    vehicle: "Trajets de Manon · carburant estimé",
+    vehicle: fuelUse ? "Carburant du mois" : "Trajets de Manon · historique des pleins insuffisant",
     "work-adrien": "Repas et cafés au travail",
     "work-manon": "Repas au travail",
     leisure: "Habitudes et cartes du mois",
@@ -348,13 +354,21 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       {!readOnly && controlledCategories.includes("groceries") && composerHref && <Link href={composerHref}>Modifier l’enveloppe de courses dans Édition</Link>}
     </>,
     "tobacco-vape": essentialDetail("tobacco-vape"),
-    vehicle: <>{essentialDetail("manon-work-mobility")}
-      {prediction?.fuelPurchaseHistory && <ForecastFacts rows={[
-        ["Pleins payés habituellement", `${forecastMoney(prediction.fuelPurchaseHistory.low)} à ${forecastMoney(prediction.fuelPurchaseHistory.high)} / mois`],
-      ]} />}
+    vehicle: <>
+      {fuelUse ? <>
+        <ForecastFacts rows={[
+          ["Manon · Domicile–travail", fuelRangeLabel(fuelUse.commute)],
+          ["Autres trajets · part estimée", fuelRangeLabel(fuelUse.other)],
+        ]} />
+        <p>{fuelUse.commute
+          ? `Le domicile–travail combine ${fuelUse.observedDays} jours suivis ce mois et ${fuelUse.assumedDays} jours prévus ou supposés sur site. L’estimation utilise ${fuelUse.sampleDays} jours avec un aller-retour GPS.`
+          : "Il manque des allers-retours GPS chiffrés pour répartir le carburant."}
+          {" "}La part des autres trajets est déduite de l’enveloppe des pleins. Un plein peut servir sur plusieurs mois.</p>
+        <ForecastBreakdown rows={[{ id: monthlyFuelKey, label: "Pleins et historique bancaire", detail: essentialDetail(monthlyFuelKey) }]} />
+      </> : essentialDetail("manon-work-mobility")}
       <ForecastBreakdown rows={cardRows.filter(row => plannedExpenses.some(card => card.id === row.id && card.context.repair))} useFocus />
       {modulating && <ForecastJump row="repair-trial">Tester un devis de réparation</ForecastJump>}</>,
-    essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
+    essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility", monthlyFuelKey].includes(row.id))} />,
     "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
     leisureRanges: leisureDetail.length > 0 ? <ForecastLeisureTiles rows={leisureDetail} /> : undefined,

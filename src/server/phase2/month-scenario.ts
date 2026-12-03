@@ -430,7 +430,8 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
   const highConsumption = afterSavings.minus(necessary.high!).minus(flexible.high!).minus(highImpact);
   const final = { lowConsumption: euros(lowConsumption), central: euros(central), highConsumption: euros(highConsumption) };
   const essentialCost = prediction?.essentialRemaining ?? necessary as CostRange, optionalCost = prediction?.optionalRemaining ?? flexible as CostRange;
-  const afterProjects = prediction ? afterSavings.minus(prediction.importedEssential).minus(prediction.importedOptional).minus(gross) : afterSavings.minus(centralImpact);
+  const afterProjects = prediction ? afterSavings.minus(prediction.importedEssential).minus(prediction.importedOptional)
+    .minus(gross).plus(prediction.fuelUsageIncluded ?? 0) : afterSavings.minus(centralImpact);
   const narrative: MonthNarrativeProjection = { prediction, remainderAfterProjects: euros(afterProjects), essentialCost, optionalCost,
     remainderAfterEssential: { lowConsumption: euros(afterProjects.minus(essentialCost.low)),
       central: euros(afterProjects.minus(essentialCost.central)), highConsumption: euros(afterProjects.minus(essentialCost.high)) },
