@@ -121,7 +121,7 @@ function moneyEnvelope(value: number | undefined): MetricEnvelope<Money, "EUR"> 
 }
 
 function M2MonetarySeries({ title, series, reference, showLegend = true, showSummary = true, highlightLastPoint = false }: { readonly title: string; readonly series: readonly GlobalDetailSeries[]; readonly reference?: GlobalDetailMetric; readonly showLegend?: boolean; readonly showSummary?: boolean; readonly highlightLastPoint?: boolean }) {
-  const comparable = series.slice(0, 3).filter((item) => item.points.length > 0 && item.points.length <= 12 && item.points.every((point) => point.typedMeasure?.kind === "MONEY"));
+  const comparable = series.slice(0, 3).filter((item) => item.points.length > 0 && item.points.every((point) => point.typedMeasure?.kind === "MONEY"));
   const periods = comparable[0]?.points.map(({ unitKey }) => unitKey) ?? [];
   const aligned = comparable.filter((item) => item.points.length === periods.length && item.points.every((point, index) => point.unitKey === periods[index]));
   if (aligned.length === 0) return null;
@@ -135,7 +135,6 @@ const lifeRatioFormatter = new Intl.NumberFormat("fr-FR", { style: "percent", ma
 const lifeMoneyFormatter = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const shortMonths = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."] as const;
 const longMonths = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"] as const;
-const annualReading = "Sur l’année, la tendance reste orientée à la baisse ; sur les trois derniers mois, nos dépenses repartent nettement à la hausse.";
 
 type EconomicValue = Pick<GlobalDetailMetric, "displayValue" | "typedMeasure" | "knowledgeState"> & Partial<Pick<GlobalDetailMetric, "phenomenonQuality">>;
 
@@ -255,15 +254,15 @@ function capitalize(value: string): string {
   return value.length === 0 ? value : `${value[0]!.toUpperCase()}${value.slice(1)}`;
 }
 
-function analysisPeriod(certifiedThrough: string): { readonly label: string; readonly targetLabel: string; readonly targetMonth: string } {
-  const target = monthParts(certifiedThrough);
-  if (target === undefined) return { label: certifiedThrough, targetLabel: certifiedThrough, targetMonth: certifiedThrough.slice(0, 7) };
-  const startDate = new Date(Date.UTC(target.year, target.month - 12, 1));
-  const startMonth = `${startDate.getUTCFullYear()}-${String(startDate.getUTCMonth() + 1).padStart(2, "0")}`;
-  const targetMonth = `${target.year}-${String(target.month).padStart(2, "0")}`;
+function analysisPeriod(certifiedThrough: string, months: readonly string[] = []) {
+  const targetMonth = certifiedThrough.slice(0, 7);
+  const targetLabel = capitalize(frenchMonth(targetMonth));
+  const firstMonth = months[0];
   return {
-    label: `${capitalize(frenchMonth(startMonth))} — ${frenchMonth(targetMonth)} · 12 mois analysés`,
-    targetLabel: capitalize(frenchMonth(targetMonth)),
+    label: firstMonth === undefined
+      ? `Jusqu’en ${frenchMonth(targetMonth)}`
+      : `${capitalize(frenchMonth(firstMonth))} — ${frenchMonth(targetMonth)} · ${months.length} mois analysés`,
+    targetLabel,
     targetMonth,
   };
 }
@@ -314,17 +313,17 @@ function EconomicChart({ evolution, overview, certifiedThrough, compact = false 
   const startYear = monthParts(data[0]!.period)?.year;
   const endYear = monthParts(data[data.length - 1]!.period)?.year;
   return <section className={`${styles.economicChart} ${compact ? styles.economicChartCompact : styles.economicChartExpanded}`} aria-labelledby={compact ? undefined : "economic-evolution-title"}>
-    {compact ? null : <header><div><h3 id="economic-evolution-title">Nos dépenses sur 12 mois</h3><span>€ / mois</span></div></header>}
+    {compact ? null : <header><div><h3 id="economic-evolution-title">Nos dépenses sur {data.length} mois</h3><span>€ / mois</span></div></header>}
     <div className={styles.chartLegend} aria-label="Légende du graphique"><span><i data-series="actual" />Dépenses réelles</span><span><i data-series="typical" />Niveau habituel</span></div>
-    <div className={styles.economicChartCanvas} role="img" aria-label="Dépenses réelles et niveau habituel sur douze mois">
+    <div className={styles.economicChartCanvas} role="img" aria-label="Dépenses réelles et niveau habituel par mois">
       <ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={compact ? { top: 14, right: 10, bottom: 0, left: 0 } : { top: 18, right: 18, bottom: 4, left: 4 }}>
         {compact ? null : <CartesianGrid vertical={false} stroke="var(--color-border)" strokeDasharray="3 5" />}
-        <XAxis dataKey="monthLabel" axisLine={false} tickLine={false} tick={compact ? false : { fill: "var(--color-muted)", fontSize: 11 }} interval={0} height={compact ? 8 : 34} />
+        <XAxis dataKey="period" tickFormatter={(value: string) => shortMonths[(monthParts(value)?.month ?? 1) - 1]} axisLine={false} tickLine={false} tick={compact ? false : { fill: "var(--color-muted)", fontSize: 11 }} interval={0} height={compact ? 8 : 34} />
         <YAxis hide={compact} axisLine={false} tickLine={false} tick={{ fill: "var(--color-muted)", fontSize: 11 }} tickCount={5} width={66} tickFormatter={(value: number) => `${integerFormatter.format(value)} €`} domain={["auto", "auto"]} />
         <Tooltip cursor={{ stroke: "var(--color-border)", strokeDasharray: "3 4" }} content={(props) => <EconomicChartTooltip active={props.active} payload={props.payload as readonly { readonly payload?: EconomicChartDatum }[]} overview={overview} targetMonth={period.targetMonth} />} />
         <Line dataKey="actual" name="Dépenses réelles" type="linear" connectNulls={false} stroke="var(--color-economic-actual)" strokeWidth={compact ? 2.5 : 3} dot={false} activeDot={{ r: compact ? 4 : 5 }} isAnimationActive={false} />
         <Line dataKey="typical" name="Niveau habituel" type="linear" connectNulls={false} stroke="var(--color-economic-typical)" strokeWidth={2} strokeDasharray="7 5" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-        {lastPoint === undefined || lastPoint.actual === null ? null : <ReferenceDot x={lastPoint.monthLabel} y={lastPoint.actual} r={compact ? 4 : 5} fill="white" stroke="var(--color-economic-actual)" strokeWidth={3} />}
+        {lastPoint === undefined || lastPoint.actual === null ? null : <ReferenceDot x={lastPoint.period} y={lastPoint.actual} r={compact ? 4 : 5} fill="white" stroke="var(--color-economic-actual)" strokeWidth={3} />}
       </LineChart></ResponsiveContainer>
     </div>
     {compact ? <div className={styles.chartEndpoints}><span>{capitalize(data[0]!.fullLabel)}</span><span>{capitalize(data[data.length - 1]!.fullLabel)}</span></div> : <div className={styles.chartYears} aria-hidden><span>{startYear}</span><span>{endYear}</span></div>}
@@ -337,9 +336,9 @@ function EconomicSummary({ model, certifiedThrough }: { readonly model: GlobalEx
   const minimal = economicMetric(model, "minimal-state");
   const minimalKnown = economicNumber(minimal) !== undefined;
   return <div className={styles.economicSummary}>
-    <section aria-labelledby="economic-summary-markers"><h3 id="economic-summary-markers">Nos repères mensuels</h3><div className={styles.markerEquation}><article><span>Notre mois habituel</span><EconomicMetricValue metric={economicMetric(model, "typical-state")} perMonth /></article>{minimalKnown ? <><span className={styles.equationSign} aria-hidden>−</span><article><span>Nos dépenses minimum <InfoTooltip text="Estimation annuelle calculée avec les données disponibles sur les 12 mois analysés." /></span><EconomicMetricValue metric={minimal} perMonth /></article><span className={styles.equationSign} aria-hidden>=</span><article><span>Notre marge</span><EconomicMetricValue metric={economicMetric(model, "typical-minimal-gap")} perMonth /></article></> : <article><span>Nos dépenses minimum</span><EconomicMetricValue metric={minimal} /></article>}</div></section>
+    <section aria-labelledby="economic-summary-markers"><h3 id="economic-summary-markers">Nos repères mensuels</h3><div className={styles.markerEquation}><article><span>Notre mois habituel</span><EconomicMetricValue metric={economicMetric(model, "typical-state")} perMonth /></article>{minimalKnown ? <><span className={styles.equationSign} aria-hidden>−</span><article><span>Nos dépenses minimum <InfoTooltip text="Estimation mensuelle calculée avec les données disponibles sur les mois financiers complets de la période." /></span><EconomicMetricValue metric={minimal} perMonth /></article><span className={styles.equationSign} aria-hidden>=</span><article><span>Notre marge</span><EconomicMetricValue metric={economicMetric(model, "typical-minimal-gap")} perMonth /></article></> : <article><span>Nos dépenses minimum</span><EconomicMetricValue metric={minimal} /></article>}</div></section>
     <section className={styles.summaryJuly} aria-labelledby="economic-summary-july"><div><h3 id="economic-summary-july">{period.targetLabel}</h3><strong>{formatMoney(economicNumber(economicMetric(model, "actual")))} dépensés</strong></div><div><p><strong>{formatMoney(economicNumber(economicMetric(model, "actual-reference-delta")), { signed: true })}</strong> par rapport à notre niveau habituel avant {targetMonthName}</p><p>Niveau habituel avant {targetMonthName} : <strong>{formatMoney(economicNumber(economicMetric(model, "typical-reference")), { perMonth: true })}</strong></p></div></section>
-    <section className={styles.summaryReading} aria-labelledby="economic-summary-reading"><h3 id="economic-summary-reading">Ce que raconte l’année</h3><p>{annualReading}</p><div><article><span>Tendance sur l’année</span><strong>↘ {formatTrend(economicNumber(economicMetric(model, "overview-trend-slope")))}</strong></article><article><span>Hausse récente</span><strong>{formatMoney(economicNumber(economicMetric(model, "overview-recent-delta")), { perMonth: true, signed: true })}</strong><small>3 derniers mois vs 3 précédents</small></article></div></section>
+    <section className={styles.summaryReading} aria-labelledby="economic-summary-reading"><h3 id="economic-summary-reading">Évolution des dépenses</h3><div><article><span>Tendance sur la période</span><strong>{formatTrend(economicNumber(economicMetric(model, "overview-trend-slope")))}</strong></article><article><span>Écart récent</span><strong>{formatMoney(economicNumber(economicMetric(model, "overview-recent-delta")), { perMonth: true, signed: true })}</strong><small>3 derniers mois vs 3 précédents</small></article></div></section>
   </div>;
 }
 
@@ -402,7 +401,7 @@ function EconomicRecurrenceDetail({ model }: { readonly model: GlobalExpandedRea
 
 function EconomicMethod({ model, certifiedThrough }: { readonly model: GlobalExpandedReadModel; readonly certifiedThrough: string }) {
   const period = analysisPeriod(certifiedThrough);
-  return <div className={styles.methodContent}><dl><div><dt>Période analysée</dt><dd>{period.label.replace("analysés", "complets")}</dd></div><div><dt>Notre mois habituel</dt><dd>Médiane de nos 12 mois analysés.</dd></div><div><dt>Nos dépenses minimum</dt><dd>Estimation annuelle calculée avec les données disponibles sur les 12 mois analysés.</dd></div><div><dt>Notre marge</dt><dd>Différence entre notre mois habituel et nos dépenses minimum.</dd></div><div><dt>Limite importante</dt><dd>Pour une partie des dépenses, la date exacte à laquelle elles se rapportent n’est pas disponible ; leur date bancaire est alors utilisée.</dd></div></dl><details><summary>Détails techniques <ChevronRight aria-hidden size={16} /></summary><HumanRows rows={model.rows} onDetail={() => undefined} /></details></div>;
+  return <div className={styles.methodContent}><dl><div><dt>Période analysée</dt><dd>{period.label}</dd></div><div><dt>Notre mois habituel</dt><dd>Médiane calculée sur les mois récents complets.</dd></div><div><dt>Nos dépenses minimum</dt><dd>Estimation mensuelle calculée avec les données disponibles sur les mois financiers complets de la période.</dd></div><div><dt>Notre marge</dt><dd>Différence entre notre mois habituel et nos dépenses minimum.</dd></div><div><dt>Limite importante</dt><dd>Pour une partie des dépenses, la date exacte à laquelle elles se rapportent n’est pas disponible ; leur date bancaire est alors utilisée.</dd></div></dl><details><summary>Détails techniques <ChevronRight aria-hidden size={16} /></summary><HumanRows rows={model.rows} onDetail={() => undefined} /></details></div>;
 }
 
 type OverlayTarget = {
@@ -1094,7 +1093,8 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const evolution = transportData(history.state);
   const categories = transportData(categoriesResult.state);
   const timeline = transportData(timelineResult.state);
-  const period = analysisPeriod(certifiedThrough);
+  const analyzedMonths = evolution?.series.find(({ seriesId }) => seriesId === "economic:actual")?.points.map(({ unitKey }) => unitKey);
+  const period = analysisPeriod(certifiedThrough, analyzedMonths);
 
   useEffect(() => () => timing.current?.cancel(), []);
 
@@ -1277,7 +1277,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
           <Atom name="monthly-history" priority={80} minimum={isFocusing ? 0 : 1}>
             {evolution === undefined ? history.state.status === "ERROR" ? <LocalError retry={history.retry} /> : <LoadingCard label="graphique des dépenses" compact /> :
               chartMonths.length === 0 ? <p className={atomic.note}>Évolution indisponible sur cette période.</p> :
-                <section className={atomic.history} aria-label="Dépenses réelles et niveau habituel sur douze mois">
+                <section className={atomic.history} aria-label="Dépenses réelles et niveau habituel par mois">
                   <div className={atomic.historyTitle}><h3>Dépenses par mois</h3><span><i />Niveau habituel · échelle en euros</span></div>
                   <div className={atomic.ruler} onPointerLeave={() => setPreviewMonth(undefined)}>{chartMonths.map((point) => {
                     const value = economicNumber(point);

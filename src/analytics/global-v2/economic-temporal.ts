@@ -26,7 +26,7 @@ export function buildGlobalM1Temporal(input: {
       };
     }),
   });
-  const eligible = points.filter((p) => p.eligible && p.complete).slice(-12);
+  const eligible = points.filter((p) => p.eligible && p.complete);
   const known = eligible.filter((p) => p.status === "KNOWN");
   // This is the coverage of certified monthly financial sources, not the
   // percentage of euros or person attribution. Missing producer coverage stays unknown.
@@ -55,6 +55,6 @@ export function buildGlobalM1Temporal(input: {
     materialityPolicy: globalMaterialityPolicies.HOUSEHOLD_TOTAL.ref,
   });
   const { candidateId: _id, effect: _effect, ...evidence } = candidate;
-  const result = buildGlobalTemporalAnalysis({ certifiedThroughMonth: input.certifiedThroughMonth, points, evidence, policyId: "HOUSEHOLD_TOTAL" });
+  const result = buildGlobalTemporalAnalysis({ certifiedThroughMonth: input.certifiedThroughMonth, points, evidence, policyId: "HOUSEHOLD_TOTAL", descriptiveMonthCount: points.length });
   return { ...result, stability: result.dispersion };
 }

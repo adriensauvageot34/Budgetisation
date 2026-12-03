@@ -38,7 +38,7 @@ export async function resolveGlobalFoodGroceryPurchaseAwarePilot(input: {
   readonly m2MonthlyComponents: readonly GlobalM2MonthlyComponent[];
   readonly subcategoryRows: readonly CanonicalRecord[];
 }) {
-  if (input.months.length !== 12) throw new TypeError("FOOD_PILOT_PERIOD_MONTH_COUNT");
+  if (input.months.length === 0) throw new TypeError("FOOD_PILOT_PERIOD_EMPTY");
   const first = input.months[0]!;
   const last = input.months.at(-1)!;
   const canonical = await input.repository.loadPurchaseAwareCanonical({

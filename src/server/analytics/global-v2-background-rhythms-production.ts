@@ -372,7 +372,7 @@ async function mobilityNarrative(input: {
 }
 
 export async function resolveGlobalBackgroundRhythmsProduction(input: BackgroundRhythmProjectionInput) {
-  if (input.months.length !== 12) throw new TypeError(`BACKGROUND_RHYTHMS_PERIOD_MONTH_COUNT:${input.months.length}`);
+  if (input.months.length === 0) throw new TypeError("BACKGROUND_RHYTHMS_PERIOD_EMPTY");
   const firstMonth = input.months[0]!;
   const lastMonth = input.months.at(-1)!;
   const mobilityRange = { start: parseLocalDate(`${firstMonth}-01`), endExclusive: parseLocalDate(`${addMonths(lastMonth, 1)}-01`) };

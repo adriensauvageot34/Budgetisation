@@ -343,6 +343,7 @@ function buildAxis(input: {
   readonly axis: "CATEGORY" | "NEED";
   readonly targetMonth: YearMonth;
   readonly referenceMonths: readonly YearMonth[];
+  readonly historyMonths: readonly YearMonth[];
   readonly components: readonly GlobalM2MonthlyComponent[];
   readonly actual: Money;
   readonly officialTypicalTotal: Money;
@@ -357,7 +358,7 @@ function buildAxis(input: {
   const targetComponents = input.components.filter(({ month }) => month === input.targetMonth);
   const axisCoverage = coverage(targetComponents, input.axis);
   const axisSupport = support(input.referenceMonths);
-  const historyMonths = [...input.referenceMonths, input.targetMonth];
+  const historyMonths = input.historyMonths;
   const authoritativeMonthSet = new Set(historyMonths);
   const annualTotal = sum(historyMonths.flatMap((month) => [...(grouped.get(month)?.values() ?? [])]));
   const groups = allKeys.map((key): GlobalM2Group => {
@@ -457,6 +458,7 @@ function materialityCandidates(categories: GlobalM2Axis, needs: GlobalM2Axis): r
 export function buildGlobalCategoryNeeds(input: {
   readonly targetMonth: YearMonth;
   readonly referenceMonths: readonly YearMonth[];
+  readonly historyMonths?: readonly YearMonth[];
   readonly components: readonly GlobalM2MonthlyComponent[];
   readonly actual: Money;
   readonly officialTypicalTotal: Money;
@@ -469,6 +471,10 @@ export function buildGlobalCategoryNeeds(input: {
   if (referenceMonths.includes(input.targetMonth) || referenceMonths.some((month) => month >= input.targetMonth)) {
     throw new TypeError("M2 exige des références strictement antérieures au mois cible.");
   }
+  const historyMonths = [...new Set(input.historyMonths ?? [...referenceMonths, input.targetMonth])].sort();
+  if (historyMonths.at(-1) !== input.targetMonth || referenceMonths.some((month) => !historyMonths.includes(month))) {
+    throw new TypeError("M2 exige une période analysée qui inclut les mois de référence et se termine au mois cible.");
+  }
   const componentIds = input.components.map(({ month, canonicalComponentKey }) => `${month}:${canonicalComponentKey}`);
   if (new Set(componentIds).size !== componentIds.length) throw new TypeError("M2 refuse une composante économique mensuelle dupliquée.");
   const components = [...input.components].map((component) => ({
@@ -479,6 +485,7 @@ export function buildGlobalCategoryNeeds(input: {
   const common = {
     targetMonth: input.targetMonth,
     referenceMonths,
+    historyMonths,
     components,
     actual: parseMoney(input.actual),
     officialTypicalTotal: parseMoney(input.officialTypicalTotal),

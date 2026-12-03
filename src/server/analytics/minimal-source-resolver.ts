@@ -307,7 +307,7 @@ export function resolveGlobalRetrospectiveMinimalPlanningSource(input: {
   readonly referenceMonths: readonly YearMonth[];
 }): MinimalPlanningResolution {
   const referenceMonths = [...new Set(input.referenceMonths)].sort();
-  if (referenceMonths.length !== 12) return missingResolution();
+  if (referenceMonths.length < 12) return missingResolution();
 
   const referenceSet = new Set(referenceMonths);
   const rules = parseRules(input.bundle.baselineRules);

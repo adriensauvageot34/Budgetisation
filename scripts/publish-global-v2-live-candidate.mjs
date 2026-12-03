@@ -43,6 +43,8 @@ const stageOnly = args.has("--stage-only");
 const requestedBackgroundVisibility = args.get("--background-visibility") ?? "DEFAULT";
 const candidateSourceRevision = args.get("--candidate-source-revision");
 const expectedActivePublication = args.get("--expected-active-publication");
+const expectedFirstMonth = args.get("--expected-first-month");
+const expectedLastMonth = args.get("--expected-last-month");
 if (!/^[0-9a-f]{40}$/u.test(implementationIdentity ?? "") || !/^\d{4}-\d{2}-\d{2}T/u.test(asOf ?? "") || !/^[0-9a-f-]{36}$/u.test(householdId ?? "")) {
   throw new TypeError("Usage: --household-id=<uuid> --implementation-sha=<40 hex> --as-of=<Instant> [--dry-run]");
 }
@@ -96,6 +98,22 @@ const publicationId = candidate.candidateId;
 const backgroundAnnual = candidate.snapshots.find(({ resource }) => resource === "analysis_global_background_rhythms");
 const backgroundDetails = candidate.snapshots.filter(({ resource }) => resource === "analysis_global_background_rhythm_month_detail");
 if (backgroundAnnual === undefined) throw new TypeError("GLOBAL_BACKGROUND_RHYTHMS_ANNUAL_MISSING");
+const actualSeries = candidate.snapshots
+  .filter(({ payload }) => payload.moduleKey === "ECONOMIC" && payload.sectionKey === "EVOLUTION")
+  .flatMap(({ payload }) => payload.series ?? [])
+  .find(({ seriesId }) => seriesId === "economic:actual");
+const analyzedMonths = actualSeries?.points.map(({ unitKey }) => unitKey) ?? [];
+if (expectedFirstMonth !== undefined || expectedLastMonth !== undefined) {
+  const { addMonths, parseYearMonth } = require(path.resolve(root, "src/core/time/index.ts"));
+  const first = parseYearMonth(expectedFirstMonth);
+  const last = parseYearMonth(expectedLastMonth);
+  const count = (Number(last.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(last.slice(5)) - Number(first.slice(5)) + 1;
+  if (count < 1 || analyzedMonths.length !== count
+    || analyzedMonths.some((month, index) => month !== addMonths(first, index))
+    || backgroundAnnual.payload.period.startMonth !== first || backgroundAnnual.payload.period.endMonth !== last) {
+    throw new TypeError("GLOBAL_PUBLICATION_ANALYSIS_PERIOD_MISMATCH");
+  }
+}
 assertGlobalFoodAuthorityMonotonicity(activeFood, sourceRevisionForCandidate, backgroundAnnual.payload.food.methodVersion);
 const serializedBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
 if (stageOnly) {
@@ -113,6 +131,7 @@ const june = backgroundAnnual.payload.carMobility.months.find(({ month }) => mon
 if (june === undefined) throw new TypeError("GLOBAL_BACKGROUND_RHYTHMS_JUNE_MISSING");
 const summary = {
   publicationId, sourceRevision, baseRevision, nextRevision: baseRevision + 1,
+  period: { firstMonth: analyzedMonths[0], lastMonth: analyzedMonths.at(-1), monthCount: analyzedMonths.length },
   artifactCount: candidate.artifacts.length, snapshotCount: candidate.snapshots.length,
   editorialBytes, manifestBytes,
   backgroundRhythms: {

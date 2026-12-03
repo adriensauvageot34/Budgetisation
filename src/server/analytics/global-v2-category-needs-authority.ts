@@ -92,7 +92,8 @@ export async function resolveGlobalM2HouseholdAuthority(input: {
   if (m1.state.actual.status !== "KNOWN" || m1.state.typicalReference.status !== "KNOWN") {
     throw new TypeError("M2 exige Actual et TypicalReference officiels connaissables.");
   }
-  const firstMonth = m1.state.typicalReferenceMonths[0];
+  const months = m1.history.points.map(({ month }) => month);
+  const firstMonth = months[0];
   if (firstMonth === undefined) throw new TypeError("M2 exige une fenêtre TypicalReference non vide.");
   const range = {
     start: parseLocalDate(`${firstMonth}-01`),
@@ -108,7 +109,6 @@ export async function resolveGlobalM2HouseholdAuthority(input: {
     String(classification.canonicalComponentKey),
     classification,
   ]));
-  const months = [...m1.state.typicalReferenceMonths, targetMonth];
   const components = months.flatMap((month) => projectGlobalM2Month({
     month,
     facts: bundle.economicFacts,
@@ -146,6 +146,7 @@ export async function resolveGlobalM2HouseholdAuthority(input: {
   }
   const result = buildGlobalCategoryNeeds({
     targetMonth,
+    historyMonths: months,
     referenceMonths: m1.state.typicalReferenceMonths,
     components,
     actual: m1.state.actual.value!,

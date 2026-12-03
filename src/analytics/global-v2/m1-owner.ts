@@ -659,7 +659,7 @@ export function buildGlobalM1OwnerV2(input: {
   readonly factsDigest: string;
   readonly classificationsDigest: string;
 }): GlobalM1OwnerOutputV2 {
-  const ordered = [...input.history].filter(({ month }) => month <= input.targetMonth).sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
+  const ordered = [...input.history].filter(({ month }) => month <= input.targetMonth).sort((a, b) => a.month.localeCompare(b.month));
   if (new Set(ordered.map(({ month }) => month)).size !== ordered.length) throw new TypeError("M1 refuse deux points pour un même mois.");
   const baseRefs = [...new Set(ordered.flatMap(({ dependencyRefs }) => dependencyRefs))].sort();
   const p = provenance({ nature: "HYBRID", sourceRefs: baseRefs, factRefs: baseRefs, upstreamMetricRefs: ["economic_consumption_net_attributable", "typical_month_cost", "minimal_month_cost"], dataRevision: input.dataRevision, analyticsRevision: input.analyticsRevision });

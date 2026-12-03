@@ -45,7 +45,7 @@ export function AnnualMonthInteractionLayer({
     }
   };
 
-  return <div className={styles.monthInteractionLayer} data-domain={domain}>
+  return <div className={styles.monthInteractionLayer} data-domain={domain} style={{ gridTemplateColumns: `repeat(${months.length}, minmax(0, 1fr))` }}>
     {months.map((month, index) => <button
       key={month}
       ref={(element) => { buttonRefs.current[index] = element; }}

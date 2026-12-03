@@ -7,7 +7,7 @@ import { buildGlobalTemporalDescriptive } from "./temporal-descriptive";
 import { buildGlobalTemporalChangeCandidates, type GlobalTemporalChangeInput } from "./temporal-change";
 
 /** Material drift and descriptive dispersion are different, separately qualified outputs. */
-export function buildGlobalTemporalAnalysis(input: GlobalTemporalChangeInput) {
+export function buildGlobalTemporalAnalysis(input: GlobalTemporalChangeInput & { readonly descriptiveMonthCount?: number }) {
   const descriptive = buildGlobalTemporalDescriptive(input);
   const changes = buildGlobalTemporalChangeCandidates(input);
   const engine = new GlobalMaterialityEngine();

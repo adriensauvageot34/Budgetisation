@@ -698,7 +698,7 @@ function economicProjection(output: GlobalV2OwnerOutput, presentationLabels: Glo
     overviewMetrics.push(qualifiedMetric(output, "structural-recurring-cost", "Coût récurrent structurel", structuralRecurringCost));
   }
 
-  const points = arrayOf(at(output.output, "history", "points")).slice(-12);
+  const points = arrayOf(at(output.output, "history", "points"));
   const historySeries = ([
     ["actual", "Dépenses réelles", "actual"],
     ["typical-state", "État habituel", "typicalState"],
