@@ -179,8 +179,9 @@ const repository = new CanonicalRepository(liveClient ?? createFixtureSupabaseCl
 const factResolver = new FactSourceResolver(repository);
 const { selectHistoryPublicationMonths, publishHistoryMonth } = live
   ? await import("./lib/publish-history-v2-month.mjs") : {};
-const targetMonths = selectedMonth !== undefined ? [selectedMonth] : live
-  ? await selectHistoryPublicationMonths(liveClient, runtimeContext, months) : months;
+const targetMonths = live && selectedMonth === undefined
+  ? await selectHistoryPublicationMonths(liveClient, runtimeContext, months)
+  : selectedMonth === undefined ? months : [selectedMonth];
 if (targetMonths.length === 0) {
   console.log("Les bilans des mois clôturés sont à jour.");
   process.exit(0);
