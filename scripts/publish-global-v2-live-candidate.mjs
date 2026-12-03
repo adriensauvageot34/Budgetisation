@@ -229,8 +229,21 @@ for (const [table, rows, keyColumn, batchSize] of [["analytics_artifacts", artif
   const stagedKeys = new Set((staged ?? []).map((row) => row[keyColumn]));
   const missingRows = rows.filter((row) => !stagedKeys.has(row[keyColumn]));
   for (let index = 0; index < missingRows.length; index += batchSize) {
-    const { error } = await client.from(table).insert(missingRows.slice(index, index + batchSize));
-    if (error) throw new TypeError(`GLOBAL_STAGE_${table}:${index}:${error.message}`);
+    let remaining = missingRows.slice(index, index + batchSize);
+    for (let attempt = 0; remaining.length > 0; attempt += 1) {
+      const { error, status } = await client.from(table).insert(remaining);
+      if (!error) break;
+      if (attempt === 3 || (status > 0 && status < 500 && error.code !== "57014")) {
+        throw new TypeError(`GLOBAL_STAGE_${table}:${index}:${error.code || status}`);
+      }
+      // A lost response can follow a committed batch. Retry only absent rows.
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      const { data: saved, error: savedError } = await client.from(table).select(keyColumn)
+        .eq("publication_id", publicationId).in(keyColumn, remaining.map(row => row[keyColumn]));
+      if (savedError) throw new TypeError(`GLOBAL_STAGE_CHECK_${table}:${index}:${savedError.code}`);
+      const savedKeys = new Set((saved ?? []).map(row => row[keyColumn]));
+      remaining = remaining.filter(row => !savedKeys.has(row[keyColumn]));
+    }
     if (index % 60 === 0 || index + batchSize >= missingRows.length) process.stderr.write(`GLOBAL_STAGE_PROGRESS ${table} ${Math.min(index + batchSize, missingRows.length)}/${missingRows.length}\n`);
   }
 }
