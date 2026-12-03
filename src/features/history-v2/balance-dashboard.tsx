@@ -1,23 +1,24 @@
 "use client";
 
 import { createContext, Suspense, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import Link from "next/link";
 import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, Landmark, X } from "lucide-react";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { replaceViewSearch } from "@/components/layout/view-search";
 import { startDetailTiming } from "@/components/layout/detail-timing";
-import { focusCategoryRankingRow, useCategoryRankingScroll } from "@/components/layout/category-ranking";
+import { focusCategoryRankingRow } from "@/components/layout/category-ranking";
 import { prepareHistoryDetail } from "@/components/runtime/query-client";
-import { parseLocalDate, type LocalDate } from "@/core/time";
+import { addDays, addMonths, parseLocalDate, type LocalDate } from "@/core/time";
 import { queryResourceKeys } from "@/query-api";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import type { YearMonth } from "@/core/time";
-import type { MetricValue } from "@/core/history-v2";
 import type { Money } from "@/core/money";
-import type { HistorySpendingSegmentDetailParams, MonthBalanceSummaryReadModel, MonthCategoriesReadModel, MonthLifeMoneyReadModel, MonthQuickOverviewReadModel, MonthSpendingNatureReadModel } from "@/query-api";
+import { savingsMoney } from "@/domain/phase2/savings-goals";
+import type { MonthBalanceSummaryReadModel, MonthCategoriesReadModel, MonthLifeMoneyReadModel, MonthSpendingNatureReadModel } from "@/query-api";
 import { BalanceDetail, type BalanceTarget, type DetailSelection, type OpenDetail } from "./balance-dashboard-details";
-import { AmountBar, AmountBars, BalanceCollections, BalancePurchaseReturn, DetailRows, chartMaximum, formatDelta, metricValue, moneyAmount, stateValue, visibleValue } from "./balance-dashboard-widgets";
+import { AmountBar, AmountBars, BalanceCollections, BalancePurchaseReturn, DetailRows, PagedRows, chartMaximum, formatDelta, metricValue, moneyAmount, stateValue, visibleValue } from "./balance-dashboard-widgets";
 import { DailySpendingTrend, MonthTimeline, SpendingComparison, categoryColors } from "./balance-dashboard-charts";
-import { formatCount, formatFrenchDateRange, formatHistoricalRank, spendingPresentationLabel } from "./presentation";
+import { formatCount, formatFrenchDate, formatFrenchDateRange, formatHistoricalRank, spendingPresentationLabel } from "./presentation";
 import { useAdaptiveColumn } from "@/components/layout/content-density";
 import { BalanceAtom, BalanceLayout } from "./balance-density";
 import { publicationMetasAreCoherent } from "./publication-coherence";
@@ -28,8 +29,10 @@ import { useHistoryPageState } from "./use-history-page-state";
 import type { RealizedBudgetPart, RealizedBudgetReading } from "./realized-budget-reading";
 import styles from "./balance-dashboard.module.css";
 
-type PanelKind = "budget" | "summary" | "categories" | "spending" | "life";
-type Placement = "distribution";
+type PanelKind = "budget" | "account" | "summary" | "categories" | "life" | "review";
+type Explorer = Extract<PanelKind, "summary" | "categories" | "life" | "review">;
+type Placement = "distribution" | "budget";
+type SavedAllocation = { id: string; label: string; cents: number };
 const emptyLinks: ReadonlySet<string> = new Set();
 
 const linkedDetailLabels: Record<HistoryOverlayTarget["kind"], string> = {
@@ -48,12 +51,13 @@ function detailKey(target: BalanceTarget) {
 
 function panelFor(selection?: DetailSelection): PanelKind | undefined {
   if (selection?.placement === "distribution") return "categories";
+  if (selection?.placement === "budget") return "budget";
   switch (selection?.target.kind) {
-    case "bridge":
+    case "bridge": return "account";
     case "journal":
     case "minimal": return "summary";
     case "category": return "categories";
-    case "segment": return "spending";
+    case "segment": return "categories";
     case undefined: return undefined;
     default: return "life";
   }
@@ -69,8 +73,7 @@ const BalanceInteraction = createContext<{
   readonly reset: () => void;
   readonly detail: ReactNode;
   readonly linkedMoments: ReadonlySet<string>;
-  readonly contributors: ReadonlySet<string>;
-}>({ revision: 0, isActive: () => false, onOpen: () => {}, onLayout: update => update(), prepare: () => {}, reset: () => {}, detail: null, linkedMoments: emptyLinks, contributors: emptyLinks });
+}>({ revision: 0, isActive: () => false, onOpen: () => {}, onLayout: update => update(), prepare: () => {}, reset: () => {}, detail: null, linkedMoments: emptyLinks });
 
 function DetailSlot({ kind, target, placement }: {
   readonly kind?: BalanceTarget["kind"];
@@ -82,21 +85,23 @@ function DetailSlot({ kind, target, placement }: {
   return (target ? isActive(target, placement) : root?.target.kind === kind) ? detail : null;
 }
 
-export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, categoryBySubcategory, dailySeries, includeFixed, forecastReview, budgetReading }: {
+export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, dailySeries, includeFixed, forecastReview, budgetReading, savings = [] }: {
   readonly month: YearMonth;
   readonly initialState: Extract<HistoryV2InitialState, { kind: "balance" }>;
   readonly initialDetail?: HistoryOverlayTarget;
   readonly subcategoryLabels: Readonly<Record<string, string>>;
-  readonly categoryBySubcategory: Readonly<Record<string, string>>;
   readonly dailySeries: Promise<BalanceDailySeries | null>;
   readonly includeFixed?: boolean;
   readonly forecastReview?: ReactNode;
   readonly budgetReading: RealizedBudgetReading;
+  readonly savings?: readonly SavedAllocation[];
 }) {
   const state = useHistoryPageState(month, initialState);
   const { revision, changeLayout } = useLayoutMotion("balance-layout");
-  const left = useAdaptiveColumn(revision, ".inline-balance-data", "balance-layout");
-  const right = useAdaptiveColumn(revision, ".inline-balance-data", "balance-layout");
+  const left = useAdaptiveColumn(revision, "[data-fit-detail], .inline-balance-data", "balance-layout", undefined, "pages");
+  const right = useAdaptiveColumn(revision, ".inline-balance-data", "balance-layout", undefined, "pages");
+  const [explorer, setExplorer] = useState<Explorer>();
+  const [narrowView, setNarrowView] = useState<"budget" | "explanations">(initialDetail ? "explanations" : "budget");
   const [stack, setStack] = useState<readonly DetailSelection[]>(() =>
     initialDetail ? [{ target: initialDetail, label: linkedDetailLabels[initialDetail.kind] }] : []);
   const id = useId();
@@ -111,14 +116,12 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   const timing = useRef<ReturnType<typeof startDetailTiming>>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout>>(null);
   const [journalLinks, setJournalLinks] = useState<{ date: LocalDate; momentIds: ReadonlySet<string> }>();
-  const [segmentLinks, setSegmentLinks] = useState<{ key: string; categoryIds: ReadonlySet<string> }>();
   const root = stack[0];
   const current = stack.at(-1);
   const origin = panelFor(root);
+  const activeExplorer = origin === "summary" || origin === "categories" || origin === "life" ? origin : explorer;
   const linkedMoments = root?.target.kind === "journal" && root.target.date === journalLinks?.date ? journalLinks.momentIds : emptyLinks;
-  const contributors = root?.anchor === "margin" && segmentLinks?.key === detailKey(root.target) ? segmentLinks.categoryIds : emptyLinks;
   const onJournalLinks = useCallback((date: LocalDate, momentIds: readonly string[]) => setJournalLinks({ date, momentIds: new Set(momentIds) }), []);
-  const onContributors = useCallback((key: string, categoryIds: readonly string[]) => setSegmentLinks({ key, categoryIds: new Set(categoryIds) }), []);
   const onDetailReady = useCallback(() => {
     timing.current?.visible("content");
     requestAnimationFrame(() => {
@@ -179,7 +182,6 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   if (state.kind !== "balance") return null;
 
   const summary = stateValue(state.summary);
-  const overview = stateValue(state.overview);
   const categories = stateValue(state.categories);
   const spending = stateValue(state.spendingNature);
   const life = stateValue(state.lifeMoney);
@@ -226,7 +228,19 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
     replaceViewSearch({ achat: undefined });
     returnPurchase.current = undefined;
     returnNested.current = undefined;
-    changeLayout(() => setStack([selection]));
+    changeLayout(() => {
+      const panel = panelFor(selection);
+      if (panel === "summary" || panel === "categories" || panel === "life") setExplorer(panel);
+      setNarrowView(panel === "budget" ? "budget" : "explanations");
+      setStack([selection]);
+    });
+  }
+
+  function toggleExplorer(panel: Explorer) {
+    changeLayout(() => {
+      if (root && origin !== "budget") reset();
+      setExplorer(activeExplorer === panel ? undefined : panel);
+    });
   }
 
   function prepare(target?: BalanceTarget) {
@@ -249,8 +263,8 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
       <h3 id={detailId + "-title"} ref={detailTitle} tabIndex={-1}>{current.label}</h3>
       <button type="button" aria-label="Fermer le détail" className={styles.close} onClick={closeDetail}><X aria-hidden size={17} /></button>
     </div>
-    <BalanceDetail key={detailKey(current.target)} selection={current} month={month} subcategoryLabels={subcategoryLabels} categoryBySubcategory={categoryBySubcategory} onReady={onDetailReady}
-      onJournalLinks={onJournalLinks} onContributors={onContributors} contributorKey={detailKey(current.target)}
+    <BalanceDetail key={detailKey(current.target)} selection={current} month={month} bankReading={budgetReading}
+      subcategoryLabels={subcategoryLabels} onReady={onDetailReady} onJournalLinks={onJournalLinks}
       onOpen={selection => {
         timing.current?.cancel();
         timing.current = startDetailTiming("bilan");
@@ -258,59 +272,76 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
       }} />
   </section>;
 
-  return <BalanceLayout.Provider value={changeLayout}><BalanceInteraction.Provider value={{ root, revision, isActive, onOpen: showDetail, onLayout: changeLayout, prepare, reset, detail, linkedMoments, contributors }}>
+  return <BalanceLayout.Provider value={changeLayout}><BalanceInteraction.Provider value={{ root, revision, isActive, onOpen: showDetail, onLayout: changeLayout, prepare, reset, detail, linkedMoments }}>
     <BalancePurchaseReturn.Provider value={rememberPurchase}>
-    <div ref={dashboard} className={styles.dashboard} data-month-balance data-focus={origin}
+    <div ref={dashboard} className={styles.dashboard} data-month-balance data-focus={origin} data-narrow-view={narrowView}
       onKeyDown={event => {
         if (event.key !== "Escape" || !current) return;
         event.preventDefault();
         previousDetail();
       }}>
+      <MonthResult month={month} reading={budgetReading} canReviewAccount={!!summary} />
+      <div className={styles.narrowViews} role="group" aria-label="Lecture du bilan">
+        <button type="button" aria-pressed={narrowView === "budget"} onClick={() => changeLayout(() => setNarrowView("budget"))}>Budget réalisé</button>
+        <button type="button" aria-pressed={narrowView === "explanations"} onClick={() => changeLayout(() => setNarrowView("explanations"))}>Comprendre le mois</button>
+      </div>
       <div className={styles.panelGrid}>
         <div ref={left} className={styles.column} data-side="left">
-          {budgetReading.rows.length > 1 && <BalanceRegion kind="budget" headingId={id + "-budget-heading"} title="Budget réalisé" icon="overview">
-            <RealizedBudgetRows reading={budgetReading} />
-          </BalanceRegion>}
-          <BalanceRegion kind="summary" headingId={id + "-summary-heading"} title="Dépenses du mois" icon="expenses">
-            {summary ? <SummaryCard model={summary} dailySeries={dailySeries} overview={overview} onOpen={showDetail} includeFixed={includeFixed}
-              showTotal={budgetReading.rows.length <= 1} showCredits={!budgetReading.rows.some(row => row.key === "credits")}
-              onPreview={date => prepare(date ? { kind: "journal", date: parseLocalDate(date) } : undefined)} />
-              : <DataStatus failed={state.summary.status === "error"} />}
-          </BalanceRegion>
-          <BalanceRegion kind="spending" headingId={id + "-spending-heading"} title="Marges du mois" icon="overview">
-            {spending ? <MarginCard model={spending} /> : <DataStatus failed={state.spendingNature.status === "error"} />}
-            {forecastReview && <BalanceAtom name="forecast-review" priority={100} minimum={1}>{forecastReview}</BalanceAtom>}
+          <BalanceRegion kind="budget" headingId={id + "-budget-heading"} title="Budget réalisé" icon="overview">
+            {budgetReading.rows.length ? <RealizedBudgetRows reading={budgetReading} savings={savings} />
+              : <BalanceAtom name="budget-status" priority={100} minimum={1}><p className={styles.note}>Détail des dépenses indisponible pour ce mois.</p></BalanceAtom>}
           </BalanceRegion>
         </div>
         <div ref={right} className={styles.column} data-side="right">
-          <BalanceRegion kind="categories" headingId={id + "-categories-heading"} title="Répartition des dépenses" icon="categories">
-            <CategoryCard model={categories} spending={spending} failed={state.categories.status === "error"} />
+          <BalanceRegion kind="account" headingId={id + "-account-heading"} title="À comprendre ce mois-ci" icon="expenses">
+            <MonthExplanation reading={budgetReading} canReviewAccount={!!summary} />
           </BalanceRegion>
-          <BalanceRegion kind="life" headingId={id + "-life-heading"} title="Vie et argent" icon="events">
+          <BalanceRegion kind="categories" headingId={id + "-categories-heading"} title="Répartition et écarts à l’habitude" icon="categories"
+            expanded={activeExplorer === "categories"} onToggle={() => toggleExplorer("categories")}>
+            {root?.target.kind === "segment" && !root.placement && <BalanceAtom name="linked-segment" priority={115} minimum={1}><DetailSlot kind="segment" /></BalanceAtom>}
+            <CategoryCard model={categories} spending={spending} failed={state.categories.status === "error"} uncertain={budgetReading.uncategorizedShare !== undefined} />
+          </BalanceRegion>
+          <BalanceRegion kind="summary" headingId={id + "-summary-heading"} title="Dépenses par jour" icon="overview"
+            expanded={activeExplorer === "summary"} onToggle={() => toggleExplorer("summary")}>
+            {summary ? <SummaryCard model={summary} dailySeries={dailySeries} onOpen={showDetail} includeFixed={includeFixed}
+              onPreview={date => prepare(date ? { kind: "journal", date: parseLocalDate(date) } : undefined)} />
+              : <DataStatus failed={state.summary.status === "error"} />}
+          </BalanceRegion>
+          <BalanceRegion kind="life" headingId={id + "-life-heading"} title="Moments du mois" icon="events"
+            expanded={activeExplorer === "life"} onToggle={() => toggleExplorer("life")}>
             {life ? <LifeCard model={life} month={month} /> : <DataStatus failed={state.lifeMoney.status === "error"} />}
           </BalanceRegion>
+          {forecastReview && <BalanceRegion kind="review" headingId={id + "-review-heading"} title="Prévu et réel" icon="overview"
+            expanded={activeExplorer === "review"} onToggle={() => toggleExplorer("review")}>
+            <BalanceAtom name="forecast-review" priority={100} minimum={1}>{forecastReview}</BalanceAtom>
+          </BalanceRegion>}
         </div>
       </div>
     </div>
   </BalancePurchaseReturn.Provider></BalanceInteraction.Provider></BalanceLayout.Provider>;
 }
 
-function BalanceRegion({ kind, title, icon, headingId, children }: {
+function BalanceRegion({ kind, title, icon, headingId, expanded, onToggle, children }: {
   readonly kind: PanelKind;
   readonly title: string;
   readonly icon: ClayIconName;
   readonly headingId: string;
+  readonly expanded?: boolean;
+  readonly onToggle?: () => void;
   readonly children: ReactNode;
 }) {
   const { root } = useContext(BalanceInteraction);
-  return <section className={styles.panel} data-panel={kind} data-adaptive-region data-adaptive-active={panelFor(root) === kind || undefined} aria-labelledby={headingId}>
+  return <section className={styles.panel} data-panel={kind} data-adaptive-region
+    data-adaptive-active={panelFor(root) === kind || expanded || undefined} aria-labelledby={headingId}>
     <div className={styles.panelBody} data-adaptive-flow>
       <BalanceAtom name="heading" priority={120} minimum={1}>
         <h2 id={headingId} className={styles.headingRow} tabIndex={-1}>
-          <ClayIcon name={icon} size={34} className={styles.clayHeading} /><span>{title}</span>
+          {onToggle ? <button type="button" className={styles.explorerButton} aria-expanded={expanded} onClick={onToggle}>
+            <ClayIcon name={icon} size={25} className={styles.clayHeading} /><span>{title}</span><ChevronDown size={14} aria-hidden />
+          </button> : <><ClayIcon name={icon} size={34} className={styles.clayHeading} /><span>{title}</span></>}
         </h2>
       </BalanceAtom>
-      {children}
+      {(!onToggle || expanded) && children}
     </div>
   </section>;
 }
@@ -319,6 +350,65 @@ function DataStatus({ failed }: { readonly failed: boolean }) {
   return <BalanceAtom name="status" priority={98}>
     <p role="status" className={styles.note}>{failed ? "Données indisponibles pour ce mois." : "Chargement…"}</p>
   </BalanceAtom>;
+}
+
+function MonthResult({ month, reading, canReviewAccount }: {
+  readonly month: YearMonth;
+  readonly reading: RealizedBudgetReading;
+  readonly canReviewAccount: boolean;
+}) {
+  const { isActive, onOpen } = useContext(BalanceInteraction);
+  const { account } = reading;
+  const last = addDays(parseLocalDate(addMonths(month, 1) + "-01"), -1);
+  const total = reading.rows.find(row => row.key === "total")?.amount;
+  return <section className={styles.monthResult} aria-label="Résultat du mois">
+    <div>
+      <p className={styles.resultLabel}>Solde du compte au {formatFrenchDate(last, false)}</p>
+      <strong className={styles.resultAmount} data-negative={account ? Number(account.closing) < 0 || undefined : undefined}>
+        {account ? formatMoney(account.closing) : "Solde indisponible"}
+      </strong>
+      {account ? <p className={styles.resultContext}><strong>{formatDelta(account.variation)}</strong> sur le mois
+        <span aria-hidden> · </span>{formatMoney(account.opening)} au départ</p>
+        : total && <p className={styles.resultContext}>Dépenses du budget <strong><MoneyMetric metric={total} /></strong></p>}
+    </div>
+    {(account || canReviewAccount) && <button className={styles.resultAction} type="button"
+      aria-expanded={isActive({ kind: "bridge" })} onClick={() => onOpen({ target: { kind: "bridge" }, label: "Passage du budget au compte" })}>
+      <Landmark size={15} aria-hidden /> Voir le compte du mois <ChevronDown size={14} aria-hidden />
+    </button>}
+  </section>;
+}
+
+function MonthExplanation({ reading, canReviewAccount }: { readonly reading: RealizedBudgetReading; readonly canReviewAccount: boolean }) {
+  const { isActive, onOpen, root } = useContext(BalanceInteraction);
+  const { account, uncategorizedShare, rows } = reading;
+  const total = rows.find(row => row.key === "total");
+  const bridge = rows.find(row => row.key === "bridge");
+  const uncategorized = rows.find(row => row.key === "uncategorized");
+  const bankOpen = isActive({ kind: "bridge" });
+  return <>
+    {(account || canReviewAccount || bankOpen) && <BalanceAtom name="account-reconciliation" priority={115} minimum={1}>
+      <div className={styles.explanationCard} data-open={bankOpen || undefined}>
+        <button className={styles.explanationTrigger} type="button" aria-expanded={bankOpen}
+          onClick={() => onOpen({ target: { kind: "bridge" }, label: "Passage du budget au compte" })}>
+          <span>{bridge ? "Comment on arrive au solde" : "Mouvements du compte"}</span>
+          {bridge && <strong>Écart <MoneyMetric metric={bridge.amount} /></strong>}
+          <ChevronDown size={14} aria-hidden />
+        </button>
+        {!bankOpen && account && <dl className={styles.explanationAmounts}>
+          <div><dt>Débits du compte</dt><dd>{formatMoney(account.debits)}</dd></div>
+          {total && <div><dt>Dépenses du budget</dt><dd><MoneyMetric metric={total.amount} /></dd></div>}
+        </dl>}
+        <DetailSlot kind="bridge" />
+      </div>
+    </BalanceAtom>}
+    {uncategorized && <BalanceAtom name="uncategorized-note" priority={103} minimum={root ? 0 : 1}>
+      <p className={styles.coverageNote}><strong><MoneyMetric metric={uncategorized.amount} /></strong> à catégoriser
+        {uncategorizedShare !== undefined && <> · {uncategorizedShare} % des dépenses du budget</>}</p>
+    </BalanceAtom>}
+    {!account && !canReviewAccount && !uncategorized && <BalanceAtom name="account-unavailable" priority={100} minimum={1}>
+      <p className={styles.note}>Le relevé du compte est indisponible pour ce mois.</p>
+    </BalanceAtom>}
+  </>;
 }
 const balanceBudgetLabels = {
   opening: { label: "Solde bancaire au début du mois", icon: "expenses" },
@@ -344,11 +434,20 @@ const balanceBudgetLabels = {
   closing: { label: "Solde bancaire en fin de mois", icon: "expenses" },
 } satisfies Record<RealizedBudgetPart["key"], { label: string; icon: ClayIconName }>;
 
-function RealizedBudgetRows({ reading: { basis, rows } }: { readonly reading: RealizedBudgetReading }) {
+function RealizedBudgetRows({ reading: { basis, rows }, savings }: {
+  readonly reading: RealizedBudgetReading;
+  readonly savings: readonly SavedAllocation[];
+}) {
   const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
   const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
   const id = useId();
   const restLabel = basis === "account" ? "Reste après ce poste" : basis === "credits" ? "Reste sur les crédits" : "Reste à ventiler";
+  const groups = [
+    { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "license", "daily", "constrained", "essential"] },
+    { label: "Dépenses liées au travail", keys: ["work-adrien", "work-manon", "work-other"] },
+    { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "optional", "other"] },
+  ];
+  const beforeSavings = rows.find(row => row.key === "fixed") ?? rows.find(row => row.key === "credits");
   return <>
     <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
       <div className={styles.budgetRealizedColumns}>
@@ -356,26 +455,30 @@ function RealizedBudgetRows({ reading: { basis, rows } }: { readonly reading: Re
         <span>{restLabel}</span>
       </div>
     </BalanceAtom>
-    {rows.map(({ key, amount, rest, contributors, params }) => {
+    {rows.filter(row => row.key !== "bridge" && row.key !== "closing").map(({ key, amount, rest, contributors, params, detail, noClassifiedExpense }) => {
       const { label, icon } = balanceBudgetLabels[key];
-      const open = !root && selected === key;
-      const expandable = !!params || !!contributors?.length;
+      const active = selected === key && root?.placement === "budget";
+      const open = selected === key && (!root || active);
+      const expandable = !!params || !!contributors?.length || !!detail;
+      const heading = groups.find(group => group.keys.find(name => rows.some(row => row.key === name)) === key)?.label;
+      const beforeReconciliation = key === "total" && rows.some(row => row.key === "bridge");
       const positiveMovement = !["opening", "closing", "total"].includes(key) && Number(metricValue(amount)) > 0;
       const trigger = <>
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
           <span>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
-        <span className={styles.budgetRealizedMoney}>{key !== "closing" && <>
-          {positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" />
-        </>}</span>
-        <span className={styles.budgetRealizedRest} data-shortfall={Number(metricValue(rest)) < 0 || undefined}>
-          {key === "opening" ? "Départ" : rest && <>
+        <span className={styles.budgetRealizedMoney}>{noClassifiedExpense
+          ? <small>Aucun montant classé</small> : <>{positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" /></>}</span>
+        <span className={styles.budgetRealizedRest}>
+          {key === "opening" ? "Départ" : noClassifiedExpense ? "—" : rest && <>
             <span className="sr-only">{restLabel} </span><MoneyMetric metric={rest} partialDisplay="value-only" />
+            {beforeReconciliation && <small>Avant rapprochement</small>}
           </>}
         </span>
       </>;
       const panelId = id + "-" + key;
       return <BalanceAtom key={key} name={"realized-" + key} priority={key === "total" ? 114 : 98}
-        minimum={root ? 0 : 1}>
+        minimum={active || !root || root.placement !== "budget" ? 1 : 0}>
+        {heading && <h3 className={styles.budgetGroup}>{heading}</h3>}
         <div className={styles.budgetRealizedRow} data-realized-post={key} data-open={open || undefined}>
           {expandable ? <button className={styles.budgetRealizedLine} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}
             onClick={() => onLayout(() => {
@@ -383,27 +486,46 @@ function RealizedBudgetRows({ reading: { basis, rows } }: { readonly reading: Re
               setSelected(open ? undefined : key);
             })}>{trigger}</button> : <div className={styles.budgetRealizedLine}>{trigger}</div>}
           {open && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
-            {!!contributors?.length && <ul aria-label="Principaux postes">
+            {!active && detail && <>
+              {key === "groceries" && !!detail.operations.length && <p className={styles.postFacts}><strong>{detail.operations.length}</strong> paiements recensés
+                {detail.largest && <> · Plus gros paiement <strong>{formatMoney(detail.largest.amount)}</strong></>}</p>}
+              {detail.mealBenefits && <p className={styles.postFacts}><strong>{formatMoney(detail.mealBenefits)}</strong> relevés sur les titres-restaurant</p>}
+              {!!detail.operations.length && <PagedRows items={detail.operations} size={3} label={"Achats · " + label}>{operations =>
+                <ul className={styles.postOperations} aria-label={"Achats · " + label}>
+                  {operations.map(operation => <li key={operation.id}>
+                    <span>{operation.label}{operation.date && <small> · {formatFrenchDate(operation.date, false)}</small>}</span>
+                    <strong>{formatMoney(operation.amount)}</strong>
+                  </li>)}
+                </ul>}
+              </PagedRows>}
+            </>}
+            {!active && !detail && !!contributors?.length && <ul aria-label="Principaux postes">
               {contributors.map(item => <li key={item.id}><span>{item.label}</span><strong>{formatMoney(item.amount)}</strong></li>)}
             </ul>}
-            {params && <button type="button" className={styles.textButton} onClick={() => {
-              setSelected(undefined);
-              onOpen({ target: { kind: "segment", params }, label });
-            }}>Voir le détail du poste <span aria-hidden>→</span></button>}
+            {!active && params && <button type="button" className={styles.textButton}
+              onClick={() => onOpen({ target: { kind: "segment", params }, label, placement: "budget" })}>Voir le détail du poste <span aria-hidden>→</span></button>}
+            {active && <DetailSlot kind="segment" placement="budget" />}
           </div>}
         </div>
+        {key === beforeSavings?.key && !!savings.length && <details className={styles.savedAllocations}>
+          <summary>
+            <ClayIcon name="savings" size={19} /><span>Épargne et cagnottes</span><small>Affectations enregistrées</small>
+            <ChevronDown size={13} aria-hidden />
+          </summary>
+          <PagedRows items={savings} size={3} label="Affectations aux cagnottes">{entries => <ul>
+            {entries.map(entry => <li key={entry.id}><span>{entry.label}</span><strong>{savingsMoney(entry.cents)}</strong></li>)}
+          </ul>}</PagedRows>
+          <Link className={styles.textButton} href="/cagnottes">Voir les cagnottes <span aria-hidden>→</span></Link>
+        </details>}
       </BalanceAtom>;
     })}
   </>;
 }
-function SummaryCard({ model, onOpen, dailySeries, overview, onPreview, includeFixed, showTotal, showCredits }: {
+function SummaryCard({ model, onOpen, dailySeries, onPreview, includeFixed }: {
   readonly model: MonthBalanceSummaryReadModel;
   readonly onOpen: OpenDetail;
   readonly dailySeries: Promise<BalanceDailySeries | null>;
   readonly includeFixed?: boolean;
-  readonly showTotal: boolean;
-  readonly showCredits: boolean;
-  readonly overview?: MonthQuickOverviewReadModel;
   readonly onPreview: (date?: string) => void;
 }) {
   const { root, isActive, linkedMoments } = useContext(BalanceInteraction);
@@ -415,41 +537,25 @@ function SummaryCard({ model, onOpen, dailySeries, overview, onPreview, includeF
   const zone = metricValue(visibleValue(model.usualZone));
   const rank = metricValue(visibleValue(model.historicalRank));
   const minimum = metricValue(visibleValue(model.minimalValue));
-  const flows = publicationMetasAreCoherent([model.publicationMeta, overview?.publicationMeta]) ? overview?.flows : undefined;
-  const bankInflows = showCredits ? visibleValue(flows?.bankInflows) : undefined;
-  const bankOutflows = visibleValue(flows?.bankOutflows);
   return <>
-    {(showTotal || delta !== undefined) && <BalanceAtom name="total" priority={100} minimum={showTotal ? 1 : 0}>
+    {delta !== undefined && <BalanceAtom name="total" priority={70}>
       <div className={styles.spentHeader}>
-        {showTotal && (actual ? <MoneyMetric metric={actual} className={styles.bigAmount} /> : <strong>Dépenses à confirmer</strong>)}
-        {delta !== undefined && <span className={styles.delta} data-direction={direction}>
+        <span className={styles.delta} data-direction={direction}>
           {direction === -1 ? <ArrowDownRight size={15} aria-hidden /> : direction === 1 ? <ArrowUpRight size={15} aria-hidden /> : null}
           {direction === 0 ? "Au niveau habituel" : `${formatMoney((Number(delta) < 0 ? delta.slice(1) : delta) as typeof delta)} ${direction === -1 ? "sous" : "au-dessus de"} l’habitude`}
-        </span>}
+        </span>
+        {rank?.presentation === "RANKED" && <span className={styles.zone}>{formatHistoricalRank(rank.rank, rank.universeCount)}</span>}
       </div>
     </BalanceAtom>}
     {(metricValue(actual) !== undefined || metricValue(typical) !== undefined) && <BalanceAtom name="habit" priority={81}>
       <SpendingComparison actual={metricValue(actual)} typical={metricValue(typical)} range={zone} />
     </BalanceAtom>}
-    <BalanceAtom name="days" priority={89} minimum={root?.target.kind === "journal" ? 1 : 0}>
-      <Suspense fallback={<div className={styles.dailyPlaceholder} role="status"><h3>Dépenses par jour</h3><span className="sr-only">Chargement du graphique…</span></div>}>
+    <BalanceAtom name="days" priority={89} minimum={1}>
+      <Suspense fallback={<div className={styles.dailyPlaceholder} role="status">Chargement des dépenses par jour…</div>}>
         <DailySpendingTrend series={dailySeries} reference={model.publicationMeta} activeDate={root?.target.kind === "journal" ? root.target.date : undefined} linked={linkedMoments.size > 0} includeFixed={includeFixed} onPreview={onPreview} onInspect={(date, label) =>
           onOpen({ target: { kind: "journal", date }, label })} />
       </Suspense>
       <DetailSlot kind="journal" />
-    </BalanceAtom>
-    <BalanceAtom name="bank" priority={65} minimum={root?.target.kind === "bridge" ? 1 : 0}>
-      <div className={styles.panelFoot}>
-        <button type="button" className={styles.textButton} aria-expanded={isActive({ kind: "bridge" })} onClick={() => onOpen({ target: { kind: "bridge" }, label: "Écart avec mon compte" })}>
-          <Landmark size={14} aria-hidden /> Écart avec mon compte
-        </button>
-        {rank?.presentation === "RANKED" && <span className={styles.zone}>{formatHistoricalRank(rank.rank, rank.universeCount)}</span>}
-      </div>
-      {(metricValue(bankInflows) !== undefined || metricValue(bankOutflows) !== undefined) && <dl className={styles.bankFlows}>
-        {bankInflows && metricValue(bankInflows) !== undefined && <div><dt>Crédits bancaires</dt><dd><MoneyMetric metric={bankInflows} /></dd></div>}
-        {bankOutflows && metricValue(bankOutflows) !== undefined && <div><dt>Débits bancaires</dt><dd><MoneyMetric metric={bankOutflows} /></dd></div>}
-      </dl>}
-      <DetailSlot kind="bridge" />
     </BalanceAtom>
     {minimum !== undefined && <BalanceAtom name="minimum" priority={44} minimum={root?.target.kind === "minimal" ? 1 : 0}>
       <button type="button" className={styles.textButton} aria-expanded={isActive({ kind: "minimal" })} onClick={() => onOpen({ target: { kind: "minimal" }, label: "Minimum estimé" })}>
@@ -472,23 +578,22 @@ const distributionModes = {
 } as const;
 type DistributionMode = keyof typeof distributionModes;
 
-function CategoryCard({ model, spending, failed }: {
+function CategoryCard({ model, spending, failed, uncertain }: {
   readonly model?: MonthCategoriesReadModel;
   readonly spending?: MonthSpendingNatureReadModel;
   readonly failed: boolean;
+  readonly uncertain: boolean;
 }) {
-  const { root, isActive, onOpen, onLayout, prepare, reset, contributors } = useContext(BalanceInteraction);
+  const { root, isActive, onOpen, onLayout, prepare, reset } = useContext(BalanceInteraction);
   const [mode, setMode] = useState<DistributionMode>("categories");
   const collection = visibleValue(model?.categories);
   const categories = collection?.status === "KNOWN" || collection?.status === "PARTIAL" ? collection.items : [];
   const axis = mode === "categories" ? undefined : visibleValue(spending?.[mode]);
-  const rows = (mode === "categories" ? categories.map(item => ({
+  const rows = categories.map(item => ({
     id: item.categoryId, label: item.label, amount: item.actual, share: metricValue(item.shareOfActual),
     target: { kind: "category", categoryId: item.categoryId } as const,
-  })) : (metricValue(axis?.result) ?? []).map(bucket => ({
-    id: bucket.key, label: spendingPresentationLabel(bucket.key), amount: moneyAmount(bucket.amount), share: bucket.shareOfActual,
-    target: { kind: "segment", params: { axis: mode, bucket: bucket.key } } as const,
-  }))).toSorted((a, b) => Number(metricValue(b.amount) ?? 0) - Number(metricValue(a.amount) ?? 0));
+  })).toSorted((a, b) => Number(metricValue(b.amount) ?? 0) - Number(metricValue(a.amount) ?? 0));
+  const buckets = metricValue(axis?.result) ?? [];
   const segments = mode !== "categories" && spending && "segments" in spending ? visibleValue(spending.segments) : undefined;
   const segmentPreviews = segments?.status === "KNOWN" || segments?.status === "PARTIAL" ? segments.items.flatMap(item => {
     if (item.segment.axis !== mode || !item.segment.bucket) return [];
@@ -503,11 +608,10 @@ function CategoryCard({ model, spending, failed }: {
     }] : [];
   }) : [];
   const placement = mode === "categories" ? undefined : "distribution";
-  const expanded = rows.some(row => isActive(row.target, placement));
+  const expanded = mode === "categories" ? rows.some(row => isActive(row.target))
+    : buckets.some(bucket => isActive({ kind: "segment", params: { axis: mode, bucket: bucket.key } }, placement));
   const selectedIndex = mode === "categories" ? rows.findIndex(row => isActive(row.target)) : -1;
   const selected = selectedIndex === -1 ? undefined : rows[selectedIndex];
-  const selectedId = selected?.id;
-  const rankingScroll = useCategoryRankingScroll(selectedId, mode);
   const maximum = chartMaximum(rows);
   const previewMaximum = chartMaximum(segmentPreviews.flatMap(preview => preview.rows));
   const deviations = categories.flatMap(row => {
@@ -518,14 +622,10 @@ function CategoryCard({ model, spending, failed }: {
   const other = mode === "categories" ? visibleValue(model?.otherAmount) : undefined;
   const unclassified = mode === "categories" ? visibleValue(model?.unclassifiedAmount)
     : axis ? moneyAmount(axis.unclassifiedAmount) : undefined;
-  const marginLabel = root?.anchor === "margin" ? root.label : undefined;
-  const contributingCategories = marginLabel ? categories.filter(category => contributors.has(category.categoryId)) : [];
-
   function categoryRow(row: (typeof rows)[number], index: number, active = false) {
-    const contributes = contributors.has(row.id);
-    return <li key={row.id} data-expanded={active || undefined} data-contributor={contributes || undefined}
+    return <li key={row.id} data-expanded={active || undefined}
       style={{ "--category-color": categoryColors[index % categoryColors.length] } as CSSProperties}>
-      <button type="button" data-category-trigger={row.id} aria-label={contributes ? `${row.label} · contribue à ${marginLabel?.toLocaleLowerCase("fr-FR")}` : undefined}
+      <button type="button" data-category-trigger={row.id}
         onFocus={() => prepare(row.target)} onBlur={() => prepare()}
         onPointerEnter={event => { if (event.pointerType === "mouse") prepare(row.target); }} onPointerLeave={() => prepare()}
         onClick={() => onOpen({ target: row.target, label: row.label, placement })} aria-expanded={active}>
@@ -549,11 +649,7 @@ function CategoryCard({ model, spending, failed }: {
           }}>{distributionModes[value]}</button>)}
       </div>
     </BalanceAtom>
-    {marginLabel && contributingCategories.length > 0 && <BalanceAtom name="contributions" priority={96}>
-      <p className={styles.contributionIntro}><strong>{marginLabel}</strong> · {contributingCategories.slice(0, 3).map(category => category.label).join(" · ")}
-        {contributingCategories.length > 3 && ` · +${contributingCategories.length - 3}`}</p>
-    </BalanceAtom>}
-    {rows.length === 0 ? (mode === "categories" && !model ? <DataStatus failed={failed} />
+    {(mode === "categories" ? rows.length : buckets.length) === 0 ? (mode === "categories" && !model ? <DataStatus failed={failed} />
       : <BalanceAtom name="status" priority={95}><p className={styles.note}>Aucun montant détaillé pour cette répartition.</p></BalanceAtom>) :
       mode === "categories" ? <>
         {selected && <BalanceAtom name="selectedCategory" priority={115} minimum={1}>
@@ -561,14 +657,17 @@ function CategoryCard({ model, spending, failed }: {
             {categoryRow(selected, selectedIndex, true)}
           </ul>
         </BalanceAtom>}
-        {(!selected || rows.length > 1) && <BalanceAtom name="categories" priority={selected ? 56 : 100} minimum={selected ? 0 : 1}>
-          <ul {...rankingScroll} className={styles.categoryPlot} data-category-list data-adaptive-list data-compact-list={selected ? "" : undefined}
-            aria-label={selected ? "Autres catégories" : "Catégories · parts des dépenses du mois"}>
-            {rows.map((row, index) => row.id === selectedId ? null : categoryRow(row, index))}
-          </ul>
-        </BalanceAtom>}
+        <BalanceAtom name="categories" priority={100} minimum={selected ? 0 : 1}>
+          <div hidden={!!selected}>
+            <PagedRows items={rows} size={4} label="Pages de catégories">{page =>
+              <ul className={styles.categoryPlot} aria-label="Catégories · parts des dépenses du mois">
+                {page.map(row => categoryRow(row, rows.indexOf(row)))}
+              </ul>}
+            </PagedRows>
+          </div>
+        </BalanceAtom>
       </> : <BalanceAtom name="distribution" priority={100} minimum={1}>
-        <CompositionSegments key={mode} axis={mode} label={distributionModes[mode]} buckets={metricValue(axis?.result) ?? []} coverage={axis?.coverageRatio} unclassified={axis?.unclassifiedAmount} placement="distribution" />
+        <CompositionSegments key={mode} axis={mode} label={distributionModes[mode]} buckets={buckets} coverage={axis?.coverageRatio} unclassified={axis?.unclassifiedAmount} placement="distribution" />
         {expanded && <DetailSlot kind="segment" placement="distribution" />}
       </BalanceAtom>}
     {mode === "categories" && [other, unclassified].some(value => Number(metricValue(value) ?? 0) !== 0) && <BalanceAtom name="coverage" priority={97} minimum={1}>
@@ -589,6 +688,7 @@ function CategoryCard({ model, spending, failed }: {
     {mode === "categories" && !expanded && deviations.length > 0 && <BalanceAtom name="deviations" priority={36}>
       <div className={styles.deviationPreview}>
         <h3>Plus grands écarts à l’habitude</h3>
+        {uncertain && <p className={styles.note}>Le classement incomplet peut fausser ces écarts.</p>}
         <ul className={styles.adjustments}>
           {deviations.map(row => <li key={row.id}>
             <button type="button" className={styles.deviationButton}
@@ -604,30 +704,7 @@ function CategoryCard({ model, spending, failed }: {
   </>;
 }
 
-const spendingAxes = [
-  { name: "behavior", priority: 88 },
-  { name: "necessity", priority: 77 },
-  { name: "lifeScope", priority: 70 },
-] as const;
-const necessityRows = [
-  { key: "CONSTRAINED", label: "Contraintes" },
-  { key: "INDISPENSABLE", label: "Essentiel" },
-  { key: "OPTIONAL", label: "Optionnel" },
-] as const;
-const behaviors = ["FIXED", "VARIABLE"] as const;
 const necessityColors: Record<string, string> = { CONSTRAINED: "#7650b5", INDISPENSABLE: "#798cc1", OPTIONAL: "#be73a1" };
-
-function SegmentButton({ params, label, selected, children }: {
-  readonly params: HistorySpendingSegmentDetailParams;
-  readonly label: string;
-  readonly selected?: boolean;
-  readonly children: ReactNode;
-}) {
-  const { onOpen, isActive } = useContext(BalanceInteraction);
-  const target = { kind: "segment", params } as const;
-  return <button type="button" aria-expanded={selected ?? isActive(target)}
-    onClick={() => onOpen({ target, label, anchor: "margin" })}>{children}</button>;
-}
 
 function CompositionSegments({ axis, label, buckets, coverage, unclassified, placement }: {
   readonly axis: "behavior" | "necessity" | "lifeScope";
@@ -668,84 +745,6 @@ function CompositionSegments({ axis, label, buckets, coverage, unclassified, pla
       {hasUnclassified && <span className={styles.unclassifiedLabel}><i className={styles.unclassified} aria-hidden />Non classé <strong>{formatMoney(unclassified)}</strong></span>}
     </div>
   </div>;
-}
-
-function MarginCard({ model }: { readonly model: MonthSpendingNatureReadModel }) {
-  const { root, isActive } = useContext(BalanceInteraction);
-  const matrix = visibleValue(model.matrix);
-  const immediate = { necessity: "OPTIONAL", behavior: "VARIABLE" } as const;
-  const medium = { necessity: "OPTIONAL", behavior: "FIXED" } as const;
-  const optionActive = root?.anchor !== "matrix" && (isActive({ kind: "segment", params: immediate }) || isActive({ kind: "segment", params: medium }));
-  const marginChoices = [
-    { params: immediate, label: "Ajustable maintenant", metric: matrix?.immediateMargin },
-    { params: medium, label: "Ajustable à moyen terme", metric: matrix?.mediumMargin },
-  ];
-  const matrixActive = root?.target.kind === "segment" && !("axis" in root.target.params) && !optionActive && !root.placement;
-  const matrixSelection = matrixActive && root?.target.kind === "segment" && !("axis" in root.target.params) ? root.target.params : undefined;
-  const matrixMaximum = Math.max(1, ...(matrix?.cells ?? []).map(cell => Math.abs(Number(cell.amount))));
-
-  return <>
-    <BalanceAtom name="margins" priority={100} minimum={1}>
-      <div className={styles.marginStats}>
-        {marginChoices.map(({ params, label, metric }) => <SegmentButton key={label} params={params} label={label} selected={optionActive && isActive({ kind: "segment", params })}>
-          <span>{label}</span><MarginAmount metric={metric} />
-        </SegmentButton>)}
-      </div>
-      {optionActive && <DetailSlot kind="segment" />}
-    </BalanceAtom>
-    {spendingAxes.map(({ name, priority }) => {
-      const axis = visibleValue(model[name]);
-      const buckets = metricValue(axis?.result);
-      if (!buckets?.length) return null;
-      const active = root?.placement === undefined && root?.target.kind === "segment" && "axis" in root.target.params && root.target.params.axis === name;
-      return <BalanceAtom key={name} name={name} priority={priority} minimum={active ? 1 : 0}>
-        <div className={styles.breakdown}>
-          <h3>{distributionModes[name]}</h3>
-          <CompositionSegments axis={name} label={distributionModes[name]} buckets={buckets} coverage={axis?.coverageRatio} unclassified={axis?.unclassifiedAmount} />
-          {active && <DetailSlot kind="segment" />}
-        </div>
-      </BalanceAtom>;
-    })}
-    {matrix && matrix.cells.length > 0 && <BalanceAtom name="matrix" priority={68} minimum={matrixActive ? 1 : 0}>
-      <section className={styles.matrix} data-column={matrixSelection?.behavior} aria-label="Dépenses fixes et variables par nécessité">
-        <header><h3>Nécessité × type de dépense</h3>
-          <span data-behavior="FIXED">Fixe</span><span data-behavior="VARIABLE">Variable</span>
-        </header>
-        <ul>{necessityRows.map(({ key, label }) => <MatrixRow key={key} rowKey={key} label={label}
-          cells={matrix.cells} maximum={matrixMaximum}
-          rowActive={matrixActive && behaviors.some(behavior => isActive({ kind: "segment", params: { necessity: key, behavior } }))} />)}</ul>
-      </section>
-    </BalanceAtom>}
-  </>;
-}
-
-function MatrixRow({ rowKey, label, cells, maximum, rowActive }: {
-  readonly rowKey: (typeof necessityRows)[number]["key"];
-  readonly label: string;
-  readonly cells: readonly { readonly key: string; readonly amount: Money }[];
-  readonly maximum: number;
-  readonly rowActive: boolean;
-}) {
-  const { onOpen, isActive } = useContext(BalanceInteraction);
-  return <li data-matrix-current={rowActive || undefined}>
-    <div className={styles.matrixRow}><strong>{label}</strong>{behaviors.map(behavior => {
-      const key = rowKey + "__" + behavior;
-      const cell = cells.find(value => value.key === key);
-      const target = { kind: "segment", params: { necessity: rowKey, behavior } } as const;
-      return cell ? <button key={key} type="button" aria-expanded={rowActive && isActive(target)} data-behavior={behavior}
-        aria-label={spendingPresentationLabel(key) + " · " + formatMoney(cell.amount)}
-        style={{ "--bar-share": String(Math.abs(Number(cell.amount)) / maximum * 100) + "%" } as CSSProperties}
-        onClick={() => onOpen({ target, label: spendingPresentationLabel(key), anchor: "matrix" })}>{formatMoney(cell.amount)}</button>
-        : <span key={key} aria-label="Montant indisponible">—</span>;
-    })}</div>
-    {rowActive && <DetailSlot kind="segment" />}
-  </li>;
-}
-
-function MarginAmount({ metric }: { readonly metric?: MetricValue<Money> }) {
-  if (!metric) return <strong>À établir</strong>;
-  if (metric.status !== "PARTIAL" || metric.partialMeaning !== "LOWER_BOUND") return <MoneyMetric metric={metric} />;
-  return <span>Au moins <MoneyMetric metric={metric} partialDisplay="value-only" /> <small>Partiel</small></span>;
 }
 
 function LifeCard({ model, month }: { readonly model: MonthLifeMoneyReadModel; readonly month: YearMonth }) {

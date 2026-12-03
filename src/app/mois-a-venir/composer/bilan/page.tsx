@@ -3,7 +3,6 @@ import { notFound, redirect } from "next/navigation";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { planningDate } from "@/server/phase2/planning-date";
 import { readBankMonthBalance } from "@/server/phase2/bank-statements";
-import { savingsMoney } from "@/domain/phase2/savings-goals";
 import { readBalanceDailySeries, readHistoryBalance } from "@/app/history-balance-data";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { parseYearMonth } from "@/core/time";
@@ -23,6 +22,8 @@ import { forecastFocusHref } from "../../forecast-links";
 import { day, forecastMoney } from "../../forecast-budget";
 import { realizedBudgetReading } from "@/features/history-v2/realized-budget-reading";
 import { readRealizedBudgetPosts } from "@/server/phase2/read-realized-budget-posts";
+import { createCanonicalReadClient } from "@/server/canonical/client";
+import { readSavingsMonthEntries } from "@/server/phase2/savings-goals";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bilan du mois · Composer" };
@@ -41,13 +42,16 @@ export default async function ComposerBalancePage({
   const month = parseYearMonth(monthKey);
   const dailySeries = readBalanceDailySeries(month);
   const subcategoryPresentation = withProductAuthentication(readAuthenticatedSubcategoryPresentation);
-  const [initialState, subcategories, goals, review, bank, budgetPosts] = await Promise.all([
+  const [initialState, subcategories, goals, review, bank, budgetPosts, savings] = await Promise.all([
     readHistoryBalance(month),
     subcategoryPresentation,
     readMonthGoalReview(month).catch(() => ({})),
     withProductAuthentication(() => readForecastReview(month)).catch(() => undefined),
     readBankMonthBalance(context.household.householdId, month).catch(() => null),
     readRealizedBudgetPosts(month, subcategoryPresentation).catch(() => undefined),
+    readSavingsMonthEntries(createCanonicalReadClient(), context.household.householdId, month)
+      .then(entries => entries.filter(entry => entry.status === "saved" && entry.cents > 0)
+        .map(({ id, label, cents }) => ({ id, label, cents }))).catch(() => []),
   ]);
   const button = styles.reconstructionLink;
   const budgetReading = realizedBudgetReading(
@@ -60,11 +64,6 @@ export default async function ComposerBalancePage({
 
   return <>
     <AppToolbarContent className={styles.compactToolbar}>
-      {bank && <dl className={styles.realizedTotals} aria-label="Soldes des comptes courants">
-        <div><dt>Début du mois</dt><dd>{savingsMoney(bank.opening)}</dd></div>
-        <div><dt>Variation bancaire</dt><dd>{bank.variation > 0 ? "+" : ""}{savingsMoney(bank.variation)}</dd></div>
-        <div><dt>Fin du mois</dt><dd>{savingsMoney(bank.closing)}</dd></div>
-      </dl>}
       <MonthGoalReview report={goals} />
       <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>
         <Link className={button} href={realizedComposerHref(month)}>Cartes</Link>
@@ -72,20 +71,19 @@ export default async function ComposerBalancePage({
         <h1 className={button + " " + balanceStyles.balanceTitle} aria-current="page">Bilan du mois</h1>
       </nav>
     </AppToolbarContent>
-    <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading}
-      subcategoryLabels={subcategories.labels} categoryBySubcategory={subcategories.categories}
+    <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading} savings={savings}
+      subcategoryLabels={subcategories.labels}
       initialDetail={parseHistoryOverlaySearch(search)} dailySeries={dailySeries} includeFixed={search.charges === "toutes"}
-      forecastReview={<details className={balanceStyles.forecastReview}>
-        <summary><strong>Prévu et réel</strong> <small>{review ? "Estimation du " + day(review.date) : review === null ? "Sans estimation conservée" : "Comparaison indisponible"}</small></summary>
-        {review && <><p>{!review.rows.length ? "Imports insuffisants pour comparer les postes prévus."
+      forecastReview={review && <div className={balanceStyles.forecastReview}>
+        <p><small>Estimation du {day(review.date)}</small></p>
+        <p>{!review.rows.length ? "Imports insuffisants pour comparer les postes prévus."
           : review.partial ? "Comparaison des postes couverts par des imports complets." : "Écarts par rapport à l’estimation conservée."}</p>
           <dl>{review.rows.slice(0, 4).map(row => <div key={row.key}>
             <dt>{row.label}</dt><dd>{forecastMoney(row.planned)} prévus · {forecastMoney(row.actual)} constatés · <b>{Number(row.gap) > 0 ? "+" : ""}{forecastMoney(row.gap)}</b></dd>
             {Number(row.gap) > 0 && row.largest && <small>Plus gros achat constaté · {row.largest.label} · {forecastMoney(row.largest.amount)}</small>}
             {forecastWindowMonths.includes(nextForecastMonth(month)) && ["groceries", "tobacco-vape", "household-restaurants"].includes(row.key) &&
               <Link href={forecastFocusHref(nextForecastMonth(month), { row: row.key === "household-restaurants" ? "leisure" : row.key })}>Revoir l’objectif du mois suivant</Link>}
-          </div>)}</dl></>}
-        {!review && <p>{review === null ? "Conservez l’estimation dans Prévisions pour pouvoir la comparer au bilan." : "La comparaison n’a pas pu être chargée."}</p>}
-      </details>} />
+          </div>)}</dl>
+      </div>} />
   </>;
 }

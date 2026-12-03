@@ -805,6 +805,7 @@ check(() => {
   assert.deepEqual(realizedBudgetReading().rows, []);
 });
 const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
+const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
 check(() => {
   const component = (subcategory, value, options = {}) => {
     const { person = null, preciseType = null, fixed = false, constrained = false, optional = false } = options;
@@ -848,5 +849,32 @@ check(() => {
   const unmatched = realizedBudgetReading(summary, spending, undefined, bank, { ...detail, total: "240" });
   assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
   assert.equal(unmatched.rows.at(-1).rest.value, "71.75");
+  assert.deepEqual(reading.account, { opening: "100", closing: "71.75", credits: "220", debits: "248.25", variation: "-28.25" });
+  assert.equal(reading.uncategorizedShare, 2);
+  assert.equal(realizedBudgetReading(undefined, undefined, undefined, bank).account.closing, "71.75");
+});
+check(() => {
+  const document = engine.buildBankEconomyBridge({ bankOutflows: money(200), actual: money(205), lines: [
+    { lineId: "linked", kind: "ECONOMIC_EXPENSE_WITHOUT_BANK_OUTFLOW", label: "Achat rapproché", signedAmount: money(5), sourceRefs: ["expense:1"] },
+  ], linesComplete: true });
+  const confirmed = projectBalanceReconciliation(document, { debits: money(240), actual: money(205) });
+  assert.equal(confirmed.outsideBridge, "40");
+  assert.equal(confirmed.adjustments.length, 1);
+  assert.equal(confirmed.residual, undefined);
+  const differentScope = projectBalanceReconciliation(document, { debits: money(240), actual: money(215) });
+  assert.equal(differentScope.scoped, false);
+  assert.deepEqual(differentScope.adjustments, []);
+});
+check(() => {
+  const observation = { subcategory: "Courses alimentaires", date: "2026-05-01", amount: "20", operationId: "purchase-1",
+    person: null, preciseType: null, merchant: "Épicerie", nature: "Variable", importance: "Contrainte" };
+  const operation = { id: observation.operationId, label: "Épicerie", date: observation.date };
+  const projected = projectRealizedBudgetPosts([
+    { observation, amount: money(20), operation, fixed: false, constrained: true, optional: false },
+    { observation, amount: money(5), operation, fixed: false, constrained: true, optional: false },
+  ], money(6));
+  assert.equal(projected.total, "25", "Le paiement en titres reste une information de provenance.");
+  assert.deepEqual(projected.posts[0].detail, { operations: [{ ...operation, amount: "25" }],
+    largest: { ...operation, amount: "25" }, mealBenefits: "6" });
 });
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

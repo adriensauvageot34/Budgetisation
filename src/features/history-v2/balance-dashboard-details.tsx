@@ -3,9 +3,9 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import type { UiTransportState } from "@/ui";
 import { BalanceMonthRhythm } from "./balance-month-rhythm";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useQueryRuntime } from "@/components/runtime/query-client";
-import { addMoney, subtractMoney, type Money } from "@/core/money";
+import type { Money } from "@/core/money";
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { yearMonthOf, type LocalDate, type YearMonth } from "@/core/time";
 import { isArchivedRealizedMonth, isImportedRealizedMonth, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
@@ -16,21 +16,21 @@ import {
   type ParticipantSummary,
 } from "@/query-api";
 
-import { BalanceCollections, DetailAmounts, DetailGroup, DetailHero, DetailMetric, DetailRows, formatDelta, metricValue, moneyAmount, visibleValue } from "./balance-dashboard-widgets";
+import { BalanceCollections, DetailAmounts, DetailGroup, DetailHero, DetailMetric, DetailRows, PagedRows, formatDelta, metricValue, moneyAmount, visibleValue } from "./balance-dashboard-widgets";
 import { expenseDisplayTitle, formatCount, formatFrenchDate, formatFrenchDateRange, spendingPresentationLabel } from "./presentation";
 import { CollectionState, DisplayState, MoneyMetric, StateBoundary, formatMoney } from "./renderers";
 import type { HistoryOverlayTarget } from "./types";
 import { overlayTargetKey } from "./route-state";
-import type { BankEconomyBridge } from "@/analytics/history-v2/month-balance";
-import type { CSSProperties } from "react";
+import type { RealizedBudgetReading } from "./realized-budget-reading";
+import { projectBalanceReconciliation } from "./balance-reconciliation";
 import styles from "./balance-dashboard.module.css";
 
 export type BalanceTarget = HistoryOverlayTarget | { readonly kind: "minimal" };
 export type DetailSelection = {
   readonly target: BalanceTarget;
   readonly label: string;
-  readonly placement?: "distribution";
-  readonly anchor?: "matrix" | "timeline" | "margin";
+  readonly placement?: "distribution" | "budget";
+  readonly anchor?: "timeline";
 };
 export type OpenDetail = (selection: DetailSelection) => void;
 type HistoryScope = ReturnType<typeof monthScope>;
@@ -50,28 +50,26 @@ export function BalanceDetail({ onReady, ...props }: Parameters<typeof BalanceDe
   return <DetailReady.Provider value={onReady}><BalanceDetailContent {...props} /></DetailReady.Provider>;
 }
 
-function BalanceDetailContent({ selection, month, subcategoryLabels, categoryBySubcategory, onOpen, onJournalLinks, onContributors, contributorKey }: {
+function BalanceDetailContent({ selection, month, subcategoryLabels, onOpen, onJournalLinks, bankReading }: {
   readonly selection: DetailSelection;
   readonly month: YearMonth;
 
   readonly subcategoryLabels: Readonly<Record<string, string>>;
-  readonly categoryBySubcategory: Readonly<Record<string, string>>;
   readonly onOpen: OpenDetail;
   readonly onJournalLinks: (date: LocalDate, momentIds: readonly string[]) => void;
-  readonly onContributors: (key: string, ids: readonly string[]) => void;
-  readonly contributorKey: string;
+  readonly bankReading?: RealizedBudgetReading;
 }) {
   const { target } = selection;
   const scope = monthScope(month);
 
   switch (target.kind) {
 
-    case "bridge": return <BankDetail scope={scope} />;
+    case "bridge": return <BankDetail scope={scope} reading={bankReading} />;
     case "minimal": return <MinimalDetail scope={scope} />;
 
     case "category": return <CategoryDetail scope={scope} id={target.categoryId} labels={subcategoryLabels} />;
 
-    case "segment": return <SegmentDetail scope={scope} params={target.params} contributorKey={contributorKey} categoryBySubcategory={categoryBySubcategory} onContributors={onContributors} />;
+    case "segment": return <SegmentDetail scope={scope} params={target.params} />;
 
     case "activity": return <ActivityDetail scope={scope} id={target.activityTypeKey} onOpen={onOpen} />;
     case "moment": return <MomentDetail scope={scope} id={target.momentId} />;
@@ -99,7 +97,10 @@ function DetailCanvas({ lead, side = false, categoryGroups, longComposition, chi
     <div className={styles.detailCanvas} data-side={side || undefined} data-category-groups={categoryGroups}
       data-long-composition={longComposition || undefined} data-budget-reveal>
       {lead}
-      <div className={`${styles.detailColumns} inline-balance-data`}>{children}</div>
+      <div className="inline-balance-data">
+        <p className={styles.detailContinuation}>La suite se lit vers la droite →</p>
+        <div className={styles.detailColumns}>{children}</div>
+      </div>
     </div>
   </BalanceCollections.Provider>;
 }
@@ -120,50 +121,51 @@ function DetailRow({ label, children }: { readonly label: string; readonly child
   return <div className={styles.detailRow}><span title={label}>{label}</span><strong>{children}</strong></div>;
 }
 
-function BankDetail({ scope }: { readonly scope: HistoryScope }) {
+function BankDetail({ scope, reading }: { readonly scope: HistoryScope; readonly reading?: RealizedBudgetReading }) {
   const state = useQueryRuntime({ resource: queryResourceKeys.historyBankEconomyBridge, scope, params: {} });
-  return <DetailState state={state}>{model => <DisplayState node={model.bridge}>{bridge => <DetailCanvas lead={<DetailHero icon="expenses">
-      <DetailMetric label="Débits du compte" secondary>{formatMoney(bridge.bankOutflows)}</DetailMetric>
-      <ArrowRight className={styles.bridgeArrow} size={17} aria-hidden />
-      <DetailMetric label="Dépenses du mois">{formatMoney(bridge.actual)}</DetailMetric>
-      <DetailMetric label="Écart" secondary>{formatDelta(bridge.gap)}</DetailMetric>
-    </DetailHero>}>
-      <DetailGroup title="Des débits aux dépenses du mois">
-        <BankWaterfall bridge={bridge} />
-        {bridge.lines.length > 4 && <DetailRows label="Tous les ajustements" items={bridge.lines} size={0}>{rows => <ul className={styles.adjustments}>
-          {rows.map(row => <li key={row.lineId}><span title={row.label}>{row.label}</span><strong>{formatDelta(row.signedAmount)}</strong></li>)}
-        </ul>}</DetailRows>}
-      </DetailGroup>
-    </DetailCanvas>}</DisplayState>}</DetailState>;
-}
-
-function BankWaterfall({ bridge }: { readonly bridge: BankEconomyBridge }) {
-  const debit = Number(bridge.bankOutflows);
-  const actual = Number(bridge.actual);
-  let position = debit;
-  let amountAfterVisible = bridge.bankOutflows;
-  const adjustments = bridge.lines.slice(0, 4).map(line => {
-    const previous = position;
-    amountAfterVisible = addMoney(amountAfterVisible, line.signedAmount);
-    position = Number(amountAfterVisible);
-    return { key: line.lineId, label: line.label, value: formatDelta(line.signedAmount), previous, next: position };
-  });
-  const subtotal = Number(bridge.bridgeCalculatedActual);
-  if (bridge.lines.length > 4) adjustments.push({ key: "remaining", label: `${bridge.lines.length - 4} autres ajustements`, value: formatDelta(subtractMoney(bridge.bridgeCalculatedActual, amountAfterVisible)), previous: position, next: subtotal });
-  if (Math.abs(Number(bridge.residual)) >= .01) adjustments.push({ key: "unexplained", label: "Écart non expliqué", value: formatDelta(bridge.residual), previous: subtotal, next: actual });
-  const steps = [{ key: "debits", label: "Débits", value: formatMoney(bridge.bankOutflows), previous: 0, next: debit }, ...adjustments,
-    { key: "total", label: "Dépenses du mois", value: formatMoney(bridge.actual), previous: 0, next: actual }];
-  const top = Math.max(1, ...steps.flatMap(step => [step.previous, step.next]));
-  const bottom = Math.min(0, ...steps.flatMap(step => [step.previous, step.next]));
-  const percent = (value: number) => `${(value - bottom) / (top - bottom) * 100}%`;
-  return <ol className={styles.waterfall} aria-label="Cascade des ajustements en euros">
-    {steps.map((step, index) => <li key={step.key} data-step={step.key === "unexplained" ? "unknown" : index === 0 || index === steps.length - 1 ? "total" : step.next < step.previous ? "less" : "more"}>
-      <span className={styles.waterfallTrack} aria-hidden style={{ "--exit": percent(step.next) } as CSSProperties}>
-        <i style={{ "--from": percent(Math.min(step.previous, step.next)), "--to": percent(Math.max(step.previous, step.next)) } as CSSProperties} />
-      </span>
-      <span title={step.label}>{step.label}</span><strong>{step.value}</strong>
-    </li>)}
-  </ol>;
+  const { account, rows } = reading ?? {};
+  const total = rows?.find(row => row.key === "total");
+  const gap = rows?.find(row => row.key === "bridge");
+  const ready = useContext(DetailReady);
+  useLayoutEffect(ready, [ready]);
+  return <div className={styles.bankExplanation}>
+    {account && <dl className={styles.bankReceipt}>
+      <div><dt>Solde de départ</dt><dd>{formatMoney(account.opening)}</dd></div>
+      <div><dt>Crédits</dt><dd>{formatDelta(account.credits)}</dd></div>
+      <div><dt>Débits</dt><dd>{formatMoney(account.debits)}</dd></div>
+      <div><dt>Solde de fin</dt><dd>{formatMoney(account.closing)}</dd></div>
+    </dl>}
+    {account && total && <dl className={styles.bankBudgetBridge}>
+      <div><dt>Dépenses du budget</dt><dd><MoneyMetric metric={total.amount} /></dd></div>
+      {gap && total.rest && <div><dt>Reste avant rapprochement</dt><dd><MoneyMetric metric={total.rest} /></dd></div>}
+      {gap && <div><dt>Écart appliqué au reste</dt><dd><MoneyMetric metric={gap.amount} /></dd></div>}
+    </dl>}
+    <DetailState state={state}>{model => <DisplayState node={model.bridge}>{bridge => {
+      const { scoped, outsideBridge, adjustments, residual } = projectBalanceReconciliation(bridge,
+        account && { debits: account.debits, actual: total?.amount.status === "KNOWN" ? total.amount.value : undefined });
+      if (!scoped) {
+        return <p className={styles.note}>Le rapprochement disponible couvre {formatMoney(bridge.bankOutflows)} de débits.
+          Le détail couvrant les chiffres du relevé reste à établir.</p>;
+      }
+      return <>
+        {outsideBridge && <dl className={styles.bankBudgetBridge}>
+          <div><dt>Débits couverts par le rapprochement</dt><dd>{formatMoney(bridge.bankOutflows)}</dd></div>
+          <div><dt>Écart avec les débits du relevé</dt><dd>{formatDelta(outsideBridge)}</dd></div>
+        </dl>}
+        {!account && <dl className={styles.bankBudgetBridge}>
+          <div><dt>Débits rapprochés</dt><dd>{formatMoney(bridge.bankOutflows)}</dd></div>
+          <div><dt>Dépenses du budget</dt><dd>{formatMoney(bridge.actual)}</dd></div>
+          <div><dt>Écart</dt><dd>{formatDelta(bridge.gap)}</dd></div>
+        </dl>}
+        {!!adjustments.length && <DetailGroup title="Ajustements identifiés sur ce périmètre">
+          <PagedRows label="Pages de mouvements" items={adjustments} size={4}>{lines => <ul className={styles.adjustments}>
+            {lines.map(line => <li key={line.lineId}><span>{line.label}</span><strong>{formatDelta(line.signedAmount)}</strong></li>)}
+          </ul>}</PagedRows>
+        </DetailGroup>}
+        {residual && <p className={styles.coverageNote}>Écart restant à expliquer dans le rapprochement <strong>{formatDelta(residual)}</strong></p>}
+      </>;
+    }}</DisplayState>}</DetailState>
+  </div>;
 }
 
 function MinimalDetail({ scope }: { readonly scope: HistoryScope }) {
@@ -263,23 +265,11 @@ function CategoryProfile({ axes }: { readonly axes: readonly { readonly label: s
   </DetailGroup>;
 }
 
-function SegmentDetail({ scope, params, contributorKey, categoryBySubcategory, onContributors }: {
+function SegmentDetail({ scope, params }: {
   readonly scope: HistoryScope;
   readonly params: Extract<HistoryOverlayTarget, { kind: "segment" }>["params"];
-  readonly contributorKey: string;
-  readonly categoryBySubcategory: Readonly<Record<string, string>>;
-  readonly onContributors: (key: string, ids: readonly string[]) => void;
 }) {
   const state = useQueryRuntime({ resource: queryResourceKeys.historySpendingSegmentDetail, scope, params });
-  const model = state.status === "success" ? state.response.data : undefined;
-  useLayoutEffect(() => {
-    if (!model) return;
-    const categories = journalItems(model.contributors).flatMap(row => {
-      if (row.grain === "CATEGORY") return [row.contributorId];
-      return Object.hasOwn(categoryBySubcategory, row.contributorId) ? [categoryBySubcategory[row.contributorId]!] : [];
-    });
-    onContributors(contributorKey, categories);
-  }, [model, contributorKey, categoryBySubcategory, onContributors]);
   return <DetailState state={state}>{model =>
     <DetailCanvas side lead={<DetailHero icon="categories">
       <DisplayState node={model.amount}>{amount => <DetailMetric label="Montant du poste"><MoneyMetric metric={amount} /></DetailMetric>}</DisplayState>

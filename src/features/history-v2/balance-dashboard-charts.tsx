@@ -105,13 +105,12 @@ function DailyAmounts({ days, activeDate, linked, includeFixed, onInspect, onPre
     replaceViewSearch({ charges: next === "total" ? "toutes" : undefined });
   }
   return <section className={styles.dailyTrend} aria-label="Dépenses par jour">
-    <header className={styles.dailyHeader}>
-      <h3>Dépenses par jour</h3>
-      {hasFixedBreakdown && hasTotals && <div className={styles.dailyOptions} data-mode={mode} role="group" aria-label="Type de dépenses">
+    {hasFixedBreakdown && hasTotals && <header className={styles.dailyHeader}>
+      <div className={styles.dailyOptions} data-mode={mode} role="group" aria-label="Type de dépenses">
         <button type="button" aria-pressed={mode === "withoutFixed"} onClick={() => selectMode("withoutFixed")}>Hors charges fixes</button>
         <button type="button" aria-pressed={mode === "total"} onClick={() => selectMode("total")}>Toutes</button>
-      </div>}
-    </header>
+      </div>
+    </header>}
     <div className={styles.dailyPlot} style={{ "--daily-zero": `${zero}%`, "--day-width": `${100 / days.length}%` } as CSSProperties} role="group"
       aria-label="Sélectionner un jour · montants sur une échelle commune"
       onPointerLeave={() => { setHoveredIndex(undefined); onPreview(); }} onBlur={event => {
