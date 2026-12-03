@@ -30,14 +30,16 @@ assert.equal(globalAnalysisEntryHref("2027-09"), "/analyse-globale?month=2027-09
 assert.equal(globalAnalysisEntryHref("2027-10"), "/analyse-globale?month=2027-10");
 assert.equal(globalAnalysisEntryHref("2028-01"), "/analyse-globale");
 assert.equal(workspacePeriodHref("2025-08", "/analyse-globale"), "/mois-a-venir/composer?month=2025-08");
-for (const month of ["2026-08", "2026-09", "2026-10"]) {
+for (const month of ["2026-08", "2026-09", "2026-10", "2026-11"]) {
   assert.equal(workspacePeriodHref(month, "/analyse-globale"), realizedComposerHref(month));
   assert.equal(workspacePeriodHref(month, "/mois-a-venir/composer/calendrier"), `/mois-a-venir/composer/calendrier?month=${month}`);
 }
-assert.equal(workspacePeriodHref("2026-07", "/analyse-globale"), "/mois-a-venir/juillet-v2");
-assert.equal(workspacePeriodHref("2026-05", "/mois-a-venir/composer/bilan"), "/mois-a-venir/composer/bilan?month=2026-05");
-assert.equal(workspacePeriodHref("2026-07", "/mois-a-venir/composer/bilan"), "/mois-a-venir/juillet-v2");
-assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/bilan"), "/mois-a-venir?month=2027-09");
+assert.equal(workspacePeriodHref("2026-07", "/analyse-globale"), realizedComposerHref("2026-07"));
+for (const month of [...ARCHIVED_REALIZED_MONTHS, "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]) {
+  assert.equal(workspacePeriodHref(month, "/mois-a-venir/composer/bilan", "2026-12"), `/mois-a-venir/composer/bilan?month=${month}`);
+}
+assert.equal(workspacePeriodHref("2026-12", "/mois-a-venir/composer/bilan", "2026-12"), "/mois-a-venir?month=2026-12");
+assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/bilan", "2026-12"), "/mois-a-venir?month=2027-09");
 assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/calendrier"), "/mois-a-venir/composer/calendrier?month=2027-09");
 assert.match(probableMerchantPlace("Maison Regnier", "Paiement par carte - X1111 MAISON REGNIER CHAUD")?.address ?? "", /Chaudes-Aigues/);
 

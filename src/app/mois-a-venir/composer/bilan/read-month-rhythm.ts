@@ -1,12 +1,12 @@
 "use server";
 
 import { parseMoney } from "@/core/money";
-import { ARCHIVED_REALIZED_MONTHS } from "@/domain/phase2/planner/realized-month-entry";
+import { isWorkspaceMonth } from "../../month-entry";
 import { expandGlobalBackgroundFoodReadModel, type GlobalBackgroundRhythmsReadModel } from "@/query-api/global-v2";
 import { createGlobalV2ProductionRuntime, readGlobalV2ProductionSnapshot } from "@/server/query/global-v2-production-loader";
 
 export async function readBalanceMonthRhythm(month: string, domain: "food" | "car") {
-  if (!ARCHIVED_REALIZED_MONTHS.some(value => value === month) || (domain !== "food" && domain !== "car")) return null;
+  if (!isWorkspaceMonth(month) || (domain !== "food" && domain !== "car")) return null;
 
   try {
     const runtime = await createGlobalV2ProductionRuntime();

@@ -40,7 +40,6 @@ import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { replaceViewSearch } from "@/components/layout/view-search";
 import { startDetailTiming } from "@/components/layout/detail-timing";
 import { composerBalanceHref } from "@/app/mois-a-venir/month-entry";
-import { isArchivedRealizedMonth } from "@/domain/phase2/planner/realized-month-entry";
 import { AtomicDetailPages } from "./atomic-detail-pages";
 import { GlobalLayoutMotion, useGlobalLayoutMotion } from "./global-layout-motion";
 import atomic from "./global-atomic.module.css";
@@ -1302,8 +1301,8 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
                       {chartReadout !== undefined && chartReadoutReference !== undefined && <span>{formatMoney(chartReadout - chartReadoutReference, { signed: true })} vs habituel</span>}</>
                       : <span>Survole ou sélectionne un mois pour lire son montant.</span>}
                   </div>
-                  {selectedMonth && <Link className={atomic.monthLink} href={isArchivedRealizedMonth(selectedMonth) ? composerBalanceHref(selectedMonth) : `/mois-a-venir/composer?month=${encodeURIComponent(selectedMonth)}`}>
-                    {isArchivedRealizedMonth(selectedMonth) ? "Bilan" : "Cartes"} · {frenchMonth(selectedMonth)} <ChevronRight size={13} aria-hidden /></Link>}
+                  {selectedMonth && <Link className={atomic.monthLink} href={composerBalanceHref(selectedMonth)}>
+                    Bilan · {frenchMonth(selectedMonth)} <ChevronRight size={13} aria-hidden /></Link>}
                   {selectedMonth === certifiedThrough.slice(0, 7) && latestDrivers.length > 0 && <ul className={atomic.monthDrivers} aria-label="Postes les plus éloignés de l’habitude" data-budget-reveal>
                     {latestDrivers.map(row => {
                       const label = humanLabel(row.labelKey).replace(/^(?:Hausse|Baisse|Stable) · /u, "");

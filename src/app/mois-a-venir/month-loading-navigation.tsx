@@ -20,10 +20,12 @@ export function MonthLoadingNavigation({ view, pilot = false }: { view: MonthLoa
   const cards = month ? { label: "Cartes", href: realizedComposerHref(month) } : undefined;
   const imported = isImportedRealizedMonth(month);
   const archived = isArchivedRealizedMonth(month) || month === JULY_COMPOSER_MONTH;
+  const currentMonth = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", timeZone: "Europe/Paris" }).format(new Date());
   const forecast = { label: "Prévisions", href: month ? monthPlanningHref(month, imported ? "previsions" : undefined) : "/mois-a-venir" };
   const balance = { label: "Bilan du mois", href: composerBalanceHref(month) };
   const active: Tab | undefined = { cards, calendar, forecast, balance }[view];
-  const tabs = [view !== "forecast" || imported ? cards : undefined, calendar, archived ? balance : forecast];
+  const tabs = [view !== "forecast" || imported ? cards : undefined, calendar,
+    view === "balance" || (view !== "forecast" && month !== "" && month < currentMonth) || archived ? balance : forecast];
 
   return <AppToolbarContent className={styles.compactToolbar}>
     <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>

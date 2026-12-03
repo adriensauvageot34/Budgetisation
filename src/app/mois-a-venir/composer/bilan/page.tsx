@@ -7,12 +7,12 @@ import { savingsMoney } from "@/domain/phase2/savings-goals";
 import { readBalanceDailySeries, readHistoryBalance } from "@/app/history-balance-data";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { parseYearMonth } from "@/core/time";
-import { ARCHIVED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { parseHistoryOverlaySearch } from "@/features/history-v2";
 import { ComposerBalanceDashboard } from "@/features/history-v2/balance-dashboard";
 import { readAuthenticatedSubcategoryPresentation } from "@/server/query/runtime";
 import { withProductAuthentication } from "@/app/product-query";
-import { composerCalendarHref, forecastWindowMonths } from "../../month-entry";
+import { composerCalendarHref, forecastWindowMonths, isWorkspaceMonth } from "../../month-entry";
 import styles from "../composer.module.css";
 import balanceStyles from "@/features/history-v2/balance-dashboard.module.css";
 import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
@@ -32,7 +32,7 @@ export default async function ComposerBalancePage({
 }) {
   const search = await searchParams;
   const monthKey = typeof search.month === "string" ? search.month : "";
-  if (![...ARCHIVED_REALIZED_MONTHS, JULY_COMPOSER_MONTH, ...forecastWindowMonths].includes(monthKey)) redirect("/mois-a-venir");
+  if (!isWorkspaceMonth(monthKey)) redirect("/mois-a-venir");
   const { context } = await withProductAuthentication(getBootstrapSession);
   if (!context.household) notFound();
   if (monthKey >= planningDate(context.household.timezone).slice(0, 7)) redirect(composerCalendarHref(monthKey));

@@ -19,7 +19,7 @@ import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createMonthSourceCache } from "@/server/phase2/month-source-cache";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { isArchivedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
-import { archivedForecastCutoff, monthEntry, monthPlanningHref, showsArchivedForecast } from "./month-entry";
+import { archivedForecastCutoff, composerBalanceHref, isWorkspaceMonth, monthEntry, monthPlanningHref, showsArchivedForecast } from "./month-entry";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
 import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
@@ -55,6 +55,9 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const entry = monthEntry(today, params.month, context.periods);
   const { currentMonth, targetMonth } = entry;
   if (params.simulation !== undefined) redirect(monthPlanningHref(targetMonth));
+  if (params.vue === "bilan" && targetMonth < currentMonth && isWorkspaceMonth(targetMonth)) {
+    redirect(composerBalanceHref(targetMonth));
+  }
   if (targetMonth === JULY_COMPOSER_MONTH && targetMonth < currentMonth) {
     redirect(realizedComposerHref(targetMonth));
   }

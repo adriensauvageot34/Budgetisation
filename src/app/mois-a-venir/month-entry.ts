@@ -37,9 +37,10 @@ export function globalAnalysisEntryHref(month = "") {
   return isWorkspaceMonth(month) ? `${globalAnalysisHref}?month=${month}` : globalAnalysisHref;
 }
 
-export function workspacePeriodHref(period: string, pathname: string) {
+export function workspacePeriodHref(period: string, pathname: string, currentMonth?: string) {
   const realized = isArchivedRealizedMonth(period) || period === JULY_COMPOSER_MONTH;
-  if (pathname === "/mois-a-venir/composer/bilan" && realized) return composerBalanceHref(period);
+  if (pathname === "/mois-a-venir/composer/bilan" && (currentMonth === undefined
+    ? realized : isWorkspaceMonth(period) && period < currentMonth)) return composerBalanceHref(period);
   if (pathname === "/mois-a-venir/composer/calendrier" && isWorkspaceMonth(period)) {
     return composerCalendarHref(period);
   }

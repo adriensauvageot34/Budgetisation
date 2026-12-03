@@ -38,7 +38,7 @@ export function MonthPicker() {
     if (menu.current) menu.current.open = false;
     const destination = search.get("view") === "kanban" && isWorkspaceMonth(nextPeriod) ? composerKanbanHref(nextPeriod)
       : forecast && nextPeriod >= currentMonth && forecastWindowMonths.includes(nextPeriod)
-      ? monthPlanningHref(nextPeriod, "previsions") : workspacePeriodHref(nextPeriod, pathname);
+      ? monthPlanningHref(nextPeriod, "previsions") : workspacePeriodHref(nextPeriod, pathname, currentMonth);
     const href = destination.startsWith("/mois-a-venir/composer/bilan?") && pathname === "/mois-a-venir/composer/bilan" && search.get("charges") === "toutes"
       ? `${destination}&charges=toutes` : destination;
     setNotice(null);
