@@ -48,6 +48,8 @@ import { ForecastGroceryRemainder } from "./forecast-adjustment-controls";
 import { PreserveForecastButton } from "./month-decision-tools";
 import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-tracking";
 import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
+import { projectForecastLeisureDetail } from "@/server/phase2/forecast-leisure-detail";
+import { ForecastLeisureTiles } from "./forecast-leisure-detail";
 
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const exactEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
@@ -305,6 +307,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
     observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
   const purchaseRows = cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair));
+  const leisureDetail = projectForecastLeisureDetail(predictionEvidence, targetMonth, today, observedEntries, plannedExpenses, planCards);
   const left = budgetModules(journey, {
     resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires estimés · " + forecastMoney(salaries),
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
@@ -354,7 +357,13 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     essential: <ForecastBreakdown rows={essentialRows.filter(row => ![...essentialStageKeys, "manon-work-mobility"].includes(row.id))} />,
     "work-adrien": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-adrien" />{optionalDetail(forecastWorkKeys["work-adrien"])}</>,
     "work-manon": <><BenefitPostFunding wallets={scenario.benefitWallets} post="work-manon" />{optionalDetail(forecastWorkKeys["work-manon"])}</>,
-    leisure: <><BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />{optionalDetail(leisureForecastKeys)}</>,
+    leisure: <>
+      <ForecastLeisureTiles rows={leisureDetail} />
+      <BenefitPostFunding wallets={scenario.benefitWallets} post="leisure" />
+      {leisureDetail.length && optionalRows.some(row => leisureForecastKeys.some(key => key === row.id))
+        ? <ForecastBreakdown rows={[{ id: "leisure-estimates", label: "Détail des estimations", detail: optionalDetail(leisureForecastKeys) }]} />
+        : optionalDetail(leisureForecastKeys)}
+    </>,
     savings: <>
       {!readOnly && <Link href={returnToForecast("/cagnottes?month=" + targetMonth, originFor("savings"))} prefetch={false}>Gérer les réservations de ce mois dans Cagnottes</Link>}
       {goalRows.length > 0 && <ForecastBreakdown rows={goalRows} useFocus />}

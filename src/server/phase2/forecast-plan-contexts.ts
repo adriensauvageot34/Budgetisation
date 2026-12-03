@@ -2,6 +2,7 @@ import "server-only";
 import { isForecastDate } from "@/domain/phase2/forecast-trial";
 import type { CompiledSemanticPlanV1 } from "@/domain/phase2/planner/compiler-contract";
 import type { PlanSemanticStateV1 } from "@/domain/phase2/planner/semantic-state";
+import { presetForContext } from "@/domain/phase2/planner/composer-presets";
 import { total } from "./forecast-budget-presentation";
 import type { MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 
@@ -23,7 +24,8 @@ export function forecastPlanContexts(preview: { compiled: Pick<CompiledSemanticP
     const components = byRoot.get(context.contextOccurrenceId) ?? [];
     const fields = source.fields;
     const physical = ["restaurant", "activity", "family-visit", "night-out", "short-stay"].includes(source.templateKey);
-    return [{ id: context.contextOccurrenceId, label: typeof source.fields.label === "string" ? source.fields.label
+    return [{ id: context.contextOccurrenceId, templateKey: source.templateKey, presetKey: presetForContext(source)?.presetKey,
+      label: typeof source.fields.label === "string" ? source.fields.label
       : components[0]?.label ?? "Carte à compléter",
       date: isForecastDate(fields.plannedDate) ? fields.plannedDate : null,
       endDate: isForecastDate(fields.endDate) ? fields.endDate : null,

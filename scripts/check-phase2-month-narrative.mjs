@@ -204,6 +204,25 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
+const { projectForecastLeisureDetail } = require("../src/server/phase2/forecast-leisure-detail.ts");
+const leisureHistory = ["2026-07", "2026-08", "2026-09"].flatMap((month, index) => [
+  { operationId: "restaurant-" + month, date: month + "-04", amount: String(20 * (index + 1)), subcategory: "Restaurant" },
+  { operationId: "work-" + month, date: month + "-05", amount: "300.00", subcategory: "Restaurant", preciseType: "Repas du midi au travail" },
+  { operationId: "bar-" + month, date: month + "-05", amount: String(10 * (index + 1)), subcategory: "Bar" },
+]);
+const leisureEvidence = { ...live.predictionEvidence, history: { ...live.predictionEvidence.history, economicEntries: leisureHistory } };
+const barCard = { ...project("20.00"), targetMonth: "2026-10", familyKey: "outing", subtypeKey: "bar", context: {},
+  costItems: [{ quantity: "1", unitAmount: "20.00", baselineKey: null, modulePath: ["bar"] }] };
+const observedLeisure = [{ operationId: "paid-bar", date: "2026-10-01", amount: "12.00", subcategory: "Bar" }];
+const leisure = projectForecastLeisureDetail(leisureEvidence, "2026-10", "2026-10-01", observedLeisure,
+  [barCard, { ...barCard, observedMatch: true }]);
+assert.deepEqual(leisure[0].transaction, { low: "30.00", central: "40.00", high: "50.00" });
+assert.deepEqual(leisure[1].monthly, { low: "15.00", central: "20.00", high: "25.00" });
+assert.equal(leisure[1].observed, "12.00");
+assert.equal(leisure[1].planned, "20.00");
+const expandedLeisure = renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"), initialFocus: { row: "leisure" },
+  predictionEvidence: leisureEvidence, observedEntries: observedLeisure });
+assert.match(expandedLeisure, /data-leisure-type="restaurant".*Par paiement.*Par mois avec achat.*data-leisure-type="bar".*Bars et apéros/s);
 const { presentBudgetJourney, forecastBudgetReading, forecastFixedEvidence, presentForecastDecision, total } = require("../src/server/phase2/forecast-budget-presentation.ts");
 const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts } = require("../src/server/phase2/month-goals.ts");
 const monthlyGoals = { version: "month-decision@v2", assumptions: {}, goal: "150.00",

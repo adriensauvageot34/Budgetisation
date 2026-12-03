@@ -1,0 +1,52 @@
+.module {
+  display: grid;
+  gap: 7px;
+}
+.module header { display: grid; gap: 2px; }
+.module h3 { font-weight: 800; font-size: .9rem; }
+.module p, .tile small {
+  color: #5c4b65;
+  font-size: .67rem;
+  line-height: 1.3;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tile {
+  --tile-wash: #f0e5f7;
+  --tile-ink: #594079;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid color-mix(in srgb, var(--tile-ink) 18%, white);
+  border-radius: 9px;
+  background: linear-gradient(155deg, var(--tile-wash), #fffbfe 75%);
+}
+.tile:is([data-leisure-type="restaurant"], [data-leisure-type="takeaway"]) { --tile-wash: #f8e6e1; --tile-ink: #7d3b4e; }
+.tile[data-leisure-type="bar"] { --tile-wash: #f8eddc; --tile-ink: #785020; }
+.tile[data-leisure-type="night"] { --tile-wash: #eee2f9; --tile-ink: #603881; }
+.tile[data-leisure-type="activity"] { --tile-wash: #e6f0ee; --tile-ink: #285d56; }
+.tile:is([data-leisure-type="clothing"], [data-leisure-type="gift"]) { --tile-wash: #f7e5ef; --tile-ink: #7a4162; }
+.title { display: flex; align-items: center; gap: 6px; min-height: 38px; }
+.title img { flex: none; }
+.title h4 { min-width: 0; font-size: .75rem; font-weight: 800; line-height: 1.14; }
+.prices { display: grid; gap: 5px; margin: 2px 0 0; }
+.prices dt { color: #5c4b65; font-size: .66rem; }
+.prices dd {
+  margin: 0;
+  color: var(--tile-ink);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.primary dd { font-size: .95rem; }
+.primary dd.sparse { font-size: .75rem; }
+.month { padding-top: 4px; border-top: 1px solid #daccdf; }
+.month dd { font-size: .8rem; }
+.statuses { display: grid; gap: 2px; margin-top: 4px; }
