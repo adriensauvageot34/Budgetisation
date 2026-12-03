@@ -1,8 +1,10 @@
 .overview {
   display: grid;
   gap: 4px;
+  margin-block: 6px;
   color: #302241;
 }
+.overview h3 { font-size: .82rem; font-weight: 800; }
 
 .cards, .fundingDetails {
   display: grid;
@@ -38,10 +40,9 @@
 .cardName { justify-content: flex-start; align-items: center; color: var(--wallet-ink); }
 .cardName > span { margin-inline-start: auto; font-size: .68rem; }
 .cardBalance > strong { color: var(--wallet-ink); font-size: 1.07rem; }
-.cardBalance > span, .cardNumbers, .hint { font-size: .71rem; }
+.cardBalance > span, .cardNumbers { font-size: .71rem; }
 .cardNumbers { display: grid; gap: 2px; padding-block-start: 4px; border-block-start: 1px solid #71578a26; }
 .cardNumbers b, .cardBalance strong { white-space: normal; }
-.hint { color: #583886; padding-inline: 3px; }
 
 .simulator {
   display: grid;

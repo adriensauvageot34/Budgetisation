@@ -1,7 +1,8 @@
 import { CreditCard } from "lucide-react";
 import { BENEFIT_PROVIDERS, type BenefitProvider } from "@/domain/phase2/benefit-wallets";
 import type { BenefitSpendingPost, BenefitWalletProjection, BenefitWalletProjections } from "@/server/phase2/benefit-wallet-funding";
-import type { ForecastModule } from "./forecast-dashboard";
+import type { ForecastRow } from "./forecast-dashboard";
+import { ForecastBreakdown } from "./forecast-breakdown";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastJump } from "./forecast-decision";
 import { day, forecastMoney } from "./forecast-budget";
@@ -12,7 +13,6 @@ const postLabels: Record<BenefitSpendingPost, string> = {
   groceries: "Courses alimentaires", leisure: "Restaurants et sorties", "work-adrien": "Repas au travail · Adrien",
   "work-manon": "Repas au travail · Manon", other: "Autres achats en titres",
 };
-const rowId = "benefit-ticket";
 
 function usedLabel(amount: string | null, partial: boolean) {
   return amount !== null && partial && Number(amount) > 0 ? "Au moins " + forecastMoney(amount) : forecastMoney(amount);
@@ -22,43 +22,45 @@ function usable(wallet: BenefitWalletProjection) {
   return wallet.mealsForecastAvailable ? wallet.remainingCapacityAfterForecast.central : wallet.availableCapacity;
 }
 
-export function forecastBenefitWallets({ wallets, personNames, readOnly }: {
+export function ForecastBenefitWallets({ wallets, personNames, readOnly, loadings }: {
   wallets: BenefitWalletProjections;
   personNames: Readonly<Record<string, string>>;
   readOnly?: boolean;
-}): ForecastModule {
+  loadings: readonly ForecastRow[];
+}) {
   const models = BENEFIT_PROVIDERS.map(provider => {
     const wallet = wallets[provider];
     return { wallet, provider, name: names[provider],
       holder: wallet.ownerPersonId ? personNames[wallet.ownerPersonId] ?? null : null };
   });
-  return {
-    id: "benefit-wallets", title: "Titres-restaurant", icon: "restaurant", variant: "plan",
-    rows: [{ id: rowId, label: "Suivi des titres-restaurant", readout: <span className={styles.overview}>
-      <span className={styles.cards}>{models.map(({ wallet, provider, name, holder }) => {
-        const activity = wallet.monthlyUse;
-        const remaining = usable(wallet);
-        return <span key={provider} data-benefit-provider={provider} className={styles.card}>
-          <span className={styles.cardName}><CreditCard aria-hidden size={16} /><b>{name}</b>
-            <span>{holder ?? "Titulaire à confirmer"}</span></span>
-          <span className={styles.cardBalance}>
-            <span>{remaining !== null && !wallet.mealsForecastAvailable ? "Avant estimation des repas" : "Reste utilisable ce mois"}</span>
-            <strong>{forecastMoney(remaining)}</strong></span>
-          <span className={styles.cardNumbers}>
-            <span>Utilisés{activity.future ? "" : " au " + day(wallet.currentBalanceKnowledge.asOfDate)}
-              <b>{activity.future ? "À venir" : usedLabel(activity.used, activity.partial)}</b></span>
-            <span>Prévus sur les cartes <b>{forecastMoney(activity.planned)}</b></span>
-            {Number(activity.pending) > 0 && <span>Cartes à rapprocher <b>{forecastMoney(activity.pending)}</b></span>}
-          </span>
-        </span>;
-      })}</span>
-      <span className={styles.hint}>Voir les usages du mois</span>
-    </span>, detail: <>
-      <div className={styles.fundingDetails}>
-        {models.map(({ wallet, provider, name }) => <WalletFundingDetails key={provider} wallet={wallet} name={name} readOnly={readOnly} />)}
-      </div>
-    </> }],
-  };
+  return <section className={styles.overview} aria-label="Titres-restaurant du mois">
+    <h3>Titres-restaurant</h3>
+    <div className={styles.cards}>{models.map(({ wallet, provider, name, holder }) => {
+      const activity = wallet.monthlyUse;
+      const remaining = usable(wallet);
+      return <div key={provider} data-benefit-provider={provider} className={styles.card}>
+        <span className={styles.cardName}><CreditCard aria-hidden size={16} /><b>{name}</b>
+          <span>{holder ?? "Titulaire à confirmer"}</span></span>
+        <span className={styles.cardBalance}>
+          <span>{remaining !== null && !wallet.mealsForecastAvailable ? "Avant estimation des repas" : "Reste utilisable ce mois"}</span>
+          <strong>{forecastMoney(remaining)}</strong></span>
+        <span className={styles.cardNumbers}>
+          <span>Utilisés{activity.future ? "" : " au " + day(wallet.currentBalanceKnowledge.asOfDate)}
+            <b>{activity.future ? "À venir" : usedLabel(activity.used, activity.partial)}</b></span>
+          <span>Prévus sur les cartes <b>{forecastMoney(activity.planned)}</b></span>
+          {Number(activity.pending) > 0 && <span>Cartes à rapprocher <b>{forecastMoney(activity.pending)}</b></span>}
+        </span>
+      </div>;
+    })}</div>
+    <ForecastBreakdown rows={[{ id: "benefit-usage", label: loadings.length ? "Voir les usages et les chargements" : "Voir les usages du mois",
+      detail: <>
+        <div className={styles.fundingDetails}>
+          {models.map(({ wallet, provider, name }) => <WalletFundingDetails key={provider} wallet={wallet} name={name} readOnly={readOnly} />)}
+        </div>
+        {loadings.length > 0 && <ForecastBreakdown rows={loadings} />}
+      </>,
+    }]} />
+  </section>;
 }
 
 function WalletFundingDetails({ wallet, name, readOnly }: { wallet: BenefitWalletProjection; name: string; readOnly?: boolean }) {
@@ -106,7 +108,7 @@ export function BenefitPostFunding({ wallets, post }: { wallets: BenefitWalletPr
       <strong>{names[provider]}</strong>
       <BenefitUseAmounts amounts={amounts} partial={wallet.monthlyUse.partial} />
     </div>) : <span>Aucun paiement ni montant affecté dans les données disponibles pour ce poste.</span>}
-    <ForecastJump row={rowId}>Reste du mois · {BENEFIT_PROVIDERS.map(provider =>
+    <ForecastJump row="resources">Reste du mois · {BENEFIT_PROVIDERS.map(provider =>
       names[provider] + " " + forecastMoney(usable(wallets[provider]))).join(" · ")}</ForecastJump>
   </section>;
 }

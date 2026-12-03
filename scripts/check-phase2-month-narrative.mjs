@@ -204,6 +204,14 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
+assert.doesNotMatch(html, /data-forecast-module="benefit-wallets"|data-benefit-provider=/u);
+for (const row of ["resources", "benefit-ticket"]) {
+  const resourcesMarkup = renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"), initialFocus: { row } });
+  const fundingModule = resourcesMarkup.slice(resourcesMarkup.indexOf('data-forecast-module="funding"'),
+    resourcesMarkup.indexOf('data-forecast-module="essentials"'));
+  assert.match(fundingModule, /data-budget-step="resources"[^>]*data-row-open="true".*data-benefit-provider="SWILE".*data-benefit-provider="EDENRED".*Voir les usages et les chargements/su);
+  assert.doesNotMatch(resourcesMarkup, /data-forecast-module="benefit-wallets"/u);
+}
 const { projectForecastLeisureDetail } = require("../src/server/phase2/forecast-leisure-detail.ts");
 const leisureHistory = ["2026-07", "2026-08", "2026-09"].flatMap((month, index) => [
   { operationId: "restaurant-" + month, date: month + "-04", amount: String(20 * (index + 1)), subcategory: "Restaurant" },

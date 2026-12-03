@@ -61,7 +61,7 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
       { id: "projects", label: "Cartes du mois", content: details.projects },
       { id: "goal", label: "Objectif", content: goalEditor },
     ]} /> : <>{goalEditor}{details[id]}</>;
-    return { id, ...(id === "leisure" ? { aliases: ["projects"] } : {}),
+    return { id, aliases: id === "leisure" ? ["projects"] : id === "resources" ? ["benefit-ticket"] : undefined,
       label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
       illustration: id === "optional" && specific ? "categories" : icon, budget: step,

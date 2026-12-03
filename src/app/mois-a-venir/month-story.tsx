@@ -28,7 +28,7 @@ import { MonthSavingsSection } from "./month-savings-section";
 import { BankStockCard } from "./bank-stock-card";
 import { MonthControlLink } from "./month-control-center";
 import { ForecastDashboard, ForecastFacts, ForecastLines, type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { BenefitPostFunding, forecastBenefitWallets } from "./forecast-benefit-wallets";
+import { BenefitPostFunding, ForecastBenefitWallets } from "./forecast-benefit-wallets";
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
@@ -199,13 +199,16 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       status, estimatedDate: status === "due" && item.dateCertainty === "HISTORICAL_ESTIMATE",
       href: item.date ? forecastCalendarDay(item.date, originFor("fixed"), item.key) : undefined };
   });
-  const resourceRows: ForecastRow[] = resources.map(resource => ({
+  const resourceRow = (resource: typeof resources[number]): ForecastRow => ({
     id: resource.key, label: resource.label, value: forecastMoney(resource.amount),
-    note: resource.pocket === "MEAL_BENEFIT" ? "Titres-restaurant" : undefined,
+    note: resource.pocket === "MEAL_BENEFIT" ? "Chargement du mois" : undefined,
     detail: <ResourceEditor resource={resource} targetMonth={targetMonth} controls={false} readOnly={readOnly}
       walletObservation={resource.key === "benefit:swile" ? scenario.benefitWallets.SWILE.latestObservation
         : resource.key === "benefit:edenred" ? scenario.benefitWallets.EDENRED.latestObservation : null} />,
-  }));
+  });
+  const resourceRows = resources.filter(resource => resource.pocket !== "MEAL_BENEFIT").map(resourceRow);
+  const benefitResources = resources.filter(resource => resource.pocket === "MEAL_BENEFIT");
+  const benefitLoadings = benefitResources.map(resourceRow);
   const cardRows = plannedExpenses.map(card => {
     const origin = originFor("projects", card.id);
     const edit = composerHref && returnToForecast(composerHref + "&carte=" + encodeURIComponent(card.id), origin);
@@ -328,9 +331,15 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     optional: "Habitudes et activités estimées",
     margin: "Ressources restantes après les dépenses et les réservations",
   }, {
-    resources: <>{resources.some(row => row.pocket === "MEAL_BENEFIT" && row.amount === null) && <p>
-      La marge utilise les ressources chiffrées. Renseignez les chargements du mois pour compléter le calcul des titres-restaurant.
-    </p>}<ForecastBreakdown rows={resourceRows} /><BankStockCard balance={balance} readOnly={readOnly} /></>,
+    resources: <>
+      {resourceRows.length > 0 && <ForecastBreakdown rows={resourceRows} />}
+      <ForecastBenefitWallets wallets={scenario.benefitWallets} readOnly={readOnly} loadings={benefitLoadings}
+        personNames={predictionEvidence?.personNamesById ?? Object.fromEntries(persons.map(person => [person.personId, person.displayName]))} />
+      {benefitResources.some(row => row.amount === null) && <p>
+        La marge utilise les ressources chiffrées. Renseignez les chargements du mois pour compléter le calcul des titres-restaurant.
+      </p>}
+      <BankStockCard balance={balance} readOnly={readOnly} />
+    </>,
     fixed: <ForecastPost amount={journey.amounts.fixed} evidence={fixed} focus={["Charges encore à payer", fixed.due ?? null]}
       context={Number(fixed.pending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
       <ForecastPostOperations title="Échéances du mois" rows={chargeOperations} />
@@ -429,10 +438,6 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       </>,
     }],
   });
-  right.push(forecastBenefitWallets({
-    wallets: scenario.benefitWallets, readOnly,
-    personNames: predictionEvidence?.personNamesById ?? Object.fromEntries(persons.map(person => [person.personId, person.displayName])),
-  }));
   if (modulating) right.push(forecastModulation({
     daily: daily.some(row => row.key === "groceries") ? daily : [{ key: "groceries", label: "Courses alimentaires", available: null }, ...daily],
     optional: adjustable(false), activities: cardRows.filter(card => adjustableCards.has(card.id)), groceryCard: groceryCard?.id,
