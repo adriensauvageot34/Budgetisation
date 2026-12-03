@@ -228,9 +228,15 @@ function capabilities(resource) {
   };
 }
 if (live) {
-  for (const [table, column] of [["categories", "category_id"], ["subcategories", "subcategory_id"], ["merchants", "merchant_id"], ["referentiel_lieu", "place_id"]]) {
-    tables.set(table, await repository.loadEntityRows(table, column));
-  }
+  const [taxonomy, merchants, places] = await Promise.all([
+    repository.loadCalendarEconomicTaxonomy(),
+    repository.loadEntityRows("merchants", "merchant_id"),
+    repository.loadEntityRows("places", "place_id"),
+  ]);
+  tables.set("categories", taxonomy.categories);
+  tables.set("subcategories", taxonomy.subcategories);
+  tables.set("merchants", merchants);
+  tables.set("referentiel_lieu", places);
 }
 const categoryLabels = new Map((tables.get("categories") ?? []).map((row) => [row.category_id, row.nom_canonique]));
 const subcategoryLabels = new Map((tables.get("subcategories") ?? []).map((row) => [row.subcategory_id, row.nom_canonique]));
@@ -246,6 +252,12 @@ const personDirectory = persons.map(({ personId, displayName }) => ({
 const nearbyMonths = (month) => [time.addMonths(month, -1), month, time.addMonths(month, 1)];
 const displayMonths = new Set(live ? targetMonths.flatMap(nearbyMonths) : ["2025-07", ...months, "2026-08"]);
 const artifactMonths = [...new Set([...months, ...displayMonths])].sort();
+if (live) {
+  await repository.preloadEconomicFactsClosure({
+    start: rangeFor(artifactMonths[0]).start,
+    endExclusive: rangeFor(artifactMonths.at(-1)).endExclusive,
+  });
+}
 const calendarArtifacts = [];
 const dailyArtifacts = [];
 for (const month of artifactMonths) {
