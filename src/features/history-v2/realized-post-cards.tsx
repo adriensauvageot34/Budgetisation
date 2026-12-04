@@ -1,0 +1,125 @@
+"use client";
+
+import Image from "next/image";
+import { useLayoutEffect, useRef, useState } from "react";
+import { CalendarDays, CarFront, ChevronLeft, ChevronRight, MapPin, Route, UsersRound } from "lucide-react";
+import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
+import type { RealizedCommute, RealizedPostDetail, RealizedPostOperation } from "@/domain/phase2/realized-budget-posts";
+import type { MomentLifeMoneySummary } from "@/query-api";
+import { HistorySemanticIcon } from "./semantic-icon";
+import { formatFrenchDate } from "./presentation";
+import { formatMoney } from "./renderers";
+import styles from "./realized-post-cards.module.css";
+
+function PostOperationCard({ operation, icon }: { readonly operation: RealizedPostOperation; readonly icon: ClayIconName }) {
+  const { outing, date, label, amount, image, illustration, subtitle, paymentCount } = operation;
+  const title = outing?.title ?? label;
+  const shownDate = outing?.date ?? date;
+  const art = illustration === "coffee" ? "/planned-visuals/builder/clay/drinks/coffee.webp" : image;
+  return <article className={styles.card} data-card-kind={outing ? "outing" : illustration}>
+    <header>
+      <span className={styles.art}>
+        {art ? <Image src={art} width={30} height={30} alt="" draggable={false} unoptimized />
+          : <ClayIcon name={illustration === "night" || illustration === "bar" ? illustration : icon} size={32} />}
+      </span>
+      <strong className={styles.amount}>{formatMoney(amount)}</strong>
+    </header>
+    <h4 title={title}>{title}</h4>
+    {outing ? <div className={styles.context}>
+      {(shownDate || outing.place) && <p><MapPin size={12} aria-hidden />
+        <span>{[shownDate && formatFrenchDate(shownDate, false), outing.place].filter(Boolean).join(" · ")}</span></p>}
+      {!!outing.participants?.length && <p><UsersRound size={12} aria-hidden /><span>{outing.participants.join(", ")}</span></p>}
+      {outing.travel && <p><Route size={12} aria-hidden /><span>{outing.travel}</span></p>}
+    </div> : <div className={styles.context}>
+      {subtitle && subtitle !== title && <p className={styles.subtitle} title={subtitle}>{subtitle}</p>}
+      {shownDate && <p><CalendarDays size={12} aria-hidden />{formatFrenchDate(shownDate, false)}</p>}
+    </div>}
+    {paymentCount !== undefined && (paymentCount > 1 || illustration === "coffee") && <small>{paymentCount} paiement{paymentCount > 1 ? "s" : ""}</small>}
+  </article>;
+}
+
+function CommuteCard({ commute }: { readonly commute: RealizedCommute }) {
+  return <article className={styles.card} data-card-kind="commute">
+    <header><span className={styles.art}><Image src="/brands/promotrans.svg" width={32} height={32} alt="" unoptimized /></span>
+      <strong className={styles.amount}>{formatMoney(commute.amount)}</strong></header>
+    <h4>Carburant estimé</h4>
+    <div className={styles.context}>
+      <p><CarFront size={13} aria-hidden /><span>Domicile ↔ travail · Manon</span></p>
+      <p>{commute.basis === "certified-trips" ? `${commute.days} j. de trajets documentés`
+        : `Repère historique · ${commute.days} j. ouvrés théoriques`}</p>
+    </div>
+    <small>Repère d’usage · hors total des dépenses.</small>
+  </article>;
+}
+
+function RelatedMomentCard({ moment }: { readonly moment: MomentLifeMoneySummary }) {
+  return <article className={styles.card} data-card-kind="outing">
+    <header><span className={styles.art}><HistorySemanticIcon iconKey={moment.fallbackIconKey} size={29} /></span></header>
+    <h4 title={moment.title}>{moment.title}</h4>
+    <div className={styles.context}><p><CalendarDays size={12} aria-hidden />{formatFrenchDate(moment.startDate, false)}</p></div>
+    <small>Moment du mois</small>
+  </article>;
+}
+
+export function RealizedPostCards({ label, icon, detail, contributors, moments }: {
+  readonly label: string;
+  readonly icon: ClayIconName;
+  readonly detail?: RealizedPostDetail;
+  readonly contributors?: readonly RealizedPostOperation[];
+  readonly moments?: readonly MomentLifeMoneySummary[];
+}) {
+  const viewport = useRef<HTMLUListElement>(null);
+  const [{ previous, next }, setEdges] = useState({ previous: false, next: false });
+  const operations = detail?.operations.length ? detail.operations : contributors ?? [];
+  const count = operations.length + (detail?.commute ? 1 : 0) + (moments?.length ?? 0);
+
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    const update = () => {
+      const previous = node.scrollLeft > 2;
+      const next = node.scrollLeft + node.clientWidth < node.scrollWidth - 2;
+      setEdges(edges => edges.previous === previous && edges.next === next ? edges : { previous, next });
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    node.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("scroll", update);
+    };
+  }, [count]);
+
+  function move(direction: -1 | 1) {
+    const node = viewport.current;
+    if (!node) return;
+    const item = node.firstElementChild?.getBoundingClientRect().width ?? 0;
+    node.scrollBy({ left: Math.max(item, node.clientWidth * .72) * direction,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+
+  const grocery = icon === "groceries" && !!detail?.largest;
+  return <div className={styles.rail}>
+    {(grocery || detail?.mealBenefits || previous || next) && <div className={styles.top}>
+      <p>
+        {grocery && <>{detail!.operations.length} paiements · Plus gros {formatMoney(detail!.largest!.amount)}</>}
+        {detail?.mealBenefits && <>{grocery && " · "}{formatMoney(detail.mealBenefits)} relevés sur les titres-restaurant</>}
+      </p>
+      {(previous || next) && <div className={styles.arrows} role="group" aria-label={"Faire défiler les cartes · " + label}>
+        <button type="button" aria-label="Cartes précédentes" disabled={!previous} onClick={() => move(-1)}><ChevronLeft size={17} /></button>
+        <button type="button" aria-label="Cartes suivantes" disabled={!next} onClick={() => move(1)}><ChevronRight size={17} /></button>
+      </div>}
+    </div>}
+    {!!count && <ul ref={viewport} className={styles.viewport} aria-label={"Cartes · " + label} tabIndex={previous || next ? 0 : undefined}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        event.preventDefault();
+        move(event.key === "ArrowRight" ? 1 : -1);
+      }}>
+      {detail?.commute && <li><CommuteCard commute={detail.commute} /></li>}
+      {operations.map(operation => <li key={operation.id}><PostOperationCard operation={operation} icon={icon} /></li>)}
+      {moments?.map(moment => <li key={moment.momentId}><RelatedMomentCard moment={moment} /></li>)}
+    </ul>}
+  </div>;
+}

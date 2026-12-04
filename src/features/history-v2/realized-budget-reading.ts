@@ -66,9 +66,10 @@ export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, sp
     if (fixed || behavior?.status === "KNOWN") {
       const value = fixed?.amount ?? zero;
       const segment = published.find(({ segment }) => segment.axis === "behavior" && segment.bucket === "FIXED");
+      const detail = detailed && compareMoney(detailed.fixed, value) === 0 ? detailed.fixedDetail : undefined;
       rows.push({ key: "fixed", amount: behavior?.status === "PARTIAL" ? { ...behavior, value } : observedAmount(value),
         ...(fixed ? { params: { axis: "behavior", bucket: "FIXED" } } : {}),
-        contributors: contributorsFor(segment) });
+        contributors: contributorsFor(segment), detail });
       assigned = value;
     }
 

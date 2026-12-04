@@ -7,15 +7,40 @@ export const realizedVariablePosts = [
 ] as const;
 
 export type RealizedVariablePost = typeof realizedVariablePosts[number];
-export type RealizedPostOperation = { id: string; label: string; date?: LocalDate; amount: Money };
+export type RealizedOuting = {
+  id: string;
+  title: string;
+  date?: LocalDate;
+  place?: string;
+  participants?: readonly string[];
+  travel?: string;
+};
+export type RealizedPostOperation = {
+  id: string;
+  label: string;
+  date?: LocalDate;
+  amount: Money;
+  subtitle?: string;
+  image?: string;
+  illustration?: "coffee" | "bar" | "night";
+  outing?: RealizedOuting;
+  paymentCount?: number;
+};
+export type RealizedCommute = {
+  amount: Money;
+  days: number;
+  basis: "certified-trips" | "historical-estimate";
+};
 export type RealizedPostDetail = {
   operations: readonly RealizedPostOperation[];
   largest?: RealizedPostOperation;
   mealBenefits?: Money;
+  commute?: RealizedCommute;
 };
 export type RealizedBudgetDetails = {
   total: Money;
   fixed: Money;
+  fixedDetail?: RealizedPostDetail;
   posts: readonly {
     key: RealizedVariablePost;
     amount: Money;

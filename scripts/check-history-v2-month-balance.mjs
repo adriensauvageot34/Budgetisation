@@ -806,6 +806,7 @@ check(() => {
 });
 const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
 const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
+const { projectRealizedCommute, readRealizedOutingContexts } = requirePhase2("@/server/phase2/realized-budget-context");
 check(() => {
   const component = (subcategory, value, options = {}) => {
     const { person = null, preciseType = null, fixed = false, constrained = false, optional = false } = options;
@@ -877,4 +878,60 @@ check(() => {
   assert.deepEqual(projected.posts[0].detail, { operations: [{ ...operation, amount: "25" }],
     largest: { ...operation, amount: "25" }, mealBenefits: "6" });
 });
+check(() => {
+  const entry = (id, amount, subcategory, operation = {}, fixed = false) => ({
+    amount: money(amount), fixed, constrained: false, optional: false,
+    operation: { id, label: subcategory, ...operation },
+    observation: { amount: money(amount), operationId: id, date: "2026-10-01", subcategory,
+      preciseType: null, person: "Adrien", merchant: null, nature: "Variable", importance: null },
+  });
+  const outing = { id: "event:one", title: "Soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture" };
+  const commute = { amount: money(39), days: 15, basis: "certified-trips" };
+  const detail = projectRealizedBudgetPosts([
+    entry("sfr", 20, "Télécom", { label: "SFR", image: "/brands/sfr.svg" }, true),
+    entry("a", 9, "Café au travail", { illustration: "coffee" }),
+    entry("a", 1, "Café au travail", { illustration: "coffee" }),
+    entry("b", 2, "Café au travail", { illustration: "coffee" }),
+    entry("c", 30, "Billet / entrée événement", { outing }),
+    entry("d", 5, "Billet / entrée événement", { outing }),
+  ], undefined, commute);
+  assert.equal(detail.total, "67", "Le carburant estimé ne s’ajoute pas aux dépenses.");
+  assert.equal(detail.fixedDetail.operations[0].image, "/brands/sfr.svg");
+  assert.deepEqual(detail.posts.find(row => row.key === "work-adrien").detail.operations, [
+    { id: "coffee", label: "Cafés au travail", illustration: "coffee", paymentCount: 2, amount: "12" },
+  ]);
+  assert.equal(detail.posts.find(row => row.key === "work-manon").amount, "0");
+  assert.deepEqual(detail.posts.find(row => row.key === "work-manon").detail.commute, commute);
+  const [event] = detail.posts.find(row => row.key === "activities").detail.operations;
+  assert.deepEqual(event.outing, outing);
+  assert.equal(event.amount, "35");
+});
+check(() => {
+  const home = "Domicile Adrien & Manon", office = "Promotrans – Montpellier";
+  const trip = (date, origin = home, destination = office, fuelCost = "1.25") => ({ date, origin, destination, fuelCost });
+  assert.deepEqual(projectRealizedCommute("2026-10", [trip("2026-10-01"), trip("2026-10-02", office, home, "1.5"),
+    trip("2026-10-02", office, "Marie Blachère – Montpellier sud", "99")], []),
+  { amount: "2.75", days: 2, basis: "certified-trips" });
+  const history = ["2026-07-01", "2026-07-02", "2026-07-03"].flatMap(date => [trip(date), trip(date, office, home)]);
+  assert.equal(projectRealizedCommute("2026-10", [], history).basis, "historical-estimate");
+  assert.equal(projectRealizedCommute("2026-10", [], history.slice(0, 2)), undefined);
+});
+await (async () => {
+  const rows = [
+    { operation_id: "a", life_event_id: "event-a", validation_status: "Confirmé", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+    { operation_id: "b", life_event_id: "event-a", validation_status: "Déduit", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+  ];
+  const repo = {
+    loadFinancialLinkRowsByOperationIds: async () => rows,
+    loadEntityRows: async table => table === "places" ? [{ place_id: "place", nom_canonique: "Salle", private_place: false }] : [],
+    loadLifeEventRecords: async () => [{ life_event_id: "event-a", title: "Une soirée", start_date: "2026-10-10", primary_place_id: "place" }],
+    loadLifeEventParticipationRows: async () => [{ life_event_id: "event-a", person_id: "confirmed-person" }],
+    loadLifeEventObservedTravelRows: async () => [{ life_event_id: "event-a", note: "google-timeline:Voiture" }],
+  };
+  const contexts = await readRealizedOutingContexts(repo, [{ operationId: "a" }, { operationId: "b" }], new Map([["confirmed-person", "Adrien"]]));
+  check(() => {
+    assert.deepEqual(contexts.get("a"), { id: "event:event-a", title: "Une soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture" });
+    assert.equal(contexts.has("b"), false);
+  });
+})();
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

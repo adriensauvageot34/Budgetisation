@@ -14,7 +14,7 @@ import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import type { YearMonth } from "@/core/time";
 import type { Money } from "@/core/money";
 import { savingsMoney } from "@/domain/phase2/savings-goals";
-import type { MonthBalanceSummaryReadModel, MonthCategoriesReadModel, MonthLifeMoneyReadModel, MonthSpendingNatureReadModel } from "@/query-api";
+import type { MomentLifeMoneySummary, MonthBalanceSummaryReadModel, MonthCategoriesReadModel, MonthLifeMoneyReadModel, MonthSpendingNatureReadModel } from "@/query-api";
 import { BalanceDetail, type BalanceTarget, type DetailSelection, type OpenDetail } from "./balance-dashboard-details";
 import { AmountBar, AmountBars, BalanceCollections, BalancePurchaseReturn, DetailRows, PagedRows, chartMaximum, formatDelta, metricValue, moneyAmount, stateValue, visibleValue } from "./balance-dashboard-widgets";
 import { DailySpendingTrend, MonthTimeline, SpendingComparison, categoryColors } from "./balance-dashboard-charts";
@@ -27,6 +27,7 @@ import { historyV2Href, overlayTargetKey, parseHistoryOverlaySearch } from "./ro
 import type { BalanceDailySeries, HistoryOverlayTarget, HistoryV2InitialState } from "./types";
 import { useHistoryPageState } from "./use-history-page-state";
 import type { RealizedBudgetPart, RealizedBudgetReading } from "./realized-budget-reading";
+import { RealizedPostCards } from "./realized-post-cards";
 import styles from "./balance-dashboard.module.css";
 
 type PanelKind = "budget" | "account" | "summary" | "categories" | "life" | "review";
@@ -185,6 +186,8 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   const categories = stateValue(state.categories);
   const spending = stateValue(state.spendingNature);
   const life = stateValue(state.lifeMoney);
+  const moments = visibleValue(life?.moments);
+  const relatedMoments = moments?.status === "KNOWN" || moments?.status === "PARTIAL" ? moments.items : [];
   const publications = [summary, categories, spending, life].flatMap(model => model ? [model.publicationMeta] : []);
   if (publications.length && !publicationMetasAreCoherent(publications)) {
     return <p role="alert" className={styles.unavailable}>Le bilan rassemble des versions de données différentes. Actualise la page pour le consulter.</p>;
@@ -288,7 +291,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
       <div className={styles.panelGrid}>
         <div ref={left} className={styles.column} data-side="left">
           <BalanceRegion kind="budget" headingId={id + "-budget-heading"} title="Budget réalisé" icon="overview">
-            {budgetReading.rows.length ? <RealizedBudgetRows reading={budgetReading} savings={savings} />
+            {budgetReading.rows.length ? <RealizedBudgetRows reading={budgetReading} savings={savings} moments={relatedMoments} />
               : <BalanceAtom name="budget-status" priority={100} minimum={1}><p className={styles.note}>Détail des dépenses indisponible pour ce mois.</p></BalanceAtom>}
           </BalanceRegion>
         </div>
@@ -434,9 +437,10 @@ const balanceBudgetLabels = {
   closing: { label: "Solde bancaire en fin de mois", icon: "expenses" },
 } satisfies Record<RealizedBudgetPart["key"], { label: string; icon: ClayIconName }>;
 
-function RealizedBudgetRows({ reading: { basis, rows }, savings }: {
+function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   readonly reading: RealizedBudgetReading;
   readonly savings: readonly SavedAllocation[];
+  readonly moments: readonly MomentLifeMoneySummary[];
 }) {
   const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
   const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
@@ -459,7 +463,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings }: {
       const { label, icon } = balanceBudgetLabels[key];
       const active = selected === key && root?.placement === "budget";
       const open = selected === key && (!root || active);
-      const expandable = !!params || !!contributors?.length || !!detail;
+      const related = key === "activities" && !detail?.operations.length ? moments : undefined;
+      const expandable = !!params || !!contributors?.length || !!detail || !!related?.length;
       const heading = groups.find(group => group.keys.find(name => rows.some(row => row.key === name)) === key)?.label;
       const beforeReconciliation = key === "total" && rows.some(row => row.key === "bridge");
       const positiveMovement = !["opening", "closing", "total"].includes(key) && Number(metricValue(amount)) > 0;
@@ -467,7 +472,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings }: {
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
           <span>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
         <span className={styles.budgetRealizedMoney}>{noClassifiedExpense
-          ? <small>Aucun montant classé</small> : <>{positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" /></>}</span>
+          ? <small>{detail?.commute ? "Trajets estimés" : "Aucun montant classé"}</small>
+          : <>{positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" /></>}</span>
         <span className={styles.budgetRealizedRest}>
           {key === "opening" ? "Départ" : noClassifiedExpense ? "—" : rest && <>
             <span className="sr-only">{restLabel} </span><MoneyMetric metric={rest} partialDisplay="value-only" />
@@ -486,22 +492,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings }: {
               setSelected(open ? undefined : key);
             })}>{trigger}</button> : <div className={styles.budgetRealizedLine}>{trigger}</div>}
           {open && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
-            {!active && detail && <>
-              {key === "groceries" && !!detail.operations.length && <p className={styles.postFacts}><strong>{detail.operations.length}</strong> paiements recensés
-                {detail.largest && <> · Plus gros paiement <strong>{formatMoney(detail.largest.amount)}</strong></>}</p>}
-              {detail.mealBenefits && <p className={styles.postFacts}><strong>{formatMoney(detail.mealBenefits)}</strong> relevés sur les titres-restaurant</p>}
-              {!!detail.operations.length && <PagedRows items={detail.operations} size={3} label={"Achats · " + label}>{operations =>
-                <ul className={styles.postOperations} aria-label={"Achats · " + label}>
-                  {operations.map(operation => <li key={operation.id}>
-                    <span>{operation.label}{operation.date && <small> · {formatFrenchDate(operation.date, false)}</small>}</span>
-                    <strong>{formatMoney(operation.amount)}</strong>
-                  </li>)}
-                </ul>}
-              </PagedRows>}
-            </>}
-            {!active && !detail && !!contributors?.length && <ul aria-label="Principaux postes">
-              {contributors.map(item => <li key={item.id}><span>{item.label}</span><strong>{formatMoney(item.amount)}</strong></li>)}
-            </ul>}
+            {!active && (detail || !!contributors?.length || !!related?.length) &&
+              <RealizedPostCards label={label} icon={icon} detail={detail} contributors={contributors} moments={related} />}
             {!active && params && <button type="button" className={styles.textButton}
               onClick={() => onOpen({ target: { kind: "segment", params }, label, placement: "budget" })}>Voir le détail du poste <span aria-hidden>→</span></button>}
             {active && <DetailSlot kind="segment" placement="budget" />}
