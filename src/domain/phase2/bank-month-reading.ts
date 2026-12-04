@@ -31,3 +31,5 @@ export type BankMonthReading = {
     anchorDate?: LocalDate;
   };
 };
+
+export type BankBalancePoint = { month: string; balance?: BankMonthReading["balance"]; variation?: number; travelSavings?: number };

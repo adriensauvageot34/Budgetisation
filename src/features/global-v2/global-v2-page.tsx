@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Info, Maximize2, Minimize2, RefreshCw, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Info, RefreshCw, Sparkles, X } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { parseMoney, type Money } from "@/core/money";
 import type { MetricEnvelope } from "@/core/metrics";
@@ -35,11 +35,13 @@ import { globalModulePresentation, globalUiCopy } from "./catalog";
 import { economicMetric, economicStructureGroups, economicStructureLabel } from "./economic-ui";
 import { emitGlobalV2UxEvent } from "./instrumentation";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
-import { focusCategoryRankingRow, useCategoryRankingScroll } from "@/components/layout/category-ranking";
+import { focusCategoryRankingRow } from "@/components/layout/category-ranking";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { replaceViewSearch } from "@/components/layout/view-search";
 import { startDetailTiming } from "@/components/layout/detail-timing";
 import { composerBalanceHref } from "@/app/mois-a-venir/month-entry";
+import type { BankBalancePoint } from "@/domain/phase2/bank-month-reading";
+import { BankBalanceChart } from "./bank-balance-chart";
 import { AtomicDetailPages } from "./atomic-detail-pages";
 import { GlobalLayoutMotion, useGlobalLayoutMotion } from "./global-layout-motion";
 import atomic from "./global-atomic.module.css";
@@ -57,6 +59,7 @@ import styles from "./global-v2.module.css";
 export type GlobalV2PageBundle = {
   readonly initial: GlobalInitialReadModel;
   readonly newerPublication?: GlobalReadModelPublicationMeta;
+  readonly bankBalances?: readonly BankBalancePoint[];
 };
 
 const moduleSlugs: Readonly<Record<GlobalPrimaryModuleKey, string>> = Object.freeze({
@@ -400,7 +403,15 @@ function EconomicRecurrenceDetail({ model }: { readonly model: GlobalExpandedRea
 
 function EconomicMethod({ model, certifiedThrough }: { readonly model: GlobalExpandedReadModel; readonly certifiedThrough: string }) {
   const period = analysisPeriod(certifiedThrough);
-  return <div className={styles.methodContent}><dl><div><dt>Période analysée</dt><dd>{period.label}</dd></div><div><dt>Notre mois habituel</dt><dd>Médiane calculée sur les mois récents complets.</dd></div><div><dt>Nos dépenses minimum</dt><dd>Estimation mensuelle calculée avec les données disponibles sur les mois financiers complets de la période.</dd></div><div><dt>Notre marge</dt><dd>Différence entre notre mois habituel et nos dépenses minimum.</dd></div><div><dt>Limite importante</dt><dd>Pour une partie des dépenses, la date exacte à laquelle elles se rapportent n’est pas disponible ; leur date bancaire est alors utilisée.</dd></div></dl><details><summary>Détails techniques <ChevronRight aria-hidden size={16} /></summary><HumanRows rows={model.rows} onDetail={() => undefined} /></details></div>;
+  return <div className={styles.methodContent}><dl>
+    <div><dt>Période analysée</dt><dd>{period.label}</dd></div>
+    <div><dt>Solde des comptes courants</dt><dd>Solde cumulé en fin de mois. Les virements vers le Livret A réduisent le solde dès leur débit.</dd></div>
+    <div><dt>Soldes reconstitués</dt><dd>Les pointillés signalent les soldes recalculés à partir de l’historique importé avant le premier relevé complet.</dd></div>
+    <div><dt>Notre mois habituel</dt><dd>Médiane calculée sur les mois récents complets.</dd></div>
+    <div><dt>Nos dépenses minimum</dt><dd>Estimation mensuelle calculée avec les données disponibles sur les mois financiers complets de la période.</dd></div>
+    <div><dt>Notre marge</dt><dd>Différence entre notre mois habituel et nos dépenses minimum.</dd></div>
+    <div><dt>Date des dépenses</dt><dd>La date bancaire est utilisée quand la date réelle de la dépense est inconnue.</dd></div>
+  </dl><details><summary>Détails techniques <ChevronRight aria-hidden size={16} /></summary><HumanRows rows={model.rows} onDetail={() => undefined} /></details></div>;
 }
 
 type OverlayTarget = {
@@ -785,7 +796,9 @@ function ExpandedPreview({ runtime, moduleKey, sectionKey, children }: { readonl
 
 type RhythmSlot = "car" | "food";
 type AtomicSlot = "spending" | "categories" | "life" | "profiles" | RhythmSlot;
+type SectionSlot = "spending" | "categories" | "life";
 type AtomicFocus =
+  | { readonly kind: "section"; readonly slot: SectionSlot }
   | { readonly kind: "query"; readonly slot: AtomicSlot; readonly target: OverlayTarget }
   | { readonly kind: "event"; readonly slot: "life"; readonly event: DashboardEvent }
   | { readonly kind: "person"; readonly slot: "profiles"; readonly person?: "adrien" | "manon" }
@@ -830,6 +843,7 @@ function MonthlyDistribution({ model, axis }: {
 }
 
 const atomicSections = {
+  balance: { id: "solde", title: "Solde des comptes courants", icon: "expenses" },
   spending: { id: "economie", title: "Nos dépenses", icon: "expenses" },
   categories: { id: "categories", title: "Répartition des dépenses", icon: "categories" },
   life: { id: "rythmes", title: "Vie et dépenses", icon: "events" },
@@ -842,13 +856,27 @@ function Atom(props: Omit<ComponentProps<typeof DensityAtom>, "className" | "mot
   return <DensityAtom {...props} className={atomic.atom} motionClassName={atomic.motion} />;
 }
 
-function AtomicSection({ slot, children, detail, actions, active }: { readonly slot: AtomicSlot; readonly children: ReactNode; readonly detail?: ReactNode; readonly actions?: ReactNode; readonly active: boolean }) {
+function AtomicSection({ slot, children, detail, actions, active, onToggle, summary }: {
+  readonly slot: AtomicSlot | "balance";
+  readonly children?: ReactNode;
+  readonly detail?: ReactNode;
+  readonly actions?: ReactNode;
+  readonly active: boolean;
+  readonly onToggle?: () => void;
+  readonly summary?: ReactNode;
+}) {
   const { id, title, icon } = atomicSections[slot];
   return <section className={atomic.section} data-global-section={slot} data-adaptive-region data-adaptive-active={active || undefined} id={id} aria-labelledby={`${id}-title`}>
     <div className={atomic.flow} data-adaptive-flow>
       <Atom name="heading" priority={100} minimum={1}>
         <div className={atomic.sectionHeader}>
-          <h2 id={`${id}-title`} className={atomic.heading}><GlobalClayIcon name={icon} size={34} />{title}</h2>
+          <h2 id={`${id}-title`} className={atomic.heading}>
+            {onToggle ? <button className={atomic.sectionToggle} type="button" aria-expanded={active} onClick={onToggle}>
+              <GlobalClayIcon name={icon} size={34} /><span>{title}</span>
+              {!active && summary && <small className={atomic.sectionSummary}>{summary}</small>}
+              <ChevronDown size={16} aria-hidden />
+            </button> : <><GlobalClayIcon name={icon} size={34} />{title}</>}
+          </h2>
           {actions}
         </div>
       </Atom>
@@ -1027,8 +1055,8 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const { changeLayout } = motion;
   const [trail, setTrail] = useState<readonly AtomicFocus[]>([]);
   const focus = trail.at(-1);
-  const left = useAdaptiveColumn(motion.revision, "[data-fit-detail]", "global-layout");
-  const right = useAdaptiveColumn(motion.revision, "[data-fit-detail]", "global-layout");
+  const left = useAdaptiveColumn(motion.revision, "[data-fit-detail]", "global-layout", undefined, "pages");
+  const right = useAdaptiveColumn(motion.revision, "[data-fit-detail]", "global-layout", undefined, "pages");
   const [selectedMonth, setSelectedMonth] = useState<string>();
   const [previewMonth, setPreviewMonth] = useState<string>();
   const [distribution, setDistribution] = useState<DistributionMode>("categories");
@@ -1042,7 +1070,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const open = useCallback<OpenFocus>((next) => {
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const inside = detailRef.current?.contains(active) ?? false;
-    if (!inside && next.kind !== "rhythm-month") origin.current = active;
+    if (!inside && next.kind !== "rhythm-month" && !active?.closest("[data-global-section][data-adaptive-active]")) origin.current = active;
     if (next.kind === "query") {
       const event = next.target.kind === "ENTITY_DETAIL" ? "global_entity_opened"
         : next.target.kind === "METHODOLOGY" ? "global_methodology_opened" : "global_module_expanded";
@@ -1060,12 +1088,25 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
       if (next.kind === "rhythm-month" && previous?.slot === next.slot) {
         return previous.kind === "rhythm-chart" ? [previous, next] : [...current.slice(0, -1), next];
       }
-      return inside && previous?.slot === next.slot ? [...current, next] : [next];
+      if (!inside && current[0]?.kind === "section" && current[0].slot === next.slot) return [current[0], next];
+      return previous?.slot === next.slot && (inside || previous.kind === "section" || previous.kind === "rhythm-chart")
+        ? [...current, next] : [next];
     }));
   }, [changeLayout]);
 
   function close() {
-    changeLayout(resetFocus);
+    changeLayout(() => {
+      if (trail.length <= 1) { resetFocus(); return; }
+      replaceViewSearch({ "categorie-analyse": undefined, profil: undefined, "evenement-analyse": undefined });
+      restoreCategory.current = focus?.kind === "query" && focus.slot === "categories" ? focus.target.entityRef : undefined;
+      setTrail(trail.slice(0, -1));
+    });
+  }
+
+  function toggleSection(slot: SectionSlot | RhythmSlot) {
+    if (focus?.slot === slot) changeLayout(resetFocus);
+    else if (slot === "food" || slot === "car") open({ kind: "rhythm-chart", slot });
+    else open({ kind: "section", slot });
   }
 
   function resetFocus() {
@@ -1081,8 +1122,8 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const history = useExpandedModule(runtime, "ECONOMIC", "EVOLUTION", visible.has("ECONOMIC"));
   const categoriesResult = useExpandedModule(runtime, "CATEGORIES_NEEDS", "BREAKDOWN", visible.has("CATEGORIES_NEEDS"));
   const timelineResult = useGlobalV2Resource<DashboardTimeline>(runtime, timelineRequest, visible.has("RHYTHM"), "BACKGROUND");
-  const recurrences = useExpandedModule(runtime, "ECONOMIC", "PATTERNS", visible.has("ECONOMIC"));
-  const structureResult = useExpandedModule(runtime, "ECONOMIC", "BREAKDOWN", visible.has("CATEGORIES_NEEDS") && distribution !== "categories");
+  const recurrences = useExpandedModule(runtime, "ECONOMIC", "PATTERNS", focus?.slot === "spending");
+  const structureResult = useExpandedModule(runtime, "ECONOMIC", "BREAKDOWN", focus?.slot === "categories" && distribution !== "categories");
   const background = useBackgroundRhythms(runtime, visible.has("RHYTHM"));
   const recentChanges = useExpandedModule(runtime, "CATEGORIES_NEEDS", "COMPARISONS",
     !!selectedMonth && selectedMonth === certifiedThrough.slice(0, 7) && visible.has("CATEGORIES_NEEDS"));
@@ -1092,6 +1133,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const evolution = transportData(history.state);
   const categories = transportData(categoriesResult.state);
   const timeline = transportData(timelineResult.state);
+  const rhythms = transportData(background.state);
   const analyzedMonths = evolution?.series.find(({ seriesId }) => seriesId === "economic:actual")?.points.map(({ unitKey }) => unitKey);
   const period = analysisPeriod(certifiedThrough, analyzedMonths);
 
@@ -1145,7 +1187,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   }, [open, timeline]);
 
   useLayoutEffect(() => {
-    if (!focus) {
+    if (!focus || focus.kind === "section") {
       const category = restoreCategory.current;
       if (category) focusCategoryRankingRow(dashboard.current, category);
       restoreCategory.current = undefined;
@@ -1182,7 +1224,6 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const categoryDetailOpen = activeCategory?.startsWith("category:") === true;
   const selectedCategoryIndex = distribution === "categories" && activeCategory ? visibleRows.findIndex(row => row.entityRef === activeCategory) : -1;
   const selectedCategory = selectedCategoryIndex < 0 ? undefined : visibleRows[selectedCategoryIndex];
-  const rankingScroll = useCategoryRankingScroll(selectedCategory?.entityRef, distribution);
   const isFocusing = focus !== undefined;
   const selectSection = (slot: AtomicSlot, moduleKey: GlobalPrimaryModuleKey, section: GlobalExpandedSectionKey, title: string) => {
     if (focus?.kind === "query" && focus.slot === slot && focus.target.initialSection === section && !focus.target.entityRef) close();
@@ -1191,7 +1232,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
 
 
   function detail(slot: AtomicSlot) {
-    if (focus?.slot !== slot || (focus.kind === "rhythm-month" || focus.kind === "rhythm-chart")) return undefined;
+    if (focus?.slot !== slot || focus.kind === "section" || focus.kind === "rhythm-month" || focus.kind === "rhythm-chart") return undefined;
     const title = focus.kind === "query" ? focus.target.title
       : focus.kind === "event" ? focus.event.canonicalName
       : focus.kind === "vehicle" ? "Assurance, entretien et coût du véhicule"
@@ -1206,7 +1247,9 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
           <button type="button" onClick={close} aria-label="Fermer le détail"><X size={17} /></button>
         </header>
         <AtomicDetailPages key={focus.kind === "query" ? [focus.target.entityRef, focus.target.initialSection].join(":") : focus.kind === "event" ? focus.event.eventRef : focus.kind === "vehicle" ? "vehicle" : focus.person ?? "profiles"}>
-          {focus.kind === "query" ? <AtomicQueryDetail target={focus.target} slot={slot} runtime={runtime} certifiedThrough={certifiedThrough} open={open} />
+          {focus.kind === "query" ? !focus.target.entityRef && slot === "spending" && focus.target.initialSection === "EVOLUTION" && evolution ? <SpendingSignals model={evolution} />
+            : !focus.target.entityRef && slot === "spending" && focus.target.initialSection === "PATTERNS" && recurring ? <RecurringPayments model={recurring} />
+            : <AtomicQueryDetail target={focus.target} slot={slot} runtime={runtime} certifiedThrough={certifiedThrough} open={open} />
             : focus.kind === "event" ? <AtomicEventDetail event={focus.event} runtime={runtime} certifiedThrough={certifiedThrough} open={open} />
             : focus.kind === "person" ? <AtomicProfiles runtime={runtime} person={focus.person} />
             : <AtomicProfiles runtime={runtime} vehicle />}
@@ -1229,21 +1272,10 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
     </li>;
   }
 
-  function chartSizeButton(slot: RhythmSlot) {
-    const enlarged = focus?.kind === "rhythm-chart" && focus.slot === slot;
-    const label = slot === "car" ? "du carburant" : "de l’alimentation";
-    return <button className={atomic.focusLink} type="button" aria-pressed={enlarged}
-      aria-label={`${enlarged ? "Réduire" : "Agrandir"} le graphique ${label}`}
-      onClick={() => enlarged ? close() : open({ kind: "rhythm-chart", slot })}>
-      {enlarged ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-      {enlarged ? "Réduire" : "Agrandir"}
-    </button>;
-  }
-
   function rhythm(slot: RhythmSlot) {
     const selected = focus?.kind === "rhythm-month" && focus.slot === slot ? focus.month : undefined;
     return <Atom name={`${slot}-chart`} priority={120} minimum={isFocusing && focus?.slot !== slot ? 0 : 1}>
-      <AtomicDetailPages inline={selected === undefined}>
+      <AtomicDetailPages>
         <BackgroundRhythms runtime={runtime} result={background} view={slot} selectedMonth={selected} onMonthChange={month => {
           if (month) open({ kind: "rhythm-month", slot, month });
           else if (selected !== undefined) changeLayout(() => setTrail(current => current.slice(0, -1)));
@@ -1262,7 +1294,16 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
     {bundle.newerPublication && <aside className={atomic.banner} role="status"><strong>Une version plus récente est disponible.</strong><button type="button" onClick={() => window.location.reload()}><RefreshCw aria-hidden size={15} /> Actualiser</button></aside>}
     <div className={atomic.grid} data-focus={focus?.slot} data-category-focused={categoryDetailOpen || undefined} data-chart-focus={focus?.kind === "rhythm-chart" ? focus.slot : undefined} data-focus-size={focus?.kind === "event" && !("eventCost" in focus.event) ? "compact" : undefined}>
       <div ref={left} className={atomic.column} data-side="left">
-        {visible.has("ECONOMIC") && <AtomicSection slot="spending" active={focus?.slot === "spending"} detail={detail("spending")}>
+        <AtomicSection slot="balance" active={false}>
+          <Atom name="bank-balance" priority={150} minimum={1}>
+            <BankBalanceChart series={bundle.bankBalances ?? []} />
+          </Atom>
+        </AtomicSection>
+        {visible.has("ECONOMIC") && <AtomicSection slot="spending" active={focus?.slot === "spending"} detail={detail("spending")}
+          onToggle={() => toggleSection("spending")} summary={overview && <>
+            <b>{formatMoney(economicNumber(economicMetric(overview, "actual")))}</b> {period.targetLabel.toLowerCase()} · <b>{formatMoney(economicNumber(economicMetric(overview, "typical-state")))}</b> habituels
+          </>}>
+          {focus?.kind === "section" && focus.slot === "spending" && <>
           <Atom name="financial-markers" priority={95} minimum={1}>{overview ? <div className={atomic.figures}>
             <div><span>{selectedMonth ? capitalize(frenchMonth(selectedMonth)) : period.targetLabel}</span>
               {selectedMonth ? <strong>{formatMoney(monthActual)}</strong> : <EconomicMetricValue metric={economicMetric(overview, "actual")} unknownText="Indisponible" />}
@@ -1273,7 +1314,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
             {selectedMonth ? <div><span>Écart à la référence</span><strong>{formatMoney(monthActual !== undefined && monthTypical !== undefined ? monthActual - monthTypical : undefined, { signed: true })}</strong></div>
               : <div><span>Dépenses minimum</span><EconomicMetricValue metric={economicMetric(overview, "minimal-state")} unknownText="Indisponible" /></div>}
           </div> : figures.state.status === "ERROR" ? <LocalError retry={figures.retry} /> : <LoadingCard label="chiffres clés" compact />}</Atom>
-          <Atom name="monthly-history" priority={80} minimum={isFocusing ? 0 : 1}>
+          <Atom name="monthly-history" priority={105} minimum={1}>
             {evolution === undefined ? history.state.status === "ERROR" ? <LocalError retry={history.retry} /> : <LoadingCard label="graphique des dépenses" compact /> :
               chartMonths.length === 0 ? <p className={atomic.note}>Évolution indisponible sur cette période.</p> :
                 <section className={atomic.history} aria-label="Dépenses réelles et niveau habituel par mois">
@@ -1313,58 +1354,38 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
                   </ul>}
                 </section>}
           </Atom>
-          {evolution && <Atom name="trend" priority={75} minimum={isFocusing ? 0 : 1}><SpendingSignals model={evolution} /></Atom>}
-          <Atom name="recurring-payments" priority={66} minimum={isFocusing ? 0 : 1}>
-            {recurring ? <RecurringPayments model={recurring} /> : recurrences.state.status === "ERROR" ? <LocalError retry={recurrences.retry} /> : <LoadingCard label="dépenses récurrentes" compact />}
-          </Atom>
+          <Atom name="spending-actions" priority={92} minimum={1}><div className={atomic.actions}>
+            <FocusLink onClick={() => selectSection("spending", "ECONOMIC", "EVOLUTION", "Tendance et écarts sur la période")}>Tendance et écarts</FocusLink>
+            <FocusLink onClick={() => selectSection("spending", "ECONOMIC", "PATTERNS", "Dépenses récurrentes")}>Dépenses récurrentes</FocusLink>
+          </div></Atom>
+          </>}
         </AtomicSection>}
-        {visible.has("RHYTHM") && <AtomicSection slot="life" active={focus?.slot === "life"} detail={detail("life")}>
-          {timeline === undefined ? <Atom name="timeline-status" priority={65}>{timelineResult.state.status === "ERROR" ? <LocalError retry={timelineResult.retry} /> : <LoadingCard label="événements" compact />}</Atom> :
-            <AtomicTimeline model={timeline} compact={isFocusing} open={(next) => {
-              if (next.kind === "event" && focus?.kind === "event" && next.event.eventRef === focus.event.eventRef) close();
-              else open(next);
-            }} selectedEvent={focus?.kind === "event" ? focus.event : undefined} onPeriodChange={() => { if (focus?.kind === "event") resetFocus(); }} />}
+        {visible.has("RHYTHM") && <AtomicSection slot="life" active={focus?.slot === "life"} detail={detail("life")}
+          onToggle={() => toggleSection("life")} summary={timeline && `${timeline.events.length} événements`}>
+          {focus?.kind === "section" && focus.slot === "life" && <>
+          {timeline === undefined ? <Atom name="timeline-status" priority={65} minimum={1}>{timelineResult.state.status === "ERROR" ? <LocalError retry={timelineResult.retry} /> : <LoadingCard label="événements" compact />}</Atom> :
+            <AtomicTimeline model={timeline} compact={false} open={open} onPeriodChange={() => {}} />}
           <Atom name="everyday-rhythms" priority={63} minimum={1}><div className={atomic.actions}>
             <FocusLink onClick={() => selectSection("life", "RHYTHM", "PATTERNS", "Coûts des habitudes")}>Coûts des habitudes</FocusLink>
             <button className={atomic.focusLink} type="button" onClick={() => open({ kind: "query", slot: "life", target: methodOverlayTarget("RHYTHM") })}><Info size={13} aria-hidden /> Fiabilité et méthode</button>
           </div></Atom>
+          </>}
         </AtomicSection>}
       </div>
       <div ref={right} className={atomic.column} data-side="right">
-        {visible.has("PERSONAS") && <AtomicSection slot="profiles" active={focus?.slot === "profiles"} detail={detail("profiles")}>
-          <Atom name="portraits" priority={86} minimum={1}><div className={atomic.portraits}>
-            {(["adrien", "manon"] as const).map((person) => <button type="button" key={person} aria-pressed={focus?.kind === "person" && focus.person === person}
-              onClick={() => focus?.kind === "person" && focus.person === person ? close() : open({ kind: "person", slot: "profiles", person })}>
-              <span className={atomic.portraitImage} aria-hidden>
-                <GlobalClayIcon name="profiles" size={84} />
-                <Image src={`/api/persona-portrait/${person}`} alt="" width={84} height={84} unoptimized onError={(event) => { event.currentTarget.hidden = true; }} />
-              </span>
-              <span><strong>{capitalize(person)}</strong><small>Travail, habitudes et projets</small></span><ChevronRight size={16} aria-hidden />
-            </button>)}
-          </div></Atom>
-        </AtomicSection>}
-        {visible.has("RHYTHM") && <AtomicSection slot="car" active={focus?.slot === "car"} detail={detail("car")} actions={
-          <div className={atomic.chartActions}>
-            {chartSizeButton("car")}
-            <button className={atomic.focusLink} type="button" aria-expanded={focus?.kind === "vehicle"}
-              onClick={() => focus?.kind === "vehicle" ? close() : open({ kind: "vehicle", slot: "car" })}>
-              Assurance et entretien <ChevronRight size={13} aria-hidden />
-            </button>
-          </div>
-        }>
-          {focus?.kind !== "vehicle" && rhythm("car")}
-        </AtomicSection>}
-        {visible.has("RHYTHM") && <AtomicSection slot="food" active={focus?.slot === "food"} actions={chartSizeButton("food")}>
-          {rhythm("food")}
-        </AtomicSection>}
-        {visible.has("CATEGORIES_NEEDS") && <AtomicSection slot="categories" active={focus?.slot === "categories"} detail={selectedCategory ? undefined : detail("categories")}>
-          <Atom name="distribution-controls" priority={90} minimum={isFocusing && focus?.slot !== "categories" ? 0 : 1}>
+        {visible.has("CATEGORIES_NEEDS") && <AtomicSection slot="categories" active={focus?.slot === "categories"} detail={selectedCategory ? undefined : detail("categories")}
+          onToggle={() => toggleSection("categories")} summary={visibleRows.slice(0, 3).map(row => humanLabel(row.labelKey)).join(" · ")}>
+          {focus?.slot === "categories" && <>
+          <Atom name="distribution-controls" priority={90} minimum={1}>
             <div role="group" aria-label="Mode de répartition" className={atomic.distributionModes}>
               {(Object.keys(distributionModes) as DistributionMode[]).map((mode) => <button key={mode} type="button"
                 aria-pressed={mode === distribution} onClick={() => {
                   if (mode === distribution) return;
                   changeLayout(() => {
-                    if (focus?.slot === "categories") resetFocus();
+                    if (categoryDetailOpen) {
+                      replaceViewSearch({ "categorie-analyse": undefined });
+                      setTrail([{ kind: "section", slot: "categories" }]);
+                    }
                     setDistribution(mode);
                   });
                 }}>{distributionModes[mode]}</button>)}
@@ -1376,15 +1397,40 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
               {categoryRow(selectedCategory, selectedCategoryIndex, true)}
             </ul>
           </Atom>}
-          <Atom name="category-ranking" priority={selectedCategory ? 68 : 75} minimum={selectedCategory || (isFocusing && focus?.slot !== "categories") ? 0 : 1}>
+          <Atom name="category-ranking" priority={selectedCategory ? 68 : 75} minimum={selectedCategory ? 0 : 1}>
             {distribution !== "categories" ? structure ? <MonthlyDistribution model={structure} axis={distribution} /> :
               structureResult.state.status === "ERROR" ? <LocalError retry={structureResult.retry} /> : <LoadingCard label="répartition du mois" compact /> :
               categories === undefined ? categoriesResult.state.status === "ERROR" ? <LocalError retry={categoriesResult.retry} /> : <LoadingCard label="catégories" compact /> :
               visibleRows.length === 0 ? <p className={atomic.note}>Aucune dépense classée sur cette période.</p> :
-              (visibleRows.length > 1 || !selectedCategory) && <ul {...rankingScroll} className={atomic.ranking} data-category-list data-adaptive-list data-compact-list={selectedCategory ? "" : undefined} aria-label={selectedCategory ? "Autres catégories" : "Dépenses par catégorie"}>
+              (visibleRows.length > 1 || !selectedCategory) && <ul className={`${atomic.ranking} ${atomic.categoryRail}`} data-category-list aria-label={selectedCategory ? "Autres catégories" : "Dépenses par catégorie"}>
                 {visibleRows.map((row, index) => index === selectedCategoryIndex ? null : categoryRow(row, index))}
               </ul>}
           </Atom>
+          </>}
+        </AtomicSection>}
+        {visible.has("RHYTHM") && <AtomicSection slot="food" active={focus?.slot === "food"} onToggle={() => toggleSection("food")}
+          summary={rhythms && `≥ ${formatMoney(Number(rhythms.food.annual.total))} sur la période`}>
+          {focus?.slot === "food" && rhythm("food")}
+        </AtomicSection>}
+        {visible.has("RHYTHM") && <AtomicSection slot="car" active={focus?.slot === "car"} detail={detail("car")} onToggle={() => toggleSection("car")}
+          summary={rhythms && `${formatMoney(Number(rhythms.carMobility.annual.observedFuelPaid.amount))} à la pompe`}
+          actions={focus?.slot === "car" && <button className={atomic.focusLink} type="button" aria-expanded={focus?.kind === "vehicle"}
+            onClick={() => focus?.kind === "vehicle" ? close() : open({ kind: "vehicle", slot: "car" })}>
+            Assurance et entretien <ChevronRight size={13} aria-hidden />
+          </button>}>
+          {focus?.slot === "car" && focus.kind !== "vehicle" && rhythm("car")}
+        </AtomicSection>}
+        {visible.has("PERSONAS") && <AtomicSection slot="profiles" active={focus?.slot === "profiles"} detail={detail("profiles")}>
+          <Atom name="portraits" priority={86} minimum={1}><div className={atomic.portraits}>
+            {(["adrien", "manon"] as const).map((person) => <button type="button" key={person} aria-pressed={focus?.kind === "person" && focus.person === person}
+              onClick={() => focus?.kind === "person" && focus.person === person ? close() : open({ kind: "person", slot: "profiles", person })}>
+              <span className={atomic.portraitImage} aria-hidden>
+                <GlobalClayIcon name="profiles" size={84} />
+                <Image src={`/api/persona-portrait/${person}`} alt="" width={84} height={84} unoptimized onError={(event) => { event.currentTarget.hidden = true; }} />
+              </span>
+              <span><strong>{capitalize(person)}</strong></span><ChevronRight size={16} aria-hidden />
+            </button>)}
+          </div></Atom>
         </AtomicSection>}
       </div>
     </div>

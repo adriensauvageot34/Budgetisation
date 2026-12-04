@@ -2,10 +2,10 @@ import "server-only";
 
 import Big from "big.js";
 import { addDays, addMonths, parseInstant, parseLocalDate, parseYearMonth, type YearMonth } from "@/core/time";
-import type { BankMonthMovement, BankMonthReading } from "@/domain/phase2/bank-month-reading";
+import type { BankBalancePoint, BankMonthMovement, BankMonthReading } from "@/domain/phase2/bank-month-reading";
 import { getBootstrapContext } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
-import { createAuthorizedRuntimeContext } from "@/server/canonical/context";
+import { createAuthorizedRuntimeContext, type AuthorizedRuntimeContext } from "@/server/canonical/context";
 import { CanonicalRepository } from "@/server/canonical/repository";
 import { optionalCanonicalString, type CanonicalRecord } from "@/server/canonical/record";
 import { realizedPlaceKey } from "./planner/realized-places";
@@ -223,4 +223,42 @@ export async function readBankMonthBalance(householdId: string, month: YearMonth
     return projectHistoricalBankMonths(rows, subcategories.labels, completeMonths, context.persons.map(person => person.displayName));
   }).catch(() => new Map<string, HistoricalBankMonth>());
   return projectBankMonthReading(month, statements, history);
+}
+
+export async function readBankBalanceSeries(context: AuthorizedRuntimeContext, certifiedThrough: string): Promise<BankBalancePoint[]> {
+  const months = context.periods.filter(period => period.financeStatus === "complete" && period.isClosed)
+    .map(period => parseYearMonth(period.month.slice(0, 7)))
+    .filter(month => addDays(parseLocalDate(addMonths(month, 1) + "-01"), -1) <= certifiedThrough)
+    .sort();
+  const [first] = months;
+  const last = months.at(-1);
+  if (!first || !last) return [];
+  const statements = await readStatements(context.householdId, "BANK");
+  if (!statements.length) return [];
+  const client = createCanonicalReadClient();
+  const start = sharedStatementStart(statements);
+  const repository = new CanonicalRepository(client, context);
+
+  const [history, travel] = await Promise.all([
+    start && first < start
+      ? repository.loadOperationsByBankRange({ start: parseLocalDate(first + "-01"), endExclusive: parseLocalDate(start + "-01") })
+        .then(rows => projectHistoricalBankMonths(rows, {}, new Set(months))).catch(() => new Map<string, HistoricalBankMonth>())
+      : new Map<string, HistoricalBankMonth>(),
+    client.from("phase2_savings_goal_month_entries").select("target_month,cents")
+      .eq("household_id", context.householdId).eq("project", "travel").eq("status", "saved")
+      .gte("target_month", first).lte("target_month", last)
+      .then(({ data, error }) => {
+        const byMonth = new Map<string, number>();
+        if (!error) for (const { target_month, cents } of data ?? []) {
+          byMonth.set(target_month, (byMonth.get(target_month) ?? 0) + cents);
+        }
+        return byMonth;
+      }, () => new Map<string, number>()),
+  ]);
+  const points: BankBalancePoint[] = [];
+  for (let month = first; month <= last; month = addMonths(month, 1)) {
+    const balance = projectBankMonthReading(month, statements, history)?.balance;
+    points.push({ month, balance, variation: balance && balance.closing - balance.opening, travelSavings: travel.get(month) });
+  }
+  return points;
 }
