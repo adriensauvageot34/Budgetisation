@@ -815,6 +815,17 @@ const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-reali
 const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
 const { projectRealizedCommute, readRealizedOutingContexts } = requirePhase2("@/server/phase2/realized-budget-context");
 const { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } = requirePhase2("@/server/phase2/realized-expense-categorization");
+const { realizedBundledMerchant } = requirePhase2("@/server/phase2/realized-budget-merchants");
+check(() => {
+  assert.deepEqual(realizedBundledMerchant("PAIEMENT UBER *EATS HELP.UBER - Uber", ""), {
+    label: "Uber Eats", image: "/planned-visuals/commerce/merchants/uber-eats.webp",
+  });
+  assert.equal(realizedBundledMerchant("UBER *TRIP HELP.UBER - Uber", "").image,
+    "/planned-visuals/commerce/merchants/uber.webp");
+  assert.equal(realizedBundledMerchant("BOULANGERIE - Marie Blachère", "").image,
+    "/planned-visuals/commerce/merchants/marie-blachere.webp");
+  assert.equal(realizedBundledMerchant("Prestataire sans illustration", ""), undefined);
+});
 check(() => {
   const history = indexHistoricalExpenseCategories([
     { merchant: "OSK", subcategory: "Bureau de tabac / presse" },

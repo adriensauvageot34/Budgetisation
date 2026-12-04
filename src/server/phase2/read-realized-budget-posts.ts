@@ -6,12 +6,13 @@ import { addMoney, compareMoney, isZeroMoney, parseMoney, type Money } from "@/c
 import { addMonths, parseInstant, parseLocalDate, parseYearMonth, type YearMonth } from "@/core/time";
 import { realizedVariablePosts, type RealizedBudgetDetails, type RealizedCommute, type RealizedPostDetail, type RealizedPostOperation, type RealizedVariablePost } from "@/domain/phase2/realized-budget-posts";
 import { calendarMetadata } from "@/app/mois-a-venir/calendar-metadata";
-import { getBootstrapContext } from "@/server/bootstrap/context";
+import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { createAuthorizedRuntimeContext } from "@/server/canonical/context";
 import { CanonicalRepository } from "@/server/canonical/repository";
 import { optionalCanonicalString } from "@/server/canonical/record";
-import { commerceBadgeImages } from "@/ui/media/commerce-illustrations";
+import { BadgeLibrary } from "@/server/commerce/badge-library";
+import { getCanonicalCommerceClient } from "@/server/commerce/canonical";
 import { classifyLeisureObservation } from "./forecast-leisure-detail";
 import { monthlyFuelKey } from "./forecast-monthly-history";
 import type { EconomicReferenceEntry } from "./month-reference";
@@ -19,6 +20,7 @@ import { matchesForecastCategory } from "./remaining-month-forecast";
 import { readRealizedCommute, readRealizedOutingContexts } from "./realized-budget-context";
 import { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } from "./realized-expense-categorization";
 import { parseRealizedReview } from "./planner/realized-review";
+import { readRealizedMerchantVisuals, realizedBundledMerchant } from "./realized-budget-merchants";
 
 const zero = parseMoney("0");
 const visibleWithoutActivity: ReadonlySet<RealizedVariablePost> = new Set(["groceries", "tobacco-vape", "restaurants", "activities"]);
@@ -116,12 +118,15 @@ export function projectRealizedBudgetPosts(components: readonly RealizedComponen
 }
 
 export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<{ labels: Readonly<Record<string, string>> }>) {
-  const bootstrap = await getBootstrapContext();
+  const { session, context: bootstrap } = await getBootstrapSession();
   const period = bootstrap.periods.find(item => item.month === month + "-01");
   if (!period?.isClosed || period.financeStatus !== "complete") return undefined;
   const authorized = createAuthorizedRuntimeContext(bootstrap, parseInstant(new Date().toISOString()));
   const client = createCanonicalReadClient();
   const repository = new CanonicalRepository(client, authorized);
+  let commerceClient: ReturnType<typeof getCanonicalCommerceClient> | undefined;
+  const library = new BadgeLibrary(session.supabase, session.user.id,
+    () => commerceClient ??= getCanonicalCommerceClient(authorized.householdId));
   const range = { start: parseLocalDate(month + "-01"), endExclusive: parseLocalDate(addMonths(month, 1) + "-01") };
   const scope = { subject: { kind: "household" as const }, time: { kind: "month" as const, month } };
   const facts = repository.loadEconomicFacts(range);
@@ -136,14 +141,23 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     if (error || !data?.length) return undefined;
     return data.reduce((sum, row) => addMoney(sum, parseMoney(String(row.amount))), zero);
   }).catch(() => undefined);
-  const [components, classifications, subcategories, operations, observedGroceryBenefits, commute] = await Promise.all([
-    facts.then(rows => selectEconomicComponentsForScope(rows, scope)),
+  const monthComponents = facts.then(rows => selectEconomicComponentsForScope(rows, scope));
+  const sourceOperations = monthComponents.then(rows => repository.loadOperationsByIds(
+    rows.flatMap(row => row.sourceOperation.kind === "resolved" ? [row.sourceOperation.id] : [])));
+  const merchantVisuals = Promise.all([monthComponents, sourceOperations]).then(([rows, operations]) =>
+    readRealizedMerchantVisuals(library, [
+      ...rows.flatMap(row => row.merchant.kind === "resolved" ? [row.merchant.id] : []),
+      ...operations.flatMap(row => optionalCanonicalString(row, ["merchant_id"]) ?? []),
+    ]));
+  const [components, classifications, subcategories, operations, observedGroceryBenefits, commute, visuals] = await Promise.all([
+    monthComponents,
     repository.loadEconomicComponentClassifications(range),
     labels,
-    facts.then(rows => repository.loadOperationsByIds(rows.flatMap(row => row.sourceOperation.kind === "resolved" ? [row.sourceOperation.id] : []))),
+    sourceOperations,
     groceryBenefits,
     authorized.persons.some(person => /^Manon(?:\s|$)/u.test(person.displayName))
       ? readRealizedCommute(repository, month).catch(() => undefined) : undefined,
+    merchantVisuals,
   ]);
   if (!components.length || !Object.keys(subcategories.labels).length) return undefined;
   const byOperation = new Map(operations.map(row => [String(row.operation_id), row]));
@@ -159,10 +173,15 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     const subcategory = fact.subcategory.kind === "resolved" ? subcategories.labels[fact.subcategory.id] ?? "" : "";
     const record = operation ?? {};
     const merchant = optionalCanonicalString(record, ["marchand"]);
+    const bankLabel = optionalCanonicalString(record, ["libelle_bancaire"]);
     const preciseType = optionalCanonicalString(record, ["type_precis"]);
-    const brand = calendarMetadata(merchant ?? optionalCanonicalString(record, ["libelle_bancaire"]) ?? "").brandKey;
-    const merchantImage = fact.merchant.kind === "resolved" ? commerceBadgeImages({ identityKey: "merchant:" + fact.merchant.id })[0]?.src : undefined;
-    const label = merchant ?? optionalCanonicalString(record, ["description_precise", "libelle_bancaire"]) ?? subcategory;
+    const merchantId = fact.merchant.kind === "resolved" ? fact.merchant.id : optionalCanonicalString(record, ["merchant_id"]);
+    const visual = merchantId ? visuals.get(merchantId) : undefined;
+    const fallback = !merchantId ? realizedBundledMerchant(merchant ?? "", bankLabel ?? "") : undefined;
+    const brand = (!merchantId || visual && visual.identity.kind === "commercial" && !visual.identity.policy)
+      ? calendarMetadata(merchant ?? bankLabel ?? "").brandKey : undefined;
+    const label = visual?.identity.displayName || fallback?.label || merchant
+      || optionalCanonicalString(record, ["description_precise", "libelle_bancaire"]) || subcategory;
     const segment = segments.length === 1 ? segments[0] : undefined;
     const date = segment?.periodStart && segment.periodStart === segment.periodEnd ? segment.periodStart : undefined;
     const person = fact.person.kind === "resolved" ? people.get(fact.person.id) ?? null : null;
@@ -176,7 +195,7 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
       operation: operation ? {
         id: operationId, label: label || "Achat", date,
         subtitle: preciseType ?? (subcategory && subcategory !== label ? subcategory : undefined),
-        image: brand ? `/brands/${brand}.svg` : merchantImage,
+        image: visual?.image || fallback?.image || (brand ? `/brands/${brand}.svg` : undefined),
         illustration: subcategory === "Café au travail" ? "coffee" : leisure === "bar" || leisure === "night" ? leisure : undefined,
       } : undefined,
       momentId: fact.moment.kind === "resolved" ? fact.moment.id : undefined,

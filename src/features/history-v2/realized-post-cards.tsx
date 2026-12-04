@@ -15,50 +15,57 @@ function PostOperationCard({ operation, icon }: { readonly operation: RealizedPo
   const { outing, date, label, amount, image, illustration, subtitle, paymentCount, deduction } = operation;
   const title = outing?.title ?? label;
   const shownDate = outing?.date ?? date;
-  const art = illustration === "coffee" ? "/planned-visuals/builder/clay/drinks/coffee.webp" : image;
-  return <article className={styles.card} data-card-kind={outing ? "outing" : illustration}>
-    <header>
-      <span className={styles.art}>
-        {art ? <Image src={art} width={30} height={30} alt="" draggable={false} unoptimized />
-          : <ClayIcon name={illustration === "night" || illustration === "bar" ? illustration : icon} size={32} />}
-      </span>
-      <strong className={styles.amount}>{formatMoney(amount)}</strong>
-    </header>
-    <h4 title={title}>{title}</h4>
-    {outing ? <div className={styles.context}>
-      {(shownDate || outing.place) && <p><MapPin size={12} aria-hidden />
-        <span>{[shownDate && formatFrenchDate(shownDate, false), outing.place].filter(Boolean).join(" · ")}</span></p>}
-      {!!outing.participants?.length && <p><UsersRound size={12} aria-hidden /><span>{outing.participants.join(", ")}</span></p>}
-      {outing.travel && <p><Route size={12} aria-hidden /><span>{outing.travel}</span></p>}
-    </div> : <div className={styles.context}>
-      {subtitle && subtitle !== title && <p className={styles.subtitle} title={subtitle}>{subtitle}</p>}
-      {shownDate && <p><CalendarDays size={12} aria-hidden />{formatFrenchDate(shownDate, false)}</p>}
-    </div>}
-    {paymentCount !== undefined && (paymentCount > 1 || illustration === "coffee") && <small>{paymentCount} paiement{paymentCount > 1 ? "s" : ""}</small>}
-    {deduction && <small className={styles.deduction} title={deduction} aria-label={deduction}>Déduit</small>}
+  const [failed, setFailed] = useState<string>();
+  const brand = outing && (paymentCount ?? 0) > 1 ? undefined : image;
+  const art = illustration === "coffee" ? "/planned-visuals/builder/clay/drinks/coffee.webp" : brand;
+  const artwork = art === failed ? undefined : art;
+  return <article className={styles.card} data-card-kind={outing ? "outing" : illustration}
+    data-merchant-art={!!brand && artwork === brand || undefined}>
+    <span className={styles.art}>
+      {artwork ? <Image src={artwork} width={72} height={72} alt="" draggable={false} unoptimized
+        onError={() => setFailed(artwork)} />
+        : <ClayIcon name={illustration === "night" || illustration === "bar" ? illustration : icon} size={36} />}
+    </span>
+    <div className={styles.cardBody}>
+      <header><h4 title={title}>{title}</h4><strong className={styles.amount}>{formatMoney(amount)}</strong></header>
+      {outing ? <div className={styles.context}>
+        {(shownDate || outing.place) && <p><MapPin size={12} aria-hidden />
+          <span>{[shownDate && formatFrenchDate(shownDate, false), outing.place].filter(Boolean).join(" · ")}</span></p>}
+        {!!outing.participants?.length && <p><UsersRound size={12} aria-hidden /><span>{outing.participants.join(", ")}</span></p>}
+        {outing.travel && <p><Route size={12} aria-hidden /><span>{outing.travel}</span></p>}
+      </div> : <div className={styles.context}>
+        {subtitle && subtitle !== title && <p className={styles.subtitle} title={subtitle}>{subtitle}</p>}
+        {shownDate && <p><CalendarDays size={12} aria-hidden />{formatFrenchDate(shownDate, false)}</p>}
+      </div>}
+      {paymentCount !== undefined && (paymentCount > 1 || illustration === "coffee") && <small>{paymentCount} paiement{paymentCount > 1 ? "s" : ""}</small>}
+      {deduction && <small className={styles.deduction} title={deduction} aria-label={deduction}>Déduit</small>}
+    </div>
   </article>;
 }
 
 function CommuteCard({ commute }: { readonly commute: RealizedCommute }) {
-  return <article className={styles.card} data-card-kind="commute">
-    <header><span className={styles.art}><Image src="/brands/promotrans.svg" width={32} height={32} alt="" unoptimized /></span>
-      <strong className={styles.amount}>{formatMoney(commute.amount)}</strong></header>
-    <h4>Carburant estimé</h4>
-    <div className={styles.context}>
-      <p><CarFront size={13} aria-hidden /><span>Domicile ↔ travail · Manon</span></p>
-      <p>{commute.basis === "certified-trips" ? `${commute.days} j. de trajets documentés`
-        : `Repère historique · ${commute.days} j. ouvrés théoriques`}</p>
+  return <article className={styles.card} data-card-kind="commute" data-merchant-art>
+    <span className={styles.art}><Image src="/brands/promotrans.svg" width={72} height={72} alt="" unoptimized /></span>
+    <div className={styles.cardBody}>
+      <header><h4>Carburant estimé</h4><strong className={styles.amount}>{formatMoney(commute.amount)}</strong></header>
+      <div className={styles.context}>
+        <p><CarFront size={13} aria-hidden /><span>Domicile ↔ travail · Manon</span></p>
+        <p>{commute.basis === "certified-trips" ? `${commute.days} j. de trajets documentés`
+          : `Repère historique · ${commute.days} j. ouvrés théoriques`}</p>
+      </div>
+      <small>Repère d’usage · hors total des dépenses.</small>
     </div>
-    <small>Repère d’usage · hors total des dépenses.</small>
   </article>;
 }
 
 function RelatedMomentCard({ moment }: { readonly moment: MomentLifeMoneySummary }) {
   return <article className={styles.card} data-card-kind="outing">
-    <header><span className={styles.art}><HistorySemanticIcon iconKey={moment.fallbackIconKey} size={29} /></span></header>
-    <h4 title={moment.title}>{moment.title}</h4>
-    <div className={styles.context}><p><CalendarDays size={12} aria-hidden />{formatFrenchDate(moment.startDate, false)}</p></div>
-    <small>Moment du mois</small>
+    <span className={styles.art}><HistorySemanticIcon iconKey={moment.fallbackIconKey} size={34} /></span>
+    <div className={styles.cardBody}>
+      <h4 title={moment.title}>{moment.title}</h4>
+      <div className={styles.context}><p><CalendarDays size={12} aria-hidden />{formatFrenchDate(moment.startDate, false)}</p></div>
+      <small>Moment du mois</small>
+    </div>
   </article>;
 }
 
