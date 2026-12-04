@@ -1298,7 +1298,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   function rhythm(slot: RhythmSlot) {
     const selected = focus?.kind === "rhythm-month" && focus.slot === slot ? focus.month : undefined;
     const active = focus?.slot === slot;
-    return <Atom name={`${slot}-chart`} priority={active ? 120 : 83} minimum={isFocusing && !active ? 0 : 1}>
+    return <Atom name={`${slot}-chart`} priority={active ? 120 : 83} minimum={active || (!isFocusing && !balanceExpanded) ? 1 : 0}>
       <AtomicDetailPages inline={focus?.slot !== slot}>
         <BackgroundRhythms runtime={runtime} result={background} view={slot} selectedMonth={selected} onMonthChange={month => {
           if (month) open({ kind: "rhythm-month", slot, month });
@@ -1443,11 +1443,11 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
           </>}
         </AtomicSection>}
         {visible.has("RHYTHM") && <AtomicSection slot="food" active={focus?.slot === "food"} onToggle={() => toggleSection("food")}
-          summary={isFocusing && foodMoney && `${formatFoodMoney(foodMoney.total)} · dont ${formatFoodMoney(foodMoney.courses)} de courses`}>
+          summary={(isFocusing || balanceExpanded) && foodMoney && `${formatFoodMoney(foodMoney.total)} · dont ${formatFoodMoney(foodMoney.courses)} de courses`}>
           {rhythm("food")}
         </AtomicSection>}
         {visible.has("RHYTHM") && <AtomicSection slot="car" active={focus?.slot === "car"} detail={detail("car")} onToggle={() => toggleSection("car")}
-          summary={isFocusing && rhythms && `${formatMoney(Number(rhythms.carMobility.annual.observedFuelPaid.amount))} à la pompe`}
+          summary={(isFocusing || balanceExpanded) && rhythms && `${formatMoney(Number(rhythms.carMobility.annual.observedFuelPaid.amount))} à la pompe`}
           actions={focus?.slot === "car" && <button className={atomic.focusLink} type="button" aria-expanded={focus?.kind === "vehicle"}
             onClick={() => focus?.kind === "vehicle" ? close() : open({ kind: "vehicle", slot: "car" })}>
             Assurance et entretien <ChevronRight size={13} aria-hidden />

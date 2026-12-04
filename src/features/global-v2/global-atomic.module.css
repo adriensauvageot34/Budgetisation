@@ -33,6 +33,7 @@
 .grid:not([data-balance-expanded]) > .section[data-global-section="balance"] {
   border-inline-start: 1px solid var(--atomic-line);
   padding-inline-start: clamp(8px, 1.15vw, 20px);
+  padding-block: clamp(4px, .75dvh, 9px);
 }
 .column[data-side="left"] { grid-area: left; }
 .column[data-side="right"] { grid-area: right; }
@@ -520,8 +521,10 @@
 .bankCompact .bankValue time { order: 1; }
 .bankCompact .bankPlot { --plot-height: clamp(38px, 6.8dvh, 75px); display: block; height: var(--plot-height); }
 .grid[data-focus] .bankCompact .bankPlot { --plot-height: 26px; }
-.grid[data-balance-expanded] .bankPlot { --plot-height: clamp(78px, 17dvh, 230px); }
-.grid[data-balance-expanded] .section[data-global-section="balance"] .bankChart { padding-inline: clamp(8px, 1vw, 20px); }
+.grid[data-balance-expanded] .bankPlot { --plot-height: clamp(65px, 13dvh, 185px); }
+.grid[data-balance-expanded] .section[data-global-section="balance"] { padding-block: clamp(4px, .7dvh, 9px); }
+.grid[data-balance-expanded] .bankChart { padding-inline: clamp(8px, 1vw, 20px); }
+.grid[data-balance-expanded] .bankValue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; }
 .grid[data-balance-expanded] .bankMonths button small { font-size: .72rem; white-space: nowrap; text-overflow: ellipsis; }
 .bankFoot { font-size: .7rem; color: var(--atomic-muted); }
 .bankFoot a { margin-inline-start: auto; }
@@ -642,6 +645,16 @@
 .section:is([data-global-section="car"], [data-global-section="food"]) .atom[data-density="1"] { --rhythm-size: 26px; }
 .section:is([data-global-section="car"], [data-global-section="food"]) .atom[data-density="3"] { --rhythm-size: 47px; }
 .section:is([data-global-section="car"], [data-global-section="food"]) .atom[data-density="4"] { --rhythm-size: 62px; }
+.section:is([data-global-section="car"], [data-global-section="food"]):not([data-adaptive-active]) .atom[data-density="1"] {
+  --rhythm-size: 24px;
+  --rhythm-label-height: 0px;
+}
+.section:is([data-global-section="car"], [data-global-section="food"]):not([data-adaptive-active]) .atom[data-density="1"]
+  :is([class*="rhythmCard"] > [class*="legend"], [class*="monthAnchor"] > span) { display: none; }
+.section:is([data-global-section="car"], [data-global-section="food"]):not([data-adaptive-active]) .atom[data-density="1"]
+  [class*="annualKpi"] { font-size: .73rem; line-height: 1.18; }
+.section:is([data-global-section="car"], [data-global-section="food"]):not([data-adaptive-active]) .atom[data-density="1"]
+  [class*="annualKpi"] strong { font-size: .91rem; line-height: 1.18; }
 .grid[data-chart-focus="car"] .section[data-global-section="car"] .atom,
 .grid[data-chart-focus="food"] .section[data-global-section="food"] .atom { --rhythm-size: clamp(54px, calc(var(--spark) + 21px), 199px); }
 .grid[data-chart-focus="car"] [data-global-section="car"] [data-car-annual-layout] {
