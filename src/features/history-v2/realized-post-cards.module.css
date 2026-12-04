@@ -38,6 +38,10 @@
 .context svg { flex: none; align-self: flex-start; margin-block-start: 1px; }
 .card > small { color: #5f4e70; font-size: .68rem; line-height: 1.2; }
 .card .deduction { align-self: flex-start; padding: 2px 5px; border-radius: 4px; background: #f2eaf7; color: #604d76; }
+:global([data-row-layout]) .viewport { grid-auto-columns: min(212px, 90%); padding-block: 1px 3px; }
+:global([data-row-layout]) .card { padding: 4px 6px; gap: 2px; }
+:global([data-row-layout]) .art { width: 28px; height: 25px; }
+:global([data-row-layout]) .art img { max-width: 25px; max-height: 24px; }
 @media (max-height: 720px) {
   .card { padding: 4px 6px; gap: 2px; }
   .art { width: 30px; height: 26px; }

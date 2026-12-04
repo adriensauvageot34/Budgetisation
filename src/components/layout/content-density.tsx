@@ -5,16 +5,17 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 const maxDensity = 4;
 type Density = 0 | 1 | 2 | 3 | 4;
 
-export function DensityAtom({ name, priority, minimum = 0, className, motionClassName, children }: {
+export function DensityAtom({ name, priority, minimum = 0, pairable, className, motionClassName, children }: {
   readonly name: string;
   readonly priority: number;
   readonly minimum?: Density;
+  readonly pairable?: boolean;
   readonly className: string;
   readonly motionClassName: string;
   readonly children: ReactNode;
 }) {
   return <div className={className} data-balance-atom={name} data-priority={priority}
-    data-minimum={minimum} data-density={Math.max(2, minimum)}>
+    data-minimum={minimum} data-density={Math.max(2, minimum)} data-adaptive-pairable={pairable || undefined}>
     <div className={motionClassName}>{children}</div>
   </div>;
 }
@@ -108,18 +109,16 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const list = root.querySelector<HTMLElement>("[data-adaptive-list]");
       list?.style.removeProperty("max-block-size");
       const detail = root.querySelector<HTMLElement>(":scope > [data-adaptive-active]")?.querySelector<HTMLElement>(detailSelector);
-      const rowViewport = root.querySelector<HTMLElement>("[data-adaptive-row-viewport]");
-      const rowList = rowViewport?.querySelector<HTMLElement>("[data-adaptive-row-list]");
-      const rowScroll = rowViewport?.scrollLeft ?? 0;
-      if (rowViewport) {
-        delete rowViewport.dataset.paged;
-        rowViewport.style.removeProperty("--adaptive-row-height");
+      const rowList = root.querySelector<HTMLElement>("[data-adaptive-row-list]");
+      if (rowList) {
+        delete rowList.dataset.rowLayout;
+        for (const row of rowList.querySelectorAll<HTMLElement>(":scope > [data-paired]")) delete row.dataset.paired;
       }
 
       const atoms = flows.flatMap(flow => {
         const focusBonus = flow.parentElement?.hasAttribute("data-adaptive-active") ? 30 : 0;
         return Array.from(flow.querySelectorAll<HTMLElement>(
-          ":scope > [data-balance-atom], :scope > [data-adaptive-row-viewport] > [data-adaptive-row-list] > [data-balance-atom]",
+          ":scope > [data-balance-atom], :scope > [data-adaptive-row-list] > [data-balance-atom]",
         ), (element): Atom => ({
           element,
           priority: Number(element.dataset.priority) + focusBonus,
@@ -140,6 +139,28 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const distributeSpareHeight = root.hasAttribute("data-adaptive-fill");
       if (distributeSpareHeight) root.style.setProperty("--adaptive-spare-growth", "0");
       for (const atom of atoms) setDensity(atom, atom.minimum);
+
+      function fitRows() {
+        if (!rowList || usedHeight() <= limit + .5) return;
+        rowList.dataset.rowLayout ??= "compact";
+        const rows = Array.from(rowList.children).filter((row): row is HTMLElement =>
+          row instanceof HTMLElement && row.dataset.density !== "0");
+        // Pair adjacent closed rows while keeping section headings and expanded content full width.
+        for (let index = 0; index + 1 < rows.length && usedHeight() > limit + .5; index++) {
+          const first = rows[index]!, second = rows[index + 1]!;
+          if (!first.dataset.adaptivePairable || !second.dataset.adaptivePairable || first.hasAttribute("data-paired")
+            || second.hasAttribute("data-paired") || first.querySelector("details[open]") || second.querySelector("details[open]")) continue;
+          const previousHeight = usedHeight();
+          first.dataset.paired = "";
+          second.dataset.paired = "";
+          if (usedHeight() >= previousHeight) {
+            delete first.dataset.paired;
+            delete second.dataset.paired;
+          }
+        }
+      }
+
+      fitRows();
       const adaptiveDetail = detail?.querySelector("[data-adaptive-detail-layout]");
       if (adaptiveDetail && !adaptiveDetail.closest("[hidden]") && detail && usedHeight() > limit + 1.25) {
         detail.dataset.detailLayout = "compact";
@@ -173,17 +194,6 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       }
       limitDetail(usedHeight());
 
-      function fitRows() {
-        if (!rowViewport || !rowList) return;
-        const height = usedHeight();
-        if (height <= limit + .5 || rowViewport.hasAttribute("data-paged")) return;
-        const space = Math.floor(rowViewport.getBoundingClientRect().height - (height - limit));
-        rowViewport.style.setProperty("--adaptive-row-height", `${Math.max(1, space)}px`);
-        rowViewport.dataset.paged = "";
-        rowViewport.scrollLeft = rowScroll;
-      }
-      fitRows();
-
       const listAtom = list && atoms.find(({ element }) => element.contains(list));
       function fitList() {
         if (!list || !listAtom) return;
@@ -215,8 +225,8 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
           offerUpgrades(height);
         }
         fitList();
-        limitDetail(usedHeight());
         fitRows();
+        limitDetail(usedHeight());
         if (distributeSpareHeight) root.style.removeProperty("--adaptive-spare-growth");
         if (!afterPaint) verificationFrame = requestAnimationFrame(() => verifyLayout(true));
       }
