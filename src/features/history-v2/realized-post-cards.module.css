@@ -42,7 +42,7 @@
 :global([data-row-layout]) .card { padding: 4px 6px; gap: 2px; }
 :global([data-row-layout]) .art { width: 28px; height: 25px; }
 :global([data-row-layout]) .art img { max-width: 25px; max-height: 24px; }
-@media (max-width: 700px) and (max-height: 770px) {
+@media (max-width: 700px) {
   :global([data-row-layout]) .card {
     display: grid; grid-template-columns: 23px minmax(0, 1fr) max-content;
     align-content: start; align-items: baseline; column-gap: 4px;

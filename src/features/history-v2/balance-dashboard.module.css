@@ -1208,13 +1208,15 @@
   .budgetRealizedLabel img { width: 16px; height: 16px; }
   .budgetRealizedRest { padding-block: 1px; }
 }
-@media (max-width: 700px) and (max-height: 770px) {
-  .dashboard[data-month-balance] { padding-block: 4px; gap: 4px; }
+@media (max-width: 700px) {
+  .dashboard[data-month-balance] { padding-block: 3px; gap: 3px; }
+  .dashboard[data-month-balance] .panel[data-panel="budget"] { padding-block: 3px; }
+  .dashboard[data-month-balance] .panel[data-panel="budget"] .panelBody { gap: 2px; }
   .monthResult { display: block; position: relative; padding: 5px 8px; }
   .monthResult > div {
     display: grid; align-items: baseline; grid-template-columns: max-content minmax(0, 1fr); gap: 0 7px;
   }
-  .resultLabel { grid-column: 1 / -1; min-height: 21px; padding-inline-end: 68px; }
+  .resultLabel { grid-column: 1 / -1; min-height: 20px; padding-inline-end: 68px; }
   .resultLabel, .resultContext { font-size: .69rem; line-height: 1.15; }
   .resultAmount { font-size: 1.25rem; }
   .resultAction { position: absolute; inset-block-start: 4px; inset-inline-end: 6px; min-height: 20px; padding: 1px 5px; gap: 2px; }
