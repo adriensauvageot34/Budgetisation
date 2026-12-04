@@ -37,6 +37,7 @@
 .context p { display: flex; align-items: baseline; gap: 4px; margin: 0; }
 .context svg { flex: none; align-self: flex-start; margin-block-start: 1px; }
 .card > small { color: #5f4e70; font-size: .68rem; line-height: 1.2; }
+.card .deduction { align-self: flex-start; padding: 2px 5px; border-radius: 4px; background: #f2eaf7; color: #604d76; }
 @media (max-height: 720px) {
   .card { padding: 4px 6px; gap: 2px; }
   .art { width: 30px; height: 26px; }

@@ -17,6 +17,8 @@ import { monthlyFuelKey } from "./forecast-monthly-history";
 import type { EconomicReferenceEntry } from "./month-reference";
 import { matchesForecastCategory } from "./remaining-month-forecast";
 import { readRealizedCommute, readRealizedOutingContexts } from "./realized-budget-context";
+import { indexHistoricalExpenseCategories, resolveRealizedExpenseCategory } from "./realized-expense-categorization";
+import { parseRealizedReview } from "./planner/realized-review";
 
 const zero = parseMoney("0");
 const visibleWithoutActivity: ReadonlySet<RealizedVariablePost> = new Set(["groceries", "tobacco-vape", "restaurants", "activities"]);
@@ -28,18 +30,22 @@ type RealizedComponent = {
   optional: boolean;
   operation?: Omit<RealizedPostOperation, "amount">;
   momentId?: string;
+  componentKey?: string;
+  post?: RealizedVariablePost;
 };
 
-function variablePost({ observation, constrained, optional }: RealizedComponent): RealizedVariablePost {
+function variablePost({ observation, constrained, optional, post }: RealizedComponent): RealizedVariablePost {
+  if (post) return post;
   const { subcategory, preciseType } = observation;
   if (matchesForecastCategory("groceries", observation)) return "groceries";
   if (matchesForecastCategory("tobacco-vape", observation)) return "tobacco-vape";
   if (matchesForecastCategory(monthlyFuelKey, observation) || /réparation.*(?:auto|voiture|véhicule)|(?:entretien|pièces).*auto/iu.test(subcategory)) return "vehicle";
-  if (/permis|ornikar|leçons? de conduite/iu.test(subcategory)) return "license";
+  if (/permis|ornikar|code de la route|leçons? de conduite/iu.test(subcategory)) return "license";
   if (matchesForecastCategory("adrien-work-meals", observation) || matchesForecastCategory("adrien-work-coffee", observation)) return "work-adrien";
   if (matchesForecastCategory("manon-work-meals", observation) || subcategory === "Café au travail" && observation.person === "Manon") return "work-manon";
   if (preciseType === "Repas du midi au travail" || subcategory === "Café au travail") return "work-other";
   const leisure = classifyLeisureObservation(observation);
+  if (leisure === "clothing" || subcategory === "Vêtements") return "clothing";
   if (leisure === "restaurant" || leisure === "takeaway") return "restaurants";
   if (leisure === "activity" || leisure === "bar" || leisure === "night") return "activities";
   if (!subcategory) return "uncategorized";
@@ -59,7 +65,9 @@ export function projectRealizedBudgetPosts(components: readonly RealizedComponen
     if (component.operation) {
       const operations = operationsByPost.get(key) ?? new Map<string, RealizedPostOperation>();
       const prior = operations.get(component.operation.id);
-      operations.set(component.operation.id, { ...component.operation, amount: addMoney(prior?.amount ?? zero, component.amount) });
+      const deduction = component.operation.deduction ?? prior?.deduction;
+      operations.set(component.operation.id, { ...component.operation, ...(deduction ? { deduction } : {}),
+        amount: addMoney(prior?.amount ?? zero, component.amount) });
       operationsByPost.set(key, operations);
     }
     if (key === "fixed") {
@@ -82,7 +90,8 @@ export function projectRealizedBudgetPosts(components: readonly RealizedComponen
         amount: payments.reduce((sum, item) => addMoney(sum, item.amount), zero),
       };
       if (!payment.outing) return payment;
-      return { ...payment, id: payment.outing.id, paymentCount: payments.length,
+      const deduction = payments.find(item => item.deduction)?.deduction;
+      return { ...payment, id: payment.outing.id, paymentCount: payments.length, ...(deduction ? { deduction } : {}),
         amount: payments.reduce((sum, item) => addMoney(sum, item.amount), zero) };
     }).sort((a, b) => (b.outing?.date ?? b.date ?? "").localeCompare(a.outing?.date ?? a.date ?? ""));
     const largest = key === "groceries" ? operations.reduce<RealizedPostOperation | undefined>((top, operation) =>
@@ -169,18 +178,75 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
         illustration: subcategory === "Café au travail" ? "coffee" : leisure === "bar" || leisure === "night" ? leisure : undefined,
       } : undefined,
       momentId: fact.moment.kind === "resolved" ? fact.moment.id : undefined,
+      componentKey: fact.canonicalComponentKey,
       observation,
     }];
   });
+  const missing = entries.filter(entry => !entry.fixed && !entry.observation.subcategory);
   const outingSources = entries.flatMap(entry => {
     if (entry.fixed || !entry.operation) return [];
     const post = variablePost(entry);
-    return post === "activities" || post === "restaurants"
+    return post === "activities" || post === "restaurants" || post === "uncategorized"
       ? [{ operationId: entry.operation.id, momentId: entry.momentId }] : [];
   });
-  const outings = await readRealizedOutingContexts(repository, outingSources, people).catch(() => undefined);
+  const purchaseKeys = [...new Set(missing.flatMap(entry => entry.componentKey ?? []))];
+  const purchaseRead = async () => {
+    const categories = new Map<string, Set<string>>();
+    for (let start = 0; start < purchaseKeys.length; start += 100) {
+      const { data, error } = await client.from("purchase_event_memberships")
+        .select("canonical_component_key, purchase:purchase_events!purchase_event_memberships_event_household_fk!inner(subcategory_id)")
+        .eq("household_id", authorized.householdId).eq("membership_kind", "CONSUMPTION_COMPONENT")
+        .eq("purchase.purchase_visibility", "DEFAULT").in("canonical_component_key", purchaseKeys.slice(start, start + 100));
+      if (error) return new Map<string, string>();
+      for (const row of data ?? []) {
+        const purchase = Array.isArray(row.purchase) ? row.purchase[0] : row.purchase;
+        const label = subcategories.labels[String(purchase?.subcategory_id)];
+        if (!label) continue;
+        const key = String(row.canonical_component_key);
+        const set = categories.get(key) ?? new Set<string>();
+        set.add(label);
+        categories.set(key, set);
+      }
+    }
+    return new Map([...categories].flatMap(([key, set]) => set.size === 1 ? [[key, [...set][0]!] as const] : []));
+  };
+  const [outings, review, historical, purchaseCategories] = await Promise.all([
+    readRealizedOutingContexts(repository, outingSources, people, true).catch(() => undefined),
+    missing.length ? repository.loadRealizedReview(authorized.householdId, month).then(parseRealizedReview).catch(() => undefined) : undefined,
+    missing.length ? repository.loadHistoricalExpenseCategoryRows({
+      start: parseLocalDate(addMonths(month, -12) + "-01"), endExclusive: range.start,
+    }).then(rows => indexHistoricalExpenseCategories(rows.flatMap(row => {
+      const merchant = optionalCanonicalString(row, ["marchand"]);
+      const subcategory = subcategories.labels[String(row.subcategory_id)];
+      return merchant && subcategory ? [{ merchant, subcategory }] : [];
+    }))).catch(() => new Map<string, string>()) : new Map<string, string>(),
+    purchaseRead().catch(() => new Map<string, string>()),
+  ]);
+  const reviewedByOperation = Map.groupBy((review?.cards ?? []).flatMap(card =>
+    card.operationIds.map(operationId => ({ operationId, card }))), item => item.operationId);
   return projectRealizedBudgetPosts(entries.map(entry => {
-    const outing = entry.operation && outings?.get(entry.operation.id);
-    return outing ? { ...entry, operation: { ...entry.operation!, outing } } : entry;
+    const record = byOperation.get(entry.observation.operationId) ?? {};
+    const reviewed = reviewedByOperation.get(entry.observation.operationId);
+    const card = reviewed?.length === 1 ? reviewed[0]?.card : undefined;
+    const outing = outings?.get(entry.observation.operationId);
+    const hint = !entry.fixed ? resolveRealizedExpenseCategory({
+      subcategory: entry.observation.subcategory,
+      sourceSubcategory: entry.componentKey?.startsWith("operation:") && record.operation_mixte !== true
+        ? subcategories.labels[String(record.subcategory_id)] : undefined,
+      purchaseSubcategory: purchaseCategories.get(entry.componentKey ?? ""),
+      linkedActivity: outing?.activityType,
+      linkedActivityInferred: outing?.inferred,
+      reviewedActivity: card?.activity,
+      merchant: entry.observation.merchant ?? "",
+      bankLabel: optionalCanonicalString(record, ["libelle_bancaire", "description_precise"]) ?? "",
+    }, historical) : undefined;
+    const resolved = hint ? { ...entry, post: hint.post, observation: { ...entry.observation, subcategory: hint.label } } : entry;
+    const post = entry.fixed ? "fixed" : variablePost(resolved);
+    const context = post === "activities" || post === "restaurants"
+      ? (outing && (!outing.inferred || hint?.deduction) ? outing : undefined)
+        ?? (card ? { id: "review:" + card.id, title: card.label } : undefined) : undefined;
+    if (!entry.operation || (!context && !hint)) return resolved;
+    return { ...resolved, operation: { ...entry.operation, outing: context, deduction: hint?.deduction,
+      subtitle: hint?.label ?? entry.operation.subtitle, illustration: hint?.illustration ?? entry.operation.illustration } };
   }), observedGroceryBenefits, commute);
 }

@@ -12,7 +12,7 @@ import { formatMoney } from "./renderers";
 import styles from "./realized-post-cards.module.css";
 
 function PostOperationCard({ operation, icon }: { readonly operation: RealizedPostOperation; readonly icon: ClayIconName }) {
-  const { outing, date, label, amount, image, illustration, subtitle, paymentCount } = operation;
+  const { outing, date, label, amount, image, illustration, subtitle, paymentCount, deduction } = operation;
   const title = outing?.title ?? label;
   const shownDate = outing?.date ?? date;
   const art = illustration === "coffee" ? "/planned-visuals/builder/clay/drinks/coffee.webp" : image;
@@ -35,6 +35,7 @@ function PostOperationCard({ operation, icon }: { readonly operation: RealizedPo
       {shownDate && <p><CalendarDays size={12} aria-hidden />{formatFrenchDate(shownDate, false)}</p>}
     </div>}
     {paymentCount !== undefined && (paymentCount > 1 || illustration === "coffee") && <small>{paymentCount} paiement{paymentCount > 1 ? "s" : ""}</small>}
+    {deduction && <small className={styles.deduction} title={deduction} aria-label={deduction}>Déduit</small>}
   </article>;
 }
 

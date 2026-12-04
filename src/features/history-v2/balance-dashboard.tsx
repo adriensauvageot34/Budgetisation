@@ -423,12 +423,15 @@ const balanceBudgetLabels = {
   "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
   vehicle: { label: "Voiture", icon: "car" },
   license: { label: "Permis de conduire", icon: "car" },
+  taxes: { label: "Impôts", icon: "expenses" },
+  contracts: { label: "Assurances et abonnements", icon: "housing" },
   daily: { label: "Autre quotidien indispensable", icon: "housing" },
   "work-adrien": { label: "Dépenses de travail · Adrien", icon: "profiles" },
   "work-manon": { label: "Dépenses de travail · Manon", icon: "profiles" },
   "work-other": { label: "Autres dépenses de travail", icon: "profiles" },
   restaurants: { label: "Restaurants et livraisons", icon: "restaurant" },
   activities: { label: "Activités et sorties", icon: "activity" },
+  clothing: { label: "Vêtements", icon: "clothing" },
   constrained: { label: "Charges variables contraintes", icon: "car" },
   essential: { label: "Quotidien indispensable", icon: "groceries" },
   optional: { label: "Loisirs et achats facultatifs", icon: "activity" },
@@ -449,9 +452,9 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   const id = useId();
   const restLabel = basis === "account" ? "Reste après ce poste" : basis === "credits" ? "Reste sur les crédits" : "Reste à ventiler";
   const groups = [
-    { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "license", "daily", "constrained", "essential"] },
+    { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "license", "taxes", "contracts", "daily", "constrained", "essential"] },
     { label: "Dépenses liées au travail", keys: ["work-adrien", "work-manon", "work-other"] },
-    { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "optional", "other"] },
+    { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "clothing", "optional", "other"] },
   ];
   const beforeSavings = rows.find(row => row.key === "fixed")
     ?? rows.findLast(row => row.key === "credits" || row.key === "salary" || row.key === "other-credits");

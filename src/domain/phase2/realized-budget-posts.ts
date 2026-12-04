@@ -2,8 +2,8 @@ import type { Money } from "@/core/money";
 import type { LocalDate } from "@/core/time";
 
 export const realizedVariablePosts = [
-  "groceries", "tobacco-vape", "vehicle", "license", "daily",
-  "work-adrien", "work-manon", "work-other", "restaurants", "activities", "other", "uncategorized",
+  "groceries", "tobacco-vape", "vehicle", "license", "taxes", "contracts", "daily",
+  "work-adrien", "work-manon", "work-other", "restaurants", "activities", "clothing", "other", "uncategorized",
 ] as const;
 
 export type RealizedVariablePost = typeof realizedVariablePosts[number];
@@ -14,6 +14,8 @@ export type RealizedOuting = {
   place?: string;
   participants?: readonly string[];
   travel?: string;
+  activityType?: string;
+  inferred?: true;
 };
 export type RealizedPostOperation = {
   id: string;
@@ -25,6 +27,7 @@ export type RealizedPostOperation = {
   illustration?: "coffee" | "bar" | "night";
   outing?: RealizedOuting;
   paymentCount?: number;
+  deduction?: string;
 };
 export type RealizedCommute = {
   amount: Money;

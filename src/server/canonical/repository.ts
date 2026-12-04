@@ -576,6 +576,16 @@ export class CanonicalRepository {
     );
   }
 
+  async loadHistoricalExpenseCategoryRows(range: CanonicalDateRange): Promise<readonly CanonicalRecord[]> {
+    await this.assertAuthorizedCanonicalHouseholdScope();
+    return this.readRowsPaginated(`operations:expense-categories:${range.start}:${range.endExclusive}`, "operations", (from, to) =>
+      this.client.from("operations").select("operation_id,marchand,subcategory_id")
+        .eq("flux", "Dépense").eq("source_system", "Banque")
+        .not("subcategory_id", "is", null).not("marchand", "is", null)
+        .gte("date_bancaire", range.start).lt("date_bancaire", range.endExclusive)
+        .order("operation_id", { ascending: true }).range(from, to));
+  }
+
   private async loadEconomicOperationIdsByBankRange(
     range: CanonicalDateRange,
   ): Promise<readonly string[]> {

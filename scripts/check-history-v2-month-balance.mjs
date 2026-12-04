@@ -808,6 +808,30 @@ check(() => {
 const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
 const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
 const { projectRealizedCommute, readRealizedOutingContexts } = requirePhase2("@/server/phase2/realized-budget-context");
+const { indexHistoricalExpenseCategories, resolveRealizedExpenseCategory } = requirePhase2("@/server/phase2/realized-expense-categorization");
+check(() => {
+  const history = indexHistoricalExpenseCategories([
+    { merchant: "OSK", subcategory: "Bureau de tabac / presse" },
+    { merchant: "OSK", subcategory: "Bureau de tabac / presse" },
+    { merchant: "Épicerie mixte", subcategory: "Courses alimentaires" },
+    { merchant: "Épicerie mixte", subcategory: "Vêtements" },
+  ]);
+  const resolve = (merchant, options = {}) => resolveRealizedExpenseCategory({ merchant, bankLabel: merchant, ...options }, history);
+  assert.equal(resolve("OSK MONTPELLIER 23/11 - Osk").label, "Bureau de tabac / presse");
+  assert.ok(resolve("OSK MONTPELLIER 23/11 - Osk").deduction);
+  assert.deepEqual(resolve("ORCHESTRA 0172 - Orchestra"), { label: "Vêtements", post: "clothing" });
+  assert.equal(resolve("Brasserie du Soleil").post, "activities");
+  assert.equal(resolve("Brasserie du Soleil").illustration, "bar");
+  assert.ok(resolve("Brasserie du Soleil").deduction);
+  assert.equal(resolve("Ornikar assurances").post, "contracts");
+  assert.equal(resolve("Amazon"), undefined);
+  assert.equal(resolve("Épicerie mixte"), undefined);
+  assert.equal(resolve("Brasserie du Soleil", { subcategory: "Restaurant" }), undefined);
+  assert.deepEqual(resolve("Amazon", { linkedActivity: "celebration" }), { label: "Achat lié à une célébration", post: "activities" });
+  assert.deepEqual(resolve("Langue & Loisirs", { reviewedActivity: "activite_loisir" }), { label: "Activité / loisir", post: "activities" });
+  assert.equal(resolve("Amazon", { purchaseSubcategory: "Vêtements", linkedActivity: "celebration" }).label, "Vêtements");
+  assert.ok(resolve("Amazon", { linkedActivity: "celebration", linkedActivityInferred: true }).deduction);
+});
 check(() => {
   const component = (subcategory, value, options = {}) => {
     const { person = null, preciseType = null, fixed = false, constrained = false, optional = false } = options;
@@ -833,7 +857,7 @@ check(() => {
   assert.equal(detail.fixed, "100");
   assert.deepEqual(detail.posts.map(({ key, amount }) => [key, amount]), [
     ["groceries", "40"], ["tobacco-vape", "12"], ["vehicle", "20"], ["work-adrien", "3"], ["work-manon", "8"],
-    ["restaurants", "15"], ["activities", "25"], ["other", "10"], ["uncategorized", "5"],
+    ["restaurants", "15"], ["activities", "25"], ["clothing", "10"], ["uncategorized", "5"],
   ]);
   assert.equal(detail.posts[0].contributors[0].amount, "40");
   const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
@@ -846,7 +870,7 @@ check(() => {
   assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest.value]), [
     ["opening", "100"], ["credits", "320"], ["fixed", "220"], ["groceries", "180"], ["tobacco-vape", "168"],
     ["vehicle", "148"], ["work-adrien", "145"], ["work-manon", "137"], ["restaurants", "122"], ["activities", "97"],
-    ["other", "87"], ["uncategorized", "82"], ["total", "82"], ["bridge", "71.75"], ["closing", "71.75"],
+    ["clothing", "87"], ["uncategorized", "82"], ["total", "82"], ["bridge", "71.75"], ["closing", "71.75"],
   ]);
   const unmatched = realizedBudgetReading(summary, spending, bank, { ...detail, total: "240" });
   assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
