@@ -22,10 +22,20 @@
 .banner { display: flex; align-items: center; gap: 9px; padding: 4px 10px; border-radius: 8px; background: #fff4e4; font-size: .75rem; }
 
 .grid {
-  display: grid; flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr);
-  grid-template-columns: minmax(0, .76fr) minmax(0, 1.24fr);
+  display: grid; flex: 1; min-height: 0;
+  grid-template:
+    "left balance" auto
+    "left right" minmax(0, 1fr) / minmax(0, .91fr) minmax(0, 1.09fr);
   gap: 0 clamp(9px, 1.7vw, 28px);
 }
+.grid[data-balance-expanded] { grid-template-areas: "balance balance" "left right"; }
+.grid > .section[data-global-section="balance"] { grid-area: balance; }
+.grid:not([data-balance-expanded]) > .section[data-global-section="balance"] {
+  border-inline-start: 1px solid var(--atomic-line);
+  padding-inline-start: clamp(8px, 1.15vw, 20px);
+}
+.column[data-side="left"] { grid-area: left; }
+.column[data-side="right"] { grid-area: right; }
 .column { display: grid; align-content: start; grid-auto-rows: max-content; min-height: 0; min-width: 0; }
 .grid[data-focus] { --primary: 1.23fr; --secondary: .75fr; }
 .grid[data-focus-size="compact"] { --primary: 1.10fr; --secondary: .90fr; }
@@ -39,6 +49,7 @@
 :global(html:active-view-transition-type(global-layout)) .section[data-global-section="car"] { view-transition-name: global-car; }
 :global(html:active-view-transition-type(global-layout)) .section[data-global-section="food"] { view-transition-name: global-food; }
 :global(html:active-view-transition-type(global-layout)) .section[data-global-section="categories"] { view-transition-name: global-categories; }
+:global(html:active-view-transition-type(global-layout)) .section[data-global-section="balance"] { view-transition-name: global-account-balance; }
 .flow { display: grid; gap: clamp(3px, .73dvh, 8px); }
 .atom, .motion { min-width: 0; }
 .motion { display: flow-root; }
@@ -467,6 +478,7 @@
 .sectionToggle[aria-expanded="true"] svg { rotate: 180deg; }
 .sectionSummary { margin-inline-start: auto; overflow: hidden; color: var(--atomic-muted); font-size: .73rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .sectionSummary + svg { margin-inline-start: 0; }
+.section:has(.atom:is([data-balance-atom="financial-markers"], [data-balance-atom="event-months"], [data-balance-atom="category-preview"], [data-balance-atom="car-chart"], [data-balance-atom="food-chart"]):not([data-density="0"])) .sectionSummary { display: none; }
 .sectionSummary b { font-weight: 730; color: var(--atomic-ink); }
 .atom[data-density="1"] .sectionSummary { display: none; }
 .sectionToggle:has(.sectionSummary + svg) svg { margin-inline-start: auto; }
@@ -478,8 +490,8 @@
 }
 .bankReadout, .bankFoot { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 9px; }
 .bankReadout { justify-content: space-between; }
-.bankReadout > div { display: grid; gap: 1px; min-width: 0; }
-.bankReadout > div > span { color: var(--atomic-muted); font-size: .77rem; }
+.bankValue { display: grid; gap: 1px; min-width: 0; }
+.bankValue > :is(span, time) { color: var(--atomic-muted); font-size: .77rem; }
 .bankReadout strong { font-size: var(--amount); font-variant-numeric: tabular-nums; line-height: 1.15; }
 .bankReadout .bankInterval { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 6px; background: #e9def3; }
 .bankInterval button { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--atomic-primary); font-size: .71rem; cursor: pointer; }
@@ -500,7 +512,17 @@
 .bankDayPoint { position: absolute; z-index: 1; pointer-events: none; width: 7px; height: 7px;
   transform: translate(-50%, -50%); border: 1px solid #fff; border-radius: 50%; background: var(--bank-line); }
 .bankMonths button small { position: absolute; inset-inline: 0; bottom: 1px; overflow: hidden; font-size: .65rem; }
-.bankMonths button:not([data-active]):not(:nth-child(3n + 1)):not(:last-child) small { visibility: hidden; }
+.bankCompact {
+  width: 100%; color: inherit; text-align: start; cursor: pointer;
+}
+.bankCompact:hover { border-color: #b694d4; }
+.bankCompact .bankValue { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; }
+.bankCompact .bankValue time { order: 1; }
+.bankCompact .bankPlot { --plot-height: clamp(38px, 6.8dvh, 75px); display: block; height: var(--plot-height); }
+.grid[data-focus] .bankCompact .bankPlot { --plot-height: 26px; }
+.grid[data-balance-expanded] .bankPlot { --plot-height: clamp(78px, 17dvh, 230px); }
+.grid[data-balance-expanded] .section[data-global-section="balance"] .bankChart { padding-inline: clamp(8px, 1vw, 20px); }
+.grid[data-balance-expanded] .bankMonths button small { font-size: .72rem; white-space: nowrap; text-overflow: ellipsis; }
 .bankFoot { font-size: .7rem; color: var(--atomic-muted); }
 .bankFoot a { margin-inline-start: auto; }
 .bankLegend { display: inline-flex; align-items: center; gap: 4px; }
@@ -520,6 +542,13 @@
 .categoryRail > li > :is(button, .passiveBar) { height: 100%; align-content: center; }
 .categoryRail > li > :is(button, .passiveBar) > span { overflow-wrap: anywhere; }
 .atom[data-density="1"] .categoryRail { grid-template-rows: repeat(2, auto); }
+.categoryPreview { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px; }
+.categoryPreview > li { min-width: 0; padding: 1px 3px; border-radius: 7px; background: #f7effa; }
+.categoryPreview > li > :is(button, .passiveBar) { height: 100%; gap: 3px 4px; }
+.categoryPreview > li > :is(button, .passiveBar) > span { min-width: 0; overflow-wrap: anywhere; }
+.categoryPreview > li > button { grid-template-columns: minmax(0,1fr) auto; }
+.categoryPreview > li > button > svg { display: none; }
+.grid[data-balance-expanded] > .column .section { padding-block: clamp(3px, .7dvh, 9px); }
 
 .detailViewport[data-detail-pages] {
   overflow: auto hidden; max-block-size: var(--balanced-detail-height);
@@ -537,10 +566,12 @@
 @media (max-width: 650px) {
   .grid:is(.grid, [data-focus], [data-category-focused]) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "balance" "left" "right";
     gap: 5px;
   }
-  .column[data-side="right"] > .section { border-inline-start: 0; padding-inline-start: 0; }
+  .column[data-side="right"] > .section,
+  .grid:not([data-balance-expanded]) > .section[data-global-section="balance"] { border-inline-start: 0; padding-inline-start: 0; }
   .sectionToggle .sectionSummary { font-size: .66rem; }
 }
 [data-global-section="profiles"] .atom[data-density="4"] { --portrait: 54px; }
