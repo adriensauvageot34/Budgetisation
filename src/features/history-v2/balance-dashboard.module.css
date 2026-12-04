@@ -555,7 +555,7 @@
 .budgetRealizedLine img { width: 21px; height: 21px; }
 .atom[data-density="1"] .budgetRealizedLine { padding-block: 1px; }
 .atom[data-density="1"] .budgetRealizedLine img { width: 17px; height: 17px; }
-.budgetRealizedRow:is([data-realized-post="opening"], [data-realized-post="credits"]) { color: #335f82; background: #e8edf7; }
+.budgetRealizedRow:is([data-realized-post="opening"], [data-realized-post="credits"], [data-realized-post="salary"], [data-realized-post="other-credits"]) { color: #335f82; background: #e8edf7; }
 .budgetRealizedRow:is([data-realized-post="total"], [data-realized-post="closing"]) { color: #553681; background: #eee3f7; }
 .budgetRealizedDetail { padding: 2px 7px 4px; }
 .atom .dailyPlot { height: min(var(--plot-height), 13dvh); }

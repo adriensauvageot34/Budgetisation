@@ -763,6 +763,7 @@ check(() => {
 });
 const { require: requirePhase2 } = await import("./lib/phase2-ts-loader.mjs");
 const { realizedBudgetReading } = requirePhase2("@/features/history-v2/realized-budget-reading");
+const { projectBankMonthReading, projectHistoricalBankMonths } = requirePhase2("@/server/phase2/bank-statements");
 check(() => {
   const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
   const visible = data => ({ visibility: "VISIBLE", data });
@@ -776,17 +777,17 @@ check(() => {
     { componentKey: "unknown", amount: money(5), nonNegative: true },
   ] });
   const summary = { publicationMeta: meta, actualValue: visible(known(money(180))) };
-  const overview = { publicationMeta: meta, flows: { bankInflows: visible(known(money(250))) } };
+  const bankFlows = { credits: 25000, debits: 18000 };
   const spending = { publicationMeta: meta, behavior: visible(models.behavior), matrix: visible(models.matrix) };
   const rows = reading => reading.rows.map(({ key, amount, rest }) => [key, amount.value, rest?.value]);
-  const credits = realizedBudgetReading(summary, spending, overview);
+  const credits = realizedBudgetReading(summary, spending, bankFlows);
   assert.equal(credits.basis, "credits");
   assert.deepEqual(rows(credits), [
     ["credits", "250", "250"], ["fixed", "-100", "150"], ["constrained", "-10", "140"], ["essential", "-40", "100"],
     ["optional", "-25", "75"], ["other", "-5", "70"], ["total", "180", "70"],
   ]);
-  const bank = { opening: 10000, credits: 22000, debits: 19025, closing: 12975 };
-  const account = realizedBudgetReading(summary, spending, overview, bank);
+  const bank = { credits: 22000, debits: 19025, balance: { opening: 10000, closing: 12975, source: "statement" } };
+  const account = realizedBudgetReading(summary, spending, bank);
   assert.equal(account.basis, "account");
   assert.deepEqual(rows(account), [
     ["opening", "100", "100"], ["credits", "220", "320"], ["fixed", "-100", "220"], ["constrained", "-10", "210"],
@@ -797,10 +798,10 @@ check(() => {
   assert.equal(expenses.basis, "expenses");
   assert.deepEqual(rows(expenses).at(-1), ["total", "180", "0"]);
   const partial = { ...summary, actualValue: visible({ status: "PARTIAL", value: money(180), partialMeaning: "OBSERVED_ONLY" }) };
-  const partialBudget = realizedBudgetReading(partial, spending, overview, bank);
+  const partialBudget = realizedBudgetReading(partial, spending, bank);
   assert.equal(partialBudget.basis, "credits");
   assert.equal(partialBudget.rows.at(-1).rest.status, "PARTIAL");
-  assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, overview)
+  assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, bankFlows)
     .rows.map(row => row.key), ["credits", "total"]);
   assert.deepEqual(realizedBudgetReading().rows, []);
 });
@@ -840,19 +841,58 @@ check(() => {
   const summary = { publicationMeta: meta, actualValue: visible({ status: "KNOWN", value: detail.total }) };
   const spending = { publicationMeta: meta, matrix: { visibility: "HIDDEN" },
     behavior: visible({ result: { status: "KNOWN", value: [{ key: "FIXED", amount: "100" }] } }) };
-  const bank = { opening: 10000, credits: 22000, debits: 24825, closing: 7175 };
-  const reading = realizedBudgetReading(summary, spending, undefined, bank, detail);
+  const bank = { credits: 22000, debits: 24825, balance: { opening: 10000, closing: 7175, source: "reconstructed" } };
+  const reading = realizedBudgetReading(summary, spending, bank, detail);
   assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest.value]), [
     ["opening", "100"], ["credits", "320"], ["fixed", "220"], ["groceries", "180"], ["tobacco-vape", "168"],
     ["vehicle", "148"], ["work-adrien", "145"], ["work-manon", "137"], ["restaurants", "122"], ["activities", "97"],
     ["other", "87"], ["uncategorized", "82"], ["total", "82"], ["bridge", "71.75"], ["closing", "71.75"],
   ]);
-  const unmatched = realizedBudgetReading(summary, spending, undefined, bank, { ...detail, total: "240" });
+  const unmatched = realizedBudgetReading(summary, spending, bank, { ...detail, total: "240" });
   assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
   assert.equal(unmatched.rows.at(-1).rest.value, "71.75");
-  assert.deepEqual(reading.account, { opening: "100", closing: "71.75", credits: "220", debits: "248.25", variation: "-28.25" });
+  assert.deepEqual(reading.account, { opening: "100", closing: "71.75", credits: "220", debits: "248.25", variation: "-28.25",
+    source: "reconstructed", anchorDate: undefined });
   assert.equal(reading.uncategorizedShare, 2);
-  assert.equal(realizedBudgetReading(undefined, undefined, undefined, bank).account.closing, "71.75");
+  assert.equal(realizedBudgetReading(undefined, undefined, bank).account.closing, "71.75");
+});
+check(() => {
+  const operation = (id, date, value, options = {}) => ({ operation_id: id, date_bancaire: date,
+    date_transaction_reelle: null, montant_bancaire_exact: value, source_system: "Banque", ...options });
+  const archived = projectHistoricalBankMonths([
+    operation("salary", "2026-02-02", "1000", { subcategory_id: "payroll", flux: "Revenu" }),
+    operation("refund", "2026-02-03", "35", { flux: "Remboursement" }),
+    operation("transfer", "2026-02-08", "150", { flux: "Transfert interne" }),
+    operation("payment", "2026-02-12", "-500", { flux: "Dépense" }),
+    operation("wallet", "2026-02-25", "350", { source_system: "Swile" }),
+    operation("march", "2026-03-08", "-100", { flux: "Dépense" }),
+    operation("extra-mapped-row", "2026-04-04", "-5", { flux: "Dépense" }),
+  ], { payroll: "Salaire / revenu professionnel" }, new Set(["2026-02", "2026-03", "2026-04"]));
+  const statements = [
+    { accountId: "a", label: "Courant", asOf: "2026-05-02", startsOn: "2026-04-01", balance: 90000, months: [
+      { month: "2026-04", deposits: 50000, withdrawals: 46000 },
+      { month: "2026-05", deposits: 10000, withdrawals: 1000 },
+    ] },
+    { accountId: "b", label: "Courant", asOf: "2026-05-02", startsOn: "2026-04-01", balance: 10000, months: [] },
+  ];
+  const feb = projectBankMonthReading("2026-02", statements, archived);
+  assert.equal(feb.credits, 118500);
+  assert.equal(feb.debits, 50000);
+  assert.deepEqual(feb.balance, { opening: 28500, closing: 97000, source: "reconstructed", anchorDate: "2026-05-02" });
+  assert.deepEqual(feb.creditDetails.map(({ id }) => id), ["salary", "refund", "transfer"]);
+  const march = projectBankMonthReading("2026-03", statements, archived);
+  assert.equal(march.balance.opening, feb.balance.closing);
+  const apr = projectBankMonthReading("2026-04", statements, archived);
+  assert.equal(apr.balance.opening, march.balance.closing);
+  assert.equal(apr.debits, 46000, "Le relevé couvre avril et prime sur les opérations historiques.");
+  assert.equal(projectBankMonthReading("2026-02", statements, new Map([["2026-02", archived.get("2026-02")]])).balance,
+    undefined, "Un mois manquant coupe la chaîne du solde.");
+  const reading = realizedBudgetReading({ actualValue: { visibility: "VISIBLE", data: { status: "KNOWN", value: money(400) } } },
+    undefined, feb);
+  assert.deepEqual(reading.rows.map(row => [row.key, row.amount.value, row.rest.value]), [
+    ["opening", "285", "285"], ["salary", "1000", "1285"], ["other-credits", "185", "1470"],
+    ["total", "400", "1070"], ["bridge", "-100", "970"], ["closing", "970", "970"],
+  ]);
 });
 check(() => {
   const document = engine.buildBankEconomyBridge({ bankOutflows: money(200), actual: money(205), lines: [

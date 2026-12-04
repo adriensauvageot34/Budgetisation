@@ -366,7 +366,7 @@ function MonthResult({ month, reading, canReviewAccount }: {
   const total = reading.rows.find(row => row.key === "total")?.amount;
   return <section className={styles.monthResult} aria-label="Résultat du mois">
     <div>
-      <p className={styles.resultLabel}>Solde du compte au {formatFrenchDate(last, false)}</p>
+      <p className={styles.resultLabel}>{account?.source === "reconstructed" ? "Solde reconstitué" : "Solde du compte"} au {formatFrenchDate(last, false)}</p>
       <strong className={styles.resultAmount} data-negative={account ? Number(account.closing) < 0 || undefined : undefined}>
         {account ? formatMoney(account.closing) : "Solde indisponible"}
       </strong>
@@ -415,7 +415,9 @@ function MonthExplanation({ reading, canReviewAccount }: { readonly reading: Rea
 }
 const balanceBudgetLabels = {
   opening: { label: "Solde bancaire au début du mois", icon: "expenses" },
+  salary: { label: "Salaires reçus", icon: "expenses" },
   credits: { label: "Crédits bancaires", icon: "expenses" },
+  "other-credits": { label: "Autres entrées d’argent", icon: "expenses" },
   fixed: { label: "Charges fixes", icon: "housing" },
   groceries: { label: "Courses alimentaires", icon: "groceries" },
   "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
@@ -451,7 +453,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
     { label: "Dépenses liées au travail", keys: ["work-adrien", "work-manon", "work-other"] },
     { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "optional", "other"] },
   ];
-  const beforeSavings = rows.find(row => row.key === "fixed") ?? rows.find(row => row.key === "credits");
+  const beforeSavings = rows.find(row => row.key === "fixed")
+    ?? rows.findLast(row => row.key === "credits" || row.key === "salary" || row.key === "other-credits");
   return <>
     <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
       <div className={styles.budgetRealizedColumns}>

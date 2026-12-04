@@ -129,6 +129,10 @@ function BankDetail({ scope, reading }: { readonly scope: HistoryScope; readonly
   const ready = useContext(DetailReady);
   useLayoutEffect(ready, [ready]);
   return <div className={styles.bankExplanation}>
+    {account?.source === "reconstructed" && <p className={styles.coverageNote}>
+      Solde reconstitué à partir {account.anchorDate ? <>du relevé du {formatFrenchDate(account.anchorDate)}</> : "des relevés disponibles"},
+      en remontant les opérations bancaires importées.
+    </p>}
     {account && <dl className={styles.bankReceipt}>
       <div><dt>Solde de départ</dt><dd>{formatMoney(account.opening)}</dd></div>
       <div><dt>Crédits</dt><dd>{formatDelta(account.credits)}</dd></div>

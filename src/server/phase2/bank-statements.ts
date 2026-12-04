@@ -1,8 +1,13 @@
 import "server-only";
 
 import Big from "big.js";
-import { addMonths, parseYearMonth } from "@/core/time";
+import { addDays, addMonths, parseInstant, parseLocalDate, parseYearMonth, type YearMonth } from "@/core/time";
+import type { BankMonthCredit, BankMonthReading } from "@/domain/phase2/bank-month-reading";
+import { getBootstrapContext } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
+import { createAuthorizedRuntimeContext } from "@/server/canonical/context";
+import { CanonicalRepository } from "@/server/canonical/repository";
+import { optionalCanonicalString, type CanonicalRecord } from "@/server/canonical/record";
 
 type StatementRecord = {
   import_batch_id: string;
@@ -11,6 +16,7 @@ type StatementRecord = {
 };
 
 type StatementMonth = { month: string; deposits: number; withdrawals: number };
+type HistoricalBankMonth = StatementMonth & { creditDetails: BankMonthCredit[] };
 type BankStatement = {
   accountId: string;
   label: string;
@@ -32,10 +38,11 @@ function cents(value: unknown): number | undefined {
 
 async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"): Promise<BankStatement[]> {
   const client = createCanonicalReadClient();
-  const { data: batches, error: batchError } = await client.from("import_batches")
+  const batchesQuery = client.from("import_batches")
     .select("import_batch_id, bank_account_id, period_start, imported_at, bank_accounts!inner(account_label)")
     .eq("household_id", householdId).eq("source_system", source).eq("status", "imported")
     .order("period_end", { ascending: false }).order("imported_at", { ascending: false });
+  const { data: batches, error: batchError } = await (source === "BANK" ? batchesQuery.eq("coverage_status", "FULL") : batchesQuery);
   if (batchError) throw batchError;
   const latest = new Map<string, { batch: string; label: string; startsOn: string }>();
   for (const row of batches ?? []) {
@@ -59,16 +66,23 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
     records.push(...data);
     if (data.length < 1000) break;
   }
-  return [...latest].flatMap(([accountId, { batch, label, startsOn }]) => {
+  const statements = [...latest].flatMap(([accountId, { batch, label, startsOn }]) => {
     const rows = records.filter(row => row.import_batch_id === batch);
     const anchor = rows.find(row => row.raw_payload?.kind === "STATEMENT_BALANCE");
     const balance = cents(anchor?.raw_payload?.balance);
     if (!anchor?.source_date || balance === undefined) return [];
     const months = new Map<string, StatementMonth>();
     for (const row of rows) {
-      if (!row.source_date || row.raw_payload?.kind !== "BOOKED_TRANSACTION") continue;
+      if (row.raw_payload?.kind !== "BOOKED_TRANSACTION") continue;
+      if (!row.source_date || row.source_date < startsOn || row.source_date > anchor.source_date) {
+        if (source === "BANK") return [];
+        continue;
+      }
       const amount = cents(row.raw_payload.amount);
-      if (amount === undefined) continue;
+      if (amount === undefined) {
+        if (source === "BANK") return [];
+        continue;
+      }
       const month = row.source_date.slice(0, 7);
       const totals = months.get(month) ?? { month, deposits: 0, withdrawals: 0 };
       totals.deposits += Math.max(amount, 0);
@@ -77,30 +91,102 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
     }
     return [{ accountId, label, asOf: anchor.source_date, startsOn, balance, months: [...months.values()] }];
   });
+  return source === "BANK" && statements.length !== latest.size ? [] : statements;
 }
 
 export function readSavingsStatements(householdId: string) {
   return readStatements(householdId, "CA_SAVINGS");
 }
 
-export async function readBankMonthBalance(householdId: string, month: string) {
-  const end = addMonths(parseYearMonth(month), 1) + "-01";
-  const statements = await readStatements(householdId, "BANK");
-  if (statements.length === 0 || statements.some(({ asOf, startsOn }) => asOf < end || startsOn > month + "-01")) return null;
-  let closing = 0;
-  let credits = 0;
-  let debits = 0;
-  for (const statement of statements) {
-    closing += statement.balance;
-    for (const row of statement.months) {
-      const net = row.deposits - row.withdrawals;
-      if (row.month > month) closing -= net;
-      if (row.month === month) {
-        credits += row.deposits;
-        debits += row.withdrawals;
-      }
+export function projectHistoricalBankMonths(rows: readonly CanonicalRecord[], labels: Readonly<Record<string, string>>,
+  completeMonths: ReadonlySet<string>): ReadonlyMap<string, HistoricalBankMonth> {
+  const months = new Map<string, HistoricalBankMonth>();
+  const incomplete = new Set<string>();
+  for (const row of rows) {
+    if (row.source_system !== "Banque") continue;
+    const date = optionalCanonicalString(row, ["date_bancaire"]);
+    const month = date?.slice(0, 7);
+    if (!date || !month || !completeMonths.has(month)) continue;
+    const amount = cents(row.montant_bancaire_exact ?? row.montant);
+    if (amount === undefined) {
+      incomplete.add(month);
+      continue;
     }
+    const m = months.get(month) ?? { month, deposits: 0, withdrawals: 0, creditDetails: [] };
+    m.deposits += Math.max(amount, 0);
+    m.withdrawals += Math.max(-amount, 0);
+    if (amount > 0) {
+      const category = labels[String(row.subcategory_id)];
+      const salary = row.flux === "Revenu" && category === "Salaire / revenu professionnel";
+      const label = optionalCanonicalString(row, ["marchand", "description_precise"]) ?? category ?? "Entrée bancaire";
+      m.creditDetails.push({ id: String(row.operation_id), date: parseLocalDate(date), label, cents: amount, salary });
+    }
+    months.set(month, m);
   }
-  const variation = credits - debits;
-  return { opening: closing - variation, variation, closing, credits, debits };
+  for (const month of incomplete) months.delete(month);
+  return months;
+}
+
+function sharedStatementStart(statements: readonly BankStatement[]): YearMonth | undefined {
+  const start = statements[0]?.startsOn;
+  if (!start?.endsWith("-01") || !statements.every(statement => statement.startsOn === start)) return undefined;
+  return parseYearMonth(start.slice(0, 7));
+}
+
+function closingFromStatements(statements: readonly BankStatement[], month: YearMonth) {
+  return statements.reduce((closing, statement) => closing + statement.balance
+    - statement.months.filter(row => row.month > month).reduce((net, row) => net + row.deposits - row.withdrawals, 0), 0);
+}
+
+export function projectBankMonthReading(month: YearMonth, statements: readonly BankStatement[],
+  history: ReadonlyMap<string, HistoricalBankMonth>): BankMonthReading | null {
+  const archived = history.get(month);
+  const start = month + "-01";
+  const last = addDays(parseLocalDate(addMonths(month, 1) + "-01"), -1);
+  const ready = statements.length > 0 && statements.every(statement => statement.asOf >= last);
+  const sharedStart = sharedStatementStart(statements);
+  const anchor = statements[0]?.asOf;
+  const anchorDate = anchor && statements.every(statement => statement.asOf === anchor) ? parseLocalDate(anchor) : undefined;
+
+  if (ready && statements.every(statement => statement.startsOn <= start)) {
+    let credits = 0, debits = 0;
+    for (const statement of statements) {
+      const row = statement.months.find(entry => entry.month === month);
+      credits += row?.deposits ?? 0;
+      debits += row?.withdrawals ?? 0;
+    }
+    const closing = closingFromStatements(statements, month);
+    return { credits, debits, creditDetails: archived?.deposits === credits ? archived.creditDetails : undefined,
+      balance: { opening: closing - credits + debits, closing, source: "statement", anchorDate } };
+  }
+
+  if (!archived) return null;
+  const { deposits: credits, withdrawals: debits, creditDetails } = archived;
+  const reading = { credits, debits, creditDetails };
+  if (!sharedStart || month >= sharedStart || statements.some(statement => statement.asOf < sharedStart + "-01")) return reading;
+  let closing = closingFromStatements(statements, addMonths(sharedStart, -1));
+  for (let cursor = addMonths(month, 1); cursor < sharedStart; cursor = addMonths(cursor, 1)) {
+    const row = history.get(cursor);
+    if (!row) return reading;
+    closing -= row.deposits - row.withdrawals;
+  }
+  return { ...reading, balance: { opening: closing - credits + debits, closing, source: "reconstructed", anchorDate } };
+}
+
+export async function readBankMonthBalance(householdId: string, month: YearMonth,
+  presentation: Promise<{ labels: Readonly<Record<string, string>> }>) {
+  const statements = await readStatements(householdId, "BANK").catch(() => []);
+  const start = sharedStatementStart(statements);
+  const endExclusive = parseLocalDate((start && month < start ? start : addMonths(month, 1)) + "-01");
+  const history = await Promise.all([getBootstrapContext(), presentation]).then(async ([bootstrap, subcategories]) => {
+    const context = createAuthorizedRuntimeContext(bootstrap, parseInstant(new Date().toISOString()));
+    if (context.householdId !== householdId) return new Map<string, HistoricalBankMonth>();
+    const completeMonths = new Set(context.periods.filter(period => period.financeStatus === "complete" && period.isClosed)
+      .map(period => period.month.slice(0, 7)));
+    if (!completeMonths.has(month)) return new Map<string, HistoricalBankMonth>();
+    const repository = new CanonicalRepository(createCanonicalReadClient(), context);
+    const rows = await repository.loadOperationsByBankRange({ start: parseLocalDate(month + "-01"), endExclusive });
+    return projectHistoricalBankMonths(rows, subcategories.labels, completeMonths);
+  }).catch(() => new Map<string, HistoricalBankMonth>());
+  return projectBankMonthReading(month, statements, history);
 }

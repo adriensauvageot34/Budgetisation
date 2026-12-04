@@ -47,7 +47,7 @@ export default async function ComposerBalancePage({
     subcategoryPresentation,
     readMonthGoalReview(month).catch(() => ({})),
     withProductAuthentication(() => readForecastReview(month)).catch(() => undefined),
-    readBankMonthBalance(context.household.householdId, month).catch(() => null),
+    readBankMonthBalance(context.household.householdId, month, subcategoryPresentation).catch(() => null),
     readRealizedBudgetPosts(month, subcategoryPresentation).catch(() => undefined),
     readSavingsMonthEntries(createCanonicalReadClient(), context.household.householdId, month)
       .then(entries => entries.filter(entry => entry.status === "saved" && entry.cents > 0)
@@ -57,7 +57,6 @@ export default async function ComposerBalancePage({
   const budgetReading = realizedBudgetReading(
     initialState.summary.status === "success" ? initialState.summary.response.data : undefined,
     initialState.spendingNature.status === "success" ? initialState.spendingNature.response.data : undefined,
-    initialState.overview.status === "success" ? initialState.overview.response.data : undefined,
     bank,
     budgetPosts,
   );
