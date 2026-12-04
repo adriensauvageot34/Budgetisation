@@ -1162,12 +1162,9 @@
 .budgetRealizedRest small { display: block; }
 .budgetRealizedMoney > span, .budgetRealizedRest > span { white-space: nowrap; }
 .savedAllocations { background: #f3edf8; border-radius: 6px; padding: 2px 6px; font-size: .75rem; }
-.savedAllocations summary { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; cursor: pointer; font-weight: 720; list-style: none; }
-.savedAllocations summary::-webkit-details-marker { display: none; }
-.savedAllocations summary small { margin-inline-start: auto; color: var(--muted-label); font-weight: 500; }
-.savedAllocations[open] summary svg { rotate: 180deg; }
 .savedAllocations ul { display: grid; gap: 3px; margin: 3px 0; padding: 0; list-style: none; }
-.savedAllocations li { display: flex; justify-content: space-between; gap: 5px; }
+.savedAllocations li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; }
+.budgetRealizedRow[data-realized-post="savings"] { background: #eee6f6; color: #50356e; }
 .detailContinuation { display: none; }
 .inlineDetail :global(.inline-balance-data)[data-detail-pages] {
   block-size: var(--balanced-detail-height);

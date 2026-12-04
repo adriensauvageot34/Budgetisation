@@ -99,6 +99,19 @@ export function readSavingsStatements(householdId: string) {
   return readStatements(householdId, "CA_SAVINGS");
 }
 
+export async function readSavingsStatementMonth(householdId: string, month: YearMonth) {
+  const statements = await readSavingsStatements(householdId);
+  const accounts = statements.flatMap(statement => {
+    const movements = statement.months.find(row => row.month === month);
+    return movements && (movements.deposits || movements.withdrawals)
+      ? [{ ...movements, id: statement.accountId, label: statement.label,
+        net: movements.deposits - movements.withdrawals }] : [];
+  });
+  return accounts.length ? {
+    accounts, net: accounts.reduce((total, account) => total + account.net, 0),
+  } : undefined;
+}
+
 function movementKind(row: CanonicalRecord, category: string | undefined, names: readonly string[]): BankMonthMovement["kind"] {
   if (row.flux === "Revenu" && category === "Salaire / revenu professionnel") return "salary";
   const context = realizedPlaceKey([row.type_ressource, row.contexte_ressource].join(" "));

@@ -19,7 +19,7 @@ import type { EconomicReferenceEntry } from "./month-reference";
 import { matchesForecastCategory } from "./remaining-month-forecast";
 import { readRealizedCommute, readRealizedOutingContexts } from "./realized-budget-context";
 import { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } from "./realized-expense-categorization";
-import { parseRealizedReview } from "./planner/realized-review";
+import { parseRealizedReview, realizedEventAttendees } from "./planner/realized-review";
 import { readRealizedMerchantVisuals, realizedBundledMerchant } from "./realized-budget-merchants";
 
 const zero = parseMoney("0");
@@ -57,7 +57,8 @@ function variablePost({ observation, constrained, optional, post }: RealizedComp
   return constrained ? "daily" : "other";
 }
 
-export function projectRealizedBudgetPosts(components: readonly RealizedComponent[], groceryBenefits?: Money, commute?: RealizedCommute): RealizedBudgetDetails {
+export function projectRealizedBudgetPosts(components: readonly RealizedComponent[], groceryBenefits?: Money, commute?: RealizedCommute,
+  month?: YearMonth): RealizedBudgetDetails {
   let total = zero;
   let fixed = zero;
   const groups = new Map<RealizedVariablePost, { amount: Money; items: Map<string, Money> }>();
@@ -95,7 +96,13 @@ export function projectRealizedBudgetPosts(components: readonly RealizedComponen
       };
       if (!payment.outing) return payment;
       const deduction = payments.find(item => item.deduction)?.deduction;
-      return { ...payment, id: payment.outing.id, paymentCount: payments.length, ...(deduction ? { deduction } : {}),
+      const eventPayments = new Map((payment.outing.payments ?? []).map(item => [item.id, item]));
+      for (const { id, label, date, amount } of payments) {
+        if (!eventPayments.has(id)) eventPayments.set(id, { id, label, date, amount });
+      }
+      const outing = { ...payment.outing,
+        payments: [...eventPayments.values()].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "")) };
+      return { ...payment, id: outing.id, outing, month, paymentCount: payments.length, ...(deduction ? { deduction } : {}),
         amount: payments.reduce((sum, item) => addMoney(sum, item.amount), zero) };
     }).sort((a, b) => (b.outing?.date ?? b.date ?? "").localeCompare(a.outing?.date ?? a.date ?? ""));
     const largest = key === "groceries" ? operations.reduce<RealizedPostOperation | undefined>((top, operation) =>
@@ -248,9 +255,12 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     }
     return new Map([...categories].flatMap(([key, set]) => set.size === 1 ? [[key, [...set][0]!] as const] : []));
   };
-  const [outings, review, historical, purchaseCategories, merchantActivities] = await Promise.all([
-    readRealizedOutingContexts(repository, outingSources, people, true).catch(() => undefined),
-    missing.length ? repository.loadRealizedReview(authorized.householdId, month).then(parseRealizedReview).catch(() => undefined) : undefined,
+  const review = repository.loadRealizedReview(authorized.householdId, month).then(parseRealizedReview).catch(() => undefined);
+  const [outings, historical, purchaseCategories, merchantActivities] = await Promise.all([
+    readRealizedOutingContexts(repository, outingSources, people, true, async eventMonth => new Map(realizedEventAttendees(
+      eventMonth === month ? await review : await repository.loadRealizedReview(authorized.householdId, eventMonth)
+        .then(parseRealizedReview).catch(() => undefined),
+    )), authorized.householdId).catch(() => undefined),
     missing.length ? repository.loadHistoricalExpenseCategoryRows({
       start: parseLocalDate((closedMonths[0] ?? month) + "-01"),
       endExclusive: parseLocalDate(addMonths(parseYearMonth(closedMonths.at(-1) ?? month), 1) + "-01"),
@@ -262,7 +272,7 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     purchaseRead().catch(() => new Map<string, string>()),
     merchantRead().catch(() => new Map<string, string>()),
   ]);
-  const reviewedByOperation = Map.groupBy((review?.cards ?? []).flatMap(card =>
+  const reviewedByOperation = Map.groupBy(((await review)?.cards ?? []).flatMap(card =>
     card.operationIds.map(operationId => ({ operationId, card }))), item => item.operationId);
   return projectRealizedBudgetPosts(entries.map(entry => {
     const record = byOperation.get(entry.observation.operationId) ?? {};
@@ -291,5 +301,5 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     if (!entry.operation || (!context && !hint)) return resolved;
     return { ...resolved, operation: { ...entry.operation, outing: context, deduction: hint?.deduction,
       subtitle: hint?.label ?? entry.operation.subtitle, illustration: hint?.illustration ?? entry.operation.illustration } };
-  }), observedGroceryBenefits, commute);
+  }), observedGroceryBenefits, commute, month);
 }

@@ -2,18 +2,24 @@ import "server-only";
 
 import Big from "big.js";
 import { isCausalActivityRelation } from "@/analytics/facts";
+import { parseActivityCausalFinancialLinks } from "@/analytics/facts/activity-cost";
 import { parseMoney } from "@/core/money";
 import { addMonths, parseLocalDate, type YearMonth } from "@/core/time";
-import type { RealizedCommute, RealizedOuting } from "@/domain/phase2/realized-budget-posts";
+import type { RealizedCommute, RealizedOuting, RealizedOutingPayment } from "@/domain/phase2/realized-budget-posts";
 import { optionalCanonicalString } from "@/server/canonical/record";
 import type { CanonicalRepository } from "@/server/canonical/repository";
+import { participantPortraitSources } from "@/server/persona-portraits";
+import { operationFromCanonicalRow } from "@/server/query/sources/shared";
 import { isReferenceWorkMobilityLeg, referenceMobilityDays, referenceQuantile, referenceWorkdays, type MobilityReferenceLeg } from "./month-reference";
 
 type OutingSource = { operationId: string; momentId?: string };
 const optionalDate = (date: string | undefined) => date ? parseLocalDate(date) : undefined;
+const paymentRoles = { Paiement_activite: "Paiement de l’activité", Preparation: "Préparation", Cause_par_evenement: "Dépense liée" } as const;
 
 export async function readRealizedOutingContexts(repository: CanonicalRepository, sources: readonly OutingSource[],
-  personNames: ReadonlyMap<string, string>, includeInferred = false): Promise<ReadonlyMap<string, RealizedOuting>> {
+  personNames: ReadonlyMap<string, string>, includeInferred = false,
+  getAttendees?: (date: string) => Promise<ReadonlyMap<string, readonly string[]>>,
+  householdId?: string): Promise<ReadonlyMap<string, RealizedOuting>> {
   if (!sources.length) return new Map();
   const [links, moments] = await Promise.all([
     repository.loadFinancialLinkRowsByOperationIds(sources.map(source => source.operationId)),
@@ -29,17 +35,35 @@ export async function readRealizedOutingContexts(repository: CanonicalRepository
     if (ids.length === 1) eventByOperation.set(operationId, { eventId: ids[0]!, ...(confirmed.length ? {} : { inferred: true }) });
   }
   const ids = [...new Set([...eventByOperation.values()].map(item => item.eventId))];
-  const [events, participation, travel] = await Promise.all([
+  const [events, participation, travel, causalLinks] = await Promise.all([
     repository.loadLifeEventRecords(ids),
     repository.loadLifeEventParticipationRows(ids).catch(() => []),
     repository.loadLifeEventObservedTravelRows(ids).catch(() => []),
+    repository.loadActivityCausalFinancialLinkRows(ids).then(parseActivityCausalFinancialLinks).catch(() => []),
   ]);
+  const operationLinks = causalLinks.filter(link => link.economicAmountLinked !== null && link.canonicalComponentKey.startsWith("operation:"));
+  const months = [...new Set(events.flatMap(event => optionalCanonicalString(event, ["start_date"])?.slice(0, 7) ?? []))];
   const typeIds = events.flatMap(row => optionalCanonicalString(row, ["life_event_type_id"]) ?? []);
-  const [places, types] = await Promise.all([
+  const [places, types, linkedOperations, attendeeMonths] = await Promise.all([
     repository.loadEntityRows("places", "place_id",
       events.flatMap(row => optionalCanonicalString(row, ["primary_place_id"]) ?? [])).catch(() => []),
     typeIds.length ? repository.loadLifeEventTypeRowsByIds(typeIds).catch(() => []) : [],
+    repository.loadOperationsByIds([...new Set(operationLinks.map(link => link.canonicalComponentKey.slice("operation:".length)))]).catch(() => []),
+    getAttendees ? Promise.all(months.map(async month => [month, await getAttendees(month)] as const)) : [],
   ]);
+  const operationsById = new Map(linkedOperations.map(row => [String(row.operation_id), row]));
+  const paymentsByEvent = new Map<string, Map<string, RealizedOutingPayment>>();
+  for (const link of operationLinks) {
+    const row = operationsById.get(link.canonicalComponentKey.slice("operation:".length));
+    if (!row || link.economicAmountLinked === null) continue;
+    const operation = operationFromCanonicalRow(row);
+    const payments = paymentsByEvent.get(link.lifeEventId) ?? new Map<string, RealizedOutingPayment>();
+    payments.set(operation.operationId, { id: operation.operationId, date: operation.bankDate,
+      label: optionalCanonicalString(row, ["marchand"]) ?? operation.label,
+      amount: link.economicAmountLinked, role: paymentRoles[link.relationType] });
+    paymentsByEvent.set(link.lifeEventId, payments);
+  }
+  const attendeesByMonth = new Map(attendeeMonths);
   const activityTypes = new Map(types.map(row => [String(row.life_event_type_id), optionalCanonicalString(row, ["type_key"])]));
   const namesByPlace = new Map(places.map(row => [String(row.place_id),
     optionalCanonicalString(row, row.private_place === false ? ["nom_canonique", "commune"] : ["commune"])]));
@@ -49,13 +73,16 @@ export async function readRealizedOutingContexts(repository: CanonicalRepository
     const id = String(row.life_event_id);
     const title = optionalCanonicalString(row, ["title"]);
     if (!title) return [];
-    const participants = [...new Set((participantsByEvent.get(id) ?? []).flatMap(person => personNames.get(String(person.person_id)) ?? []))];
+    const date = optionalCanonicalString(row, ["start_date"]);
+    const participants = (date && attendeesByMonth.get(date.slice(0, 7))?.get(id))
+      || [...new Set((participantsByEvent.get(id) ?? []).flatMap(person => personNames.get(String(person.person_id)) ?? []))];
     const trip = (travelByEvent.get(id) ?? []).map(item => optionalCanonicalString(item, ["note"])?.replace(/^google-timeline:/u, "").trim())
       .find(note => note && note.length <= 120);
     const place = namesByPlace.get(String(row.primary_place_id));
     const activityType = activityTypes.get(String(row.life_event_type_id));
-    return [[id, { id: "event:" + id, title, date: optionalDate(optionalCanonicalString(row, ["start_date"])),
-      place, participants, travel: trip, ...(activityType ? { activityType } : {}) }]] as const;
+    return [[id, { id: "event:" + id, title, date: optionalDate(date), place, participants, travel: trip,
+      portraits: participantPortraitSources(participants, householdId),
+      payments: [...(paymentsByEvent.get(id)?.values() ?? [])], ...(activityType ? { activityType } : {}) }]] as const;
   }));
   const momentDetails = new Map(moments.flatMap(row => {
     const id = String(row.moment_id);

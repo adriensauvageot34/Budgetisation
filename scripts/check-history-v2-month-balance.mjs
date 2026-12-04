@@ -1008,7 +1008,10 @@ check(() => {
     observation: { amount: money(amount), operationId: id, date: "2026-10-01", subcategory,
       preciseType: null, person: "Adrien", merchant: null, nature: "Variable", importance: null },
   });
-  const outing = { id: "event:one", title: "Soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture" };
+  const earlierPayment = { id: "ticket", amount: "12", label: "Billetterie", date: "2026-09-10", role: "Paiement de l’activité" };
+  const includedPayment = { id: "c", amount: "30", label: "Salle", date: "2026-10-10" };
+  const outing = { id: "event:one", title: "Soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture",
+    payments: [earlierPayment, includedPayment] };
   const commute = { amount: money(39), days: 15, basis: "certified-trips" };
   const detail = projectRealizedBudgetPosts([
     entry("sfr", 20, "Télécom", { label: "SFR", image: "/brands/sfr.svg" }, true),
@@ -1016,8 +1019,8 @@ check(() => {
     entry("a", 1, "Café au travail", { illustration: "coffee" }),
     entry("b", 2, "Café au travail", { illustration: "coffee" }),
     entry("c", 30, "Billet / entrée événement", { outing }),
-    entry("d", 5, "Billet / entrée événement", { outing }),
-  ], undefined, commute);
+    entry("d", 5, "Billet / entrée événement", { outing, date: "2026-10-11" }),
+  ], undefined, commute, "2026-10");
   assert.equal(detail.total, "67", "Le carburant estimé ne s’ajoute pas aux dépenses.");
   assert.equal(detail.fixedDetail.operations[0].image, "/brands/sfr.svg");
   assert.deepEqual(detail.posts.find(row => row.key === "work-adrien").detail.operations, [
@@ -1026,7 +1029,10 @@ check(() => {
   assert.equal(detail.posts.find(row => row.key === "work-manon").amount, "0");
   assert.deepEqual(detail.posts.find(row => row.key === "work-manon").detail.commute, commute);
   const [event] = detail.posts.find(row => row.key === "activities").detail.operations;
-  assert.deepEqual(event.outing, outing);
+  assert.deepEqual(event.outing, { ...outing, payments: [earlierPayment, includedPayment,
+    { id: "d", label: "Billet / entrée événement", date: "2026-10-11", amount: "5" }] });
+  assert.equal(event.month, "2026-10");
+  assert.equal(event.paymentCount, 2, "Un paiement hors mois ne grossit pas le poste du bilan.");
   assert.equal(event.amount, "35");
 });
 check(() => {
@@ -1040,20 +1046,33 @@ check(() => {
   assert.equal(projectRealizedCommute("2026-10", [], history.slice(0, 2)), undefined);
 });
 await (async () => {
+  const eventId = "10000000-0000-4000-8000-000000000001";
+  const ticketId = "10000000-0000-4000-8000-000000000002";
   const rows = [
-    { operation_id: "a", life_event_id: "event-a", validation_status: "Confirmé", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
-    { operation_id: "b", life_event_id: "event-a", validation_status: "Déduit", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+    { operation_id: "a", life_event_id: eventId, validation_status: "Confirmé", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+    { operation_id: "b", life_event_id: eventId, validation_status: "Déduit", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
   ];
   const repo = {
     loadFinancialLinkRowsByOperationIds: async () => rows,
     loadEntityRows: async table => table === "places" ? [{ place_id: "place", nom_canonique: "Salle", private_place: false }] : [],
-    loadLifeEventRecords: async () => [{ life_event_id: "event-a", title: "Une soirée", start_date: "2026-10-10", primary_place_id: "place" }],
-    loadLifeEventParticipationRows: async () => [{ life_event_id: "event-a", person_id: "confirmed-person" }],
-    loadLifeEventObservedTravelRows: async () => [{ life_event_id: "event-a", note: "google-timeline:Voiture" }],
+    loadLifeEventRecords: async () => [{ life_event_id: eventId, title: "Une soirée", start_date: "2026-10-10", primary_place_id: "place" }],
+    loadLifeEventParticipationRows: async () => [{ life_event_id: eventId, person_id: "confirmed-person" }],
+    loadLifeEventObservedTravelRows: async () => [{ life_event_id: eventId, note: "google-timeline:Voiture" }],
+    loadActivityCausalFinancialLinkRows: async () => [{
+      financial_link_id: "ticket-link", life_event_id: eventId, source_kind: "Operation", operation_id: ticketId,
+      allocation_id: null, item_id: null, cash_use_id: null, relation_type: "Paiement_activite",
+      economic_amount_linked: "12", validation_status: "Confirmé",
+    }],
+    loadOperationsByIds: async ids => ids.includes(ticketId) ? [{
+      operation_id: ticketId, date_bancaire: "2026-09-10", montant: "-12", libelle_bancaire: "Billet", marchand: "Billetterie",
+    }] : [],
   };
-  const contexts = await readRealizedOutingContexts(repo, [{ operationId: "a" }, { operationId: "b" }], new Map([["confirmed-person", "Adrien"]]));
+  const contexts = await readRealizedOutingContexts(repo, [{ operationId: "a" }, { operationId: "b" }],
+    new Map([["confirmed-person", "Adrien"]]), false, async () => new Map([[eventId, ["Adrien", "Invité"]]]));
   check(() => {
-    assert.deepEqual(contexts.get("a"), { id: "event:event-a", title: "Une soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture" });
+    assert.deepEqual(contexts.get("a"), { id: "event:" + eventId, title: "Une soirée", date: "2026-10-10", place: "Salle",
+      participants: ["Adrien", "Invité"], portraits: {}, travel: "Voiture",
+      payments: [{ id: ticketId, date: "2026-09-10", label: "Billetterie", amount: "12", role: "Paiement de l’activité" }] });
     assert.equal(contexts.has("b"), false);
   });
 })();

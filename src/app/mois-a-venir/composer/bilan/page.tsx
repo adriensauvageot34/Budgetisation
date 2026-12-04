@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { planningDate } from "@/server/phase2/planning-date";
-import { readBankMonthBalance } from "@/server/phase2/bank-statements";
+import { readBankMonthBalance, readSavingsStatementMonth } from "@/server/phase2/bank-statements";
 import { readBalanceDailySeries, readHistoryBalance } from "@/app/history-balance-data";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { parseYearMonth } from "@/core/time";
@@ -42,7 +42,7 @@ export default async function ComposerBalancePage({
   const month = parseYearMonth(monthKey);
   const dailySeries = readBalanceDailySeries(month);
   const subcategoryPresentation = withProductAuthentication(readAuthenticatedSubcategoryPresentation);
-  const [initialState, subcategories, goals, review, bank, budgetPosts, savings] = await Promise.all([
+  const [initialState, subcategories, goals, review, bank, budgetPosts, savings, livret] = await Promise.all([
     readHistoryBalance(month),
     subcategoryPresentation,
     readMonthGoalReview(month).catch(() => ({})),
@@ -52,6 +52,7 @@ export default async function ComposerBalancePage({
     readSavingsMonthEntries(createCanonicalReadClient(), context.household.householdId, month)
       .then(entries => entries.filter(entry => entry.status === "saved" && entry.cents > 0)
         .map(({ id, label, cents }) => ({ id, label, cents }))).catch(() => []),
+    readSavingsStatementMonth(context.household.householdId, month).catch(() => undefined),
   ]);
   const button = styles.reconstructionLink;
   const budgetReading = realizedBudgetReading(
@@ -71,6 +72,7 @@ export default async function ComposerBalancePage({
       </nav>
     </AppToolbarContent>
     <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading} savings={savings}
+      livret={livret}
       subcategoryLabels={subcategories.labels}
       initialDetail={parseHistoryOverlaySearch(search)} dailySeries={dailySeries} includeFixed={search.charges === "toutes"}
       forecastReview={review && <div className={balanceStyles.forecastReview}>

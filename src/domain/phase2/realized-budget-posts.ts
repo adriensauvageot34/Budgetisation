@@ -8,12 +8,21 @@ export const realizedVariablePosts = [
 ] as const;
 
 export type RealizedVariablePost = typeof realizedVariablePosts[number];
+export type RealizedOutingPayment = {
+  id: string;
+  label: string;
+  date?: LocalDate;
+  amount: Money;
+  role?: "Paiement de l’activité" | "Préparation" | "Dépense liée";
+};
 export type RealizedOuting = {
   id: string;
   title: string;
   date?: LocalDate;
   place?: string;
   participants?: readonly string[];
+  portraits?: Readonly<Record<string, string>>;
+  payments?: readonly RealizedOutingPayment[];
   travel?: string;
   activityType?: string;
   inferred?: true;
@@ -28,6 +37,7 @@ export type RealizedPostOperation = {
   illustration?: "coffee" | "bar" | "night";
   outing?: RealizedOuting;
   paymentCount?: number;
+  month?: string;
   deduction?: string;
 };
 export type RealizedCommute = {

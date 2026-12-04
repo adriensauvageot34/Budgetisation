@@ -18,11 +18,21 @@ export function privateGuestPortraits() {
   return new Map<string, string>();
 }
 
-export function guestPortraitSources(names: readonly string[], householdId?: string) {
+export function guestPortraitSources(names: readonly string[], householdId?: string): Record<string, string> {
   if (householdId !== portraitHouseholdId || !names.length) return {};
   const portraits = privateGuestPortraits();
   return Object.fromEntries([...new Set(names)].flatMap(name => {
     const key = guestKey(name);
     return portraits.has(key) ? [[name, `/api/persona-portrait/guest-${key}`] as const] : [];
   }));
+}
+
+export function participantPortraitSources(names: readonly string[], householdId?: string): Record<string, string> {
+  if (householdId !== portraitHouseholdId) return {};
+  const portraits = guestPortraitSources(names, householdId);
+  for (const name of names) {
+    const key = guestKey(name);
+    if (key === "adrien" || key === "manon") portraits[name] = `/api/persona-portrait/${key}`;
+  }
+  return portraits;
 }

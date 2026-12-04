@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Suspense, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, Suspense, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, Landmark, X } from "lucide-react";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
@@ -34,6 +34,8 @@ type PanelKind = "budget" | "account" | "summary" | "categories" | "life" | "rev
 type Explorer = Extract<PanelKind, "summary" | "categories" | "life" | "review">;
 type Placement = "distribution" | "budget";
 type SavedAllocation = { id: string; label: string; cents: number };
+type LivretFlow = { deposits: number; withdrawals: number; net: number };
+type LivretReading = { net: number; accounts: readonly (LivretFlow & { id: string; label: string })[] };
 const emptyLinks: ReadonlySet<string> = new Set();
 
 const linkedDetailLabels: Record<HistoryOverlayTarget["kind"], string> = {
@@ -86,7 +88,7 @@ function DetailSlot({ kind, target, placement }: {
   return (target ? isActive(target, placement) : root?.target.kind === kind) ? detail : null;
 }
 
-export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, dailySeries, includeFixed, forecastReview, budgetReading, savings = [] }: {
+export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, dailySeries, includeFixed, forecastReview, budgetReading, savings = [], livret }: {
   readonly month: YearMonth;
   readonly initialState: Extract<HistoryV2InitialState, { kind: "balance" }>;
   readonly initialDetail?: HistoryOverlayTarget;
@@ -96,6 +98,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   readonly forecastReview?: ReactNode;
   readonly budgetReading: RealizedBudgetReading;
   readonly savings?: readonly SavedAllocation[];
+  readonly livret?: LivretReading;
 }) {
   const state = useHistoryPageState(month, initialState);
   const { revision, changeLayout } = useLayoutMotion("balance-layout");
@@ -291,7 +294,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
       <div className={styles.panelGrid}>
         <div ref={left} className={styles.column} data-side="left">
           <BalanceRegion kind="budget" headingId={id + "-budget-heading"} title="Budget réalisé" icon="overview">
-            {budgetReading.rows.length ? <RealizedBudgetRows reading={budgetReading} savings={savings} moments={relatedMoments} />
+            {budgetReading.rows.length ? <RealizedBudgetRows reading={budgetReading} savings={savings} livret={livret} moments={relatedMoments} />
               : <BalanceAtom name="budget-status" priority={100} minimum={1}><p className={styles.note}>Détail des dépenses indisponible pour ce mois.</p></BalanceAtom>}
           </BalanceRegion>
         </div>
@@ -450,12 +453,13 @@ const balanceBudgetLabels = {
   closing: { label: "Solde bancaire en fin de mois", icon: "expenses" },
 } satisfies Record<RealizedBudgetPart["key"], { label: string; icon: ClayIconName }>;
 
-function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
+function RealizedBudgetRows({ reading: { basis, rows }, savings, livret, moments }: {
   readonly reading: RealizedBudgetReading;
   readonly savings: readonly SavedAllocation[];
+  readonly livret?: LivretReading;
   readonly moments: readonly MomentLifeMoneySummary[];
 }) {
-  const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
+  const [selected, setSelected] = useState<RealizedBudgetPart["key"] | "savings">();
   const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
   const id = useId();
   const restLabel = basis === "income" ? "Reste sur les revenus identifiés" : "Reste à ventiler";
@@ -465,7 +469,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
     { label: "Loisirs et achats", keys: ["restaurants", "activities", "travel", "clothing", "care", "home", "digital", "gifts", "mixed", "optional", "other"] },
   ];
   const beforeSavings = rows.find(row => row.key === "fixed")
-    ?? rows.findLast(row => row.key === "income" || row.key === "salary");
+    ?? rows.findLast(row => row.key === "income" || row.key === "salary") ?? rows.find(row => row.key !== "total");
+  const savingsOpen = selected === "savings" && !root;
   const budgetRows = rows.filter(row => row.key !== "bridge" && row.key !== "closing")
     .map(({ key, amount, rest, contributors, params, detail, noClassifiedExpense }) => {
       const { label, icon } = balanceBudgetLabels[key];
@@ -474,7 +479,7 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
       const related = key === "activities" && !detail?.operations.length ? moments : undefined;
       const expandable = !!params || !!contributors?.length || !!detail || !!related?.length;
       const heading = groups.find(group => group.keys.find(name => rows.some(row => row.key === name)) === key)?.label;
-      const showsSavings = key === beforeSavings?.key && savings.length > 0;
+      const showsSavings = key === beforeSavings?.key && (!!livret || savings.length > 0);
       const positiveMovement = key !== "total" && Number(metricValue(amount)) > 0;
       const trigger = <>
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
@@ -489,7 +494,7 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
         </span>
       </>;
       const panelId = id + "-" + key;
-      return <BalanceAtom key={key} name={"realized-" + key} priority={key === "total" ? 114 : 98}
+      return <Fragment key={key}><BalanceAtom name={"realized-" + key} priority={key === "total" ? 114 : 98}
         pairable={!open && !heading && !showsSavings && key !== "total"}
         minimum={key === "total" || active || !root || root.placement !== "budget" ? 1 : 0}>
         {heading && <h3 className={styles.budgetGroup}>{heading}</h3>}
@@ -501,23 +506,35 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
             })}>{trigger}</button> : <div className={styles.budgetRealizedLine}>{trigger}</div>}
           {open && <div className={styles.budgetRealizedDetail} id={panelId} data-budget-reveal>
             {!active && (detail || !!contributors?.length || !!related?.length) &&
-              <RealizedPostCards label={label} icon={icon} detail={detail} contributors={contributors} moments={related} />}
+              <RealizedPostCards label={label} icon={icon} detail={detail} contributors={contributors} moments={related} onLayout={onLayout} />}
             {!active && params && <button type="button" className={styles.textButton}
               onClick={() => onOpen({ target: { kind: "segment", params }, label, placement: "budget" })}>Voir le détail du poste <span aria-hidden>→</span></button>}
             {active && <DetailSlot kind="segment" placement="budget" />}
           </div>}
         </div>
-        {showsSavings && <details className={styles.savedAllocations}>
-          <summary>
-            <ClayIcon name="savings" size={19} /><span>Épargne et cagnottes</span><small>Affectations enregistrées</small>
-            <ChevronDown size={13} aria-hidden />
-          </summary>
-          <PagedRows items={savings} size={3} label="Affectations aux cagnottes">{entries => <ul>
-            {entries.map(entry => <li key={entry.id}><span>{entry.label}</span><strong>{savingsMoney(entry.cents)}</strong></li>)}
-          </ul>}</PagedRows>
-          <Link className={styles.textButton} href="/cagnottes">Voir les cagnottes <span aria-hidden>→</span></Link>
-        </details>}
-      </BalanceAtom>;
+      </BalanceAtom>
+      {showsSavings && <BalanceAtom name="realized-savings" priority={99} minimum={!root ? 1 : 0}>
+        <div className={styles.budgetRealizedRow} data-realized-post="savings" data-open={savingsOpen || undefined}>
+          <button type="button" className={styles.budgetRealizedLine} aria-expanded={savingsOpen} aria-controls={savingsOpen ? id + "-savings" : undefined}
+            onClick={() => onLayout(() => { if (root) reset(); setSelected(savingsOpen ? undefined : "savings"); })}>
+            <span className={styles.budgetRealizedLabel}><ClayIcon name="savings" size={22} />
+              <span>Épargne et cagnottes</span><ChevronDown size={12} aria-hidden /></span>
+            <span className={styles.budgetRealizedMoney}>{livret ? signedSavings(livret.net) : "Cagnottes"}</span>
+            <small className={styles.budgetRealizedRest}>{livret ? "Net sur les livrets" : "Affectations enregistrées"}</small>
+          </button>
+          {savingsOpen && <div id={id + "-savings"} className={styles.savedAllocations}>
+            {livret && <ul aria-label="Mouvements des livrets importés">
+              {livret.accounts.map(account => <li key={account.id}><strong>{account.label}</strong>
+                <span>{savingsMoney(account.deposits)} versés · {savingsMoney(account.withdrawals)} retirés</span>
+                <strong>{signedSavings(account.net)}</strong></li>)}
+            </ul>}
+            {!!savings.length && <PagedRows items={savings} size={3} label="Affectations aux cagnottes">{entries => <ul>
+              {entries.map(entry => <li key={entry.id}><span>{entry.label}</span><strong>{savingsMoney(entry.cents)}</strong></li>)}
+            </ul>}</PagedRows>}
+            <Link className={styles.textButton} href="/cagnottes">Voir les cagnottes <span aria-hidden>→</span></Link>
+          </div>}
+        </div>
+      </BalanceAtom>}</Fragment>;
     });
   return <>
     <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
@@ -529,6 +546,9 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
     <div className={styles.budgetRowList} data-adaptive-row-list>{budgetRows.filter(row => row.key !== "total")}</div>
     {budgetRows.find(row => row.key === "total")}
   </>;
+}
+function signedSavings(cents: number) {
+  return (cents > 0 ? "+" : cents < 0 ? "−" : "") + savingsMoney(Math.abs(cents));
 }
 function SummaryCard({ model, onOpen, dailySeries, onPreview, includeFixed }: {
   readonly model: MonthBalanceSummaryReadModel;
