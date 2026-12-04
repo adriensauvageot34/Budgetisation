@@ -32,4 +32,10 @@ export type BankMonthReading = {
   };
 };
 
-export type BankBalancePoint = { month: string; balance?: BankMonthReading["balance"]; variation?: number; travelSavings?: number };
+export type BankBalancePoint = {
+  month: string;
+  balance?: BankMonthReading["balance"];
+  variation?: number;
+  travelSavings?: number;
+  dailyClosing?: readonly number[];
+};

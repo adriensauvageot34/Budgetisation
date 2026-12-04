@@ -16,7 +16,7 @@ type StatementRecord = {
   raw_payload: { kind?: string; amount?: unknown; balance?: unknown } | null;
 };
 
-type StatementMonth = { month: string; deposits: number; withdrawals: number };
+type StatementMonth = { month: string; deposits: number; withdrawals: number; netByDate?: Map<string, number> };
 type HistoricalBankMonth = StatementMonth & { creditDetails: BankMonthMovement[]; otherDebitDetails: BankMonthMovement[] };
 type BankStatement = {
   accountId: string;
@@ -35,6 +35,13 @@ function cents(value: unknown): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+function addMovement(month: StatementMonth, date: string, amount: number) {
+  month.deposits += Math.max(amount, 0);
+  month.withdrawals += Math.max(-amount, 0);
+  const days = month.netByDate ??= new Map();
+  days.set(date, (days.get(date) ?? 0) + amount);
 }
 
 async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"): Promise<BankStatement[]> {
@@ -86,8 +93,7 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
       }
       const month = row.source_date.slice(0, 7);
       const totals = months.get(month) ?? { month, deposits: 0, withdrawals: 0 };
-      totals.deposits += Math.max(amount, 0);
-      totals.withdrawals += Math.max(-amount, 0);
+      addMovement(totals, row.source_date, amount);
       months.set(month, totals);
     }
     return [{ accountId, label, asOf: anchor.source_date, startsOn, balance, months: [...months.values()] }];
@@ -145,8 +151,7 @@ export function projectHistoricalBankMonths(rows: readonly CanonicalRecord[], la
       continue;
     }
     const m = months.get(month) ?? { month, deposits: 0, withdrawals: 0, creditDetails: [], otherDebitDetails: [] };
-    m.deposits += Math.max(amount, 0);
-    m.withdrawals += Math.max(-amount, 0);
+    addMovement(m, date, amount);
     if (amount > 0 || amount < 0 && row.flux !== "Dépense") {
       const category = labels[String(row.subcategory_id)];
       const label = optionalCanonicalString(row, ["marchand", "description_precise"]) ?? category ?? "Mouvement bancaire";
@@ -225,6 +230,18 @@ export async function readBankMonthBalance(householdId: string, month: YearMonth
   return projectBankMonthReading(month, statements, history);
 }
 
+export function projectDailyBalanceClosings(month: YearMonth, balance: NonNullable<BankMonthReading["balance"]>,
+  movements: readonly StatementMonth[]): readonly number[] | undefined {
+  const lastDay = addDays(parseLocalDate(addMonths(month, 1) + "-01"), -1);
+  let running = balance.opening;
+  const days = Array.from({ length: Number(lastDay.slice(-2)) }, (_, index) => {
+    const date = month + "-" + String(index + 1).padStart(2, "0");
+    running += movements.reduce((total, row) => total + (row.netByDate?.get(date) ?? 0), 0);
+    return running;
+  });
+  return running === balance.closing ? days : undefined;
+}
+
 export async function readBankBalanceSeries(context: AuthorizedRuntimeContext, certifiedThrough: string): Promise<BankBalancePoint[]> {
   const months = context.periods.filter(period => period.financeStatus === "complete" && period.isClosed)
     .map(period => parseYearMonth(period.month.slice(0, 7)))
@@ -258,7 +275,11 @@ export async function readBankBalanceSeries(context: AuthorizedRuntimeContext, c
   const points: BankBalancePoint[] = [];
   for (let month = first; month <= last; month = addMonths(month, 1)) {
     const balance = projectBankMonthReading(month, statements, history)?.balance;
-    points.push({ month, balance, variation: balance && balance.closing - balance.opening, travelSavings: travel.get(month) });
+    const historicalMonth = history.get(month);
+    const movements = balance?.source === "statement" ? statements.flatMap(statement =>
+      statement.months.filter(entry => entry.month === month)) : historicalMonth ? [historicalMonth] : [];
+    points.push({ month, balance, variation: balance && balance.closing - balance.opening, travelSavings: travel.get(month),
+      dailyClosing: balance && projectDailyBalanceClosings(month, balance, movements) });
   }
   return points;
 }

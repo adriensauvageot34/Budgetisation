@@ -15,8 +15,11 @@ export function GlobalV2FixturePage({ bundle, scenario, certifiedThrough }: {
     const opening = (months[index - 1] ?? 2100) * 100;
     const closing = amount * 100;
     const month = new Date(Date.UTC(2025, 7 + index, 1)).toISOString().slice(0, 7);
+    const days = new Date(Date.UTC(2025, 8 + index, 0)).getUTCDate();
+    const dailyClosing = Array.from({ length: days }, (_, day) =>
+      closing + Math.round((opening + 190000 - closing) * (days - day - 1) / (days - 1)));
     return { month, balance: { opening, closing, source: index < 9 ? "reconstructed" as const : "statement" as const },
-      variation: closing - opening, travelSavings: index === 11 ? 60000 : undefined };
+      variation: closing - opening, dailyClosing, travelSavings: index === 11 ? 60000 : undefined };
   });
   return <GlobalV2Page bundle={{ ...bundle, bankBalances }} transport={transport} certifiedThrough={certifiedThrough} />;
 }

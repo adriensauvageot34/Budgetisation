@@ -481,6 +481,9 @@
 .bankReadout > div { display: grid; gap: 1px; min-width: 0; }
 .bankReadout > div > span { color: var(--atomic-muted); font-size: .77rem; }
 .bankReadout strong { font-size: var(--amount); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.bankReadout .bankInterval { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 6px; background: #e9def3; }
+.bankInterval button { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--atomic-primary); font-size: .71rem; cursor: pointer; }
+.bankInterval button[aria-pressed="true"] { background: #fffaff; color: var(--atomic-ink); font-weight: 720; }
 .bankVariation { padding: 2px 6px; border-radius: 5px; background: #e5f2eb; color: #215744; font-size: .73rem; font-weight: 700; }
 .bankVariation[data-down] { background: #f5e4ec; color: #783650; }
 .bankPlot { --plot-height: clamp(42px, calc(var(--spark) + 32px), 200px); position: relative; }
@@ -494,6 +497,8 @@
 .bankMonths button i { position: absolute; inset-inline-start: 50%; width: 7px; height: 7px; transform: translate(-50%, -50%);
   border: 1.5px solid var(--bank-line); border-radius: 50%; background: var(--bank-line); }
 .bankMonths button i[data-reconstructed] { background: #f8f2fd; }
+.bankDayPoint { position: absolute; z-index: 1; pointer-events: none; width: 7px; height: 7px;
+  transform: translate(-50%, -50%); border: 1px solid #fff; border-radius: 50%; background: var(--bank-line); }
 .bankMonths button small { position: absolute; inset-inline: 0; bottom: 1px; overflow: hidden; font-size: .65rem; }
 .bankMonths button:not([data-active]):not(:nth-child(3n + 1)):not(:last-child) small { visibility: hidden; }
 .bankFoot { font-size: .7rem; color: var(--atomic-muted); }

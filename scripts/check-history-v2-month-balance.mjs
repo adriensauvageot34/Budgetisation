@@ -763,7 +763,7 @@ check(() => {
 });
 const { require: requirePhase2 } = await import("./lib/phase2-ts-loader.mjs");
 const { realizedBudgetReading } = requirePhase2("@/features/history-v2/realized-budget-reading");
-const { projectBankMonthReading, projectHistoricalBankMonths } = requirePhase2("@/server/phase2/bank-statements");
+const { projectBankMonthReading, projectDailyBalanceClosings, projectHistoricalBankMonths } = requirePhase2("@/server/phase2/bank-statements");
 check(() => {
   const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
   const visible = data => ({ visibility: "VISIBLE", data });
@@ -946,6 +946,12 @@ check(() => {
   assert.equal(feb.credits, 118500);
   assert.equal(feb.debits, 50000);
   assert.deepEqual(feb.balance, { opening: 28500, closing: 97000, source: "reconstructed", anchorDate: "2026-05-02" });
+  const days = projectDailyBalanceClosings("2026-02", feb.balance, [archived.get("2026-02")]);
+  assert.equal(days.length, 28);
+  assert.deepEqual(days.slice(0, 4), [28500, 128500, 132000, 132000]);
+  assert.equal(days[11], 97000);
+  assert.equal(days.at(-1), feb.balance.closing);
+  assert.equal(projectDailyBalanceClosings("2026-02", feb.balance, []), undefined);
   assert.deepEqual(feb.creditDetails.map(({ id }) => id), ["salary", "refund", "transfer"]);
   const march = projectBankMonthReading("2026-03", statements, archived);
   assert.equal(march.balance.opening, feb.balance.closing);

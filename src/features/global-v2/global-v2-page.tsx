@@ -406,7 +406,7 @@ function EconomicMethod({ model, certifiedThrough }: { readonly model: GlobalExp
   const period = analysisPeriod(certifiedThrough);
   return <div className={styles.methodContent}><dl>
     <div><dt>Période analysée</dt><dd>{period.label}</dd></div>
-    <div><dt>Solde des comptes courants</dt><dd>Solde cumulé en fin de mois. Les virements vers le Livret A réduisent le solde dès leur débit.</dd></div>
+    <div><dt>Solde des comptes courants</dt><dd>Solde cumulé à la fin de chaque journée, avec une vue de fin de mois. Les virements vers le Livret A réduisent le solde dès leur débit.</dd></div>
     <div><dt>Soldes reconstitués</dt><dd>Les pointillés signalent les soldes recalculés à partir de l’historique importé avant le premier relevé complet.</dd></div>
     <div><dt>Notre mois habituel</dt><dd>Médiane calculée sur les mois récents complets.</dd></div>
     <div><dt>Nos dépenses minimum</dt><dd>Estimation mensuelle calculée avec les données disponibles sur les mois financiers complets de la période.</dd></div>
