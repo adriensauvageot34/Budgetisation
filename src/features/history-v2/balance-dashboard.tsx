@@ -2,7 +2,8 @@
 
 import { createContext, Suspense, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, Landmark, X } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, X } from "lucide-react";
+import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { replaceViewSearch } from "@/components/layout/view-search";
 import { startDetailTiming } from "@/components/layout/detail-timing";
@@ -88,7 +89,7 @@ function DetailSlot({ kind, target, placement }: {
   return (target ? isActive(target, placement) : root?.target.kind === kind) ? detail : null;
 }
 
-export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, dailySeries, includeFixed, forecastReview, budgetReading, savings = [], livret }: {
+export function ComposerBalanceDashboard({ month, initialState, initialDetail, subcategoryLabels, dailySeries, includeFixed, forecastReview, budgetReading, savings = [], livret, toolbarActions, toolbarClassName }: {
   readonly month: YearMonth;
   readonly initialState: Extract<HistoryV2InitialState, { kind: "balance" }>;
   readonly initialDetail?: HistoryOverlayTarget;
@@ -99,6 +100,8 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   readonly budgetReading: RealizedBudgetReading;
   readonly savings?: readonly SavedAllocation[];
   readonly livret?: LivretReading;
+  readonly toolbarActions: ReactNode;
+  readonly toolbarClassName?: string;
 }) {
   const state = useHistoryPageState(month, initialState);
   const { revision, changeLayout } = useLayoutMotion("balance-layout");
@@ -193,7 +196,10 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   const relatedMoments = moments?.status === "KNOWN" || moments?.status === "PARTIAL" ? moments.items : [];
   const publications = [summary, categories, spending, life].flatMap(model => model ? [model.publicationMeta] : []);
   if (publications.length && !publicationMetasAreCoherent(publications)) {
-    return <p role="alert" className={styles.unavailable}>Le bilan rassemble des versions de données différentes. Actualise la page pour le consulter.</p>;
+    return <>
+      <AppToolbarContent className={toolbarClassName}>{toolbarActions}</AppToolbarContent>
+      <p role="alert" className={styles.unavailable}>Le bilan rassemble des versions de données différentes. Actualise la page pour le consulter.</p>
+    </>;
   }
 
   function reset() {
@@ -280,13 +286,16 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
 
   return <BalanceLayout.Provider value={changeLayout}><BalanceInteraction.Provider value={{ root, revision, isActive, onOpen: showDetail, onLayout: changeLayout, prepare, reset, detail, linkedMoments }}>
     <BalancePurchaseReturn.Provider value={rememberPurchase}>
+    <AppToolbarContent className={toolbarClassName}>
+      <MonthResult month={month} reading={budgetReading} canReviewAccount={!!summary} />
+      {toolbarActions}
+    </AppToolbarContent>
     <div ref={dashboard} className={styles.dashboard} data-month-balance data-focus={origin} data-narrow-view={narrowView}
       onKeyDown={event => {
         if (event.key !== "Escape" || !current) return;
         event.preventDefault();
         previousDetail();
       }}>
-      <MonthResult month={month} reading={budgetReading} canReviewAccount={!!summary} />
       <div className={styles.narrowViews} role="group" aria-label="Lecture du bilan">
         <button type="button" aria-pressed={narrowView === "budget"} onClick={() => changeLayout(() => setNarrowView("budget"))}>Budget réalisé</button>
         <button type="button" aria-pressed={narrowView === "explanations"} onClick={() => changeLayout(() => setNarrowView("explanations"))}>Comprendre le mois</button>
@@ -367,23 +376,24 @@ function MonthResult({ month, reading, canReviewAccount }: {
   const { account } = reading;
   const last = addDays(parseLocalDate(addMonths(month, 1) + "-01"), -1);
   const total = reading.rows.find(row => row.key === "total")?.amount;
-  return <section className={styles.monthResult} aria-label="Résultat du mois">
-    <div>
-      <p className={styles.resultLabel}>{account?.source === "reconstructed" ? "Solde reconstitué" : "Solde du compte"} au {formatFrenchDate(last, false)}</p>
+  const facts = <>
+    <span className={styles.resultFigures}>
+      <span className={styles.resultLabel}>{account?.source === "reconstructed" ? "Solde reconstitué" : "Solde du compte"} au {formatFrenchDate(last, false)}</span>
       <strong className={styles.resultAmount} data-negative={account ? Number(account.closing) < 0 || undefined : undefined}>
         {account ? formatMoney(account.closing) : "Solde indisponible"}
       </strong>
-      {account ? <p className={styles.resultContext}><strong>{formatDelta(account.variation)}</strong> sur le mois
-        <span aria-hidden> · </span>{formatMoney(account.opening)} au départ</p>
-        : total && <p className={styles.resultContext}>Dépenses du budget <strong><MoneyMetric metric={total} /></strong></p>}
-    </div>
-    {(account || canReviewAccount) && <button className={styles.resultAction} type="button" aria-label="Voir le compte du mois"
+    </span>
+    {account ? <span className={styles.resultContext}><span><strong>{formatDelta(account.variation)}</strong> sur le mois</span>
+      <span>{formatMoney(account.opening)} au départ</span></span>
+      : total && <span className={styles.resultContext}>Dépenses du budget <strong><MoneyMetric metric={total} /></strong></span>}
+  </>;
+  return <section className={styles.monthResult} aria-label="Résultat du mois">
+    {account || canReviewAccount ? <button className={styles.resultContent} type="button"
       aria-expanded={isActive({ kind: "bridge" })} onClick={() => onOpen({ target: { kind: "bridge" }, label: "Passage du budget au compte" })}>
-      <Landmark size={15} aria-hidden />
-      <span className={styles.resultActionFull}>Voir le compte du mois</span>
-      <span className={styles.resultActionShort} aria-hidden="true">Compte</span>
+      {facts}
+      <span className="sr-only">Voir le compte du mois</span>
       <ChevronDown size={14} aria-hidden />
-    </button>}
+    </button> : <div className={styles.resultContent}>{facts}</div>}
   </section>;
 }
 

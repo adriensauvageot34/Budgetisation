@@ -1037,7 +1037,7 @@
 
 .dashboard[data-month-balance] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: clamp(5px, .9dvh, 12px);
 }
 .dashboard[data-month-balance] .panelGrid {
@@ -1048,29 +1048,41 @@
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
 }
 .monthResult {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 5px 16px;
-  flex-wrap: wrap;
-  border: 1px solid #d6dfeb;
-  border-radius: 12px;
-  background: linear-gradient(105deg, #eaf0f8, #f8f2fc);
-  padding: clamp(7px, 1.1dvh, 13px) clamp(10px, 1.4vw, 21px);
+  min-width: 0;
+  max-width: 100%;
 }
-.resultLabel, .resultContext { margin: 0; color: #475b73; font-size: .79rem; }
+.resultContent {
+  display: flex;
+  align-items: center;
+  gap: 4px clamp(6px, .75vw, 13px);
+  max-width: 100%;
+  border: 1px solid #d6dfeb;
+  border-radius: 9px;
+  background: linear-gradient(105deg, #eaf0f8, #f8f2fc);
+  padding: 3px 8px;
+  text-align: start;
+}
+.resultFigures, .resultContext {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.18;
+}
+.resultLabel, .resultContext { color: #475b73; font-size: .71rem; }
 .resultLabel { font-weight: 720; }
 .resultAmount {
-  display: block;
-  margin-block: 1px;
   color: #214e74;
-  font-size: clamp(1.33rem, 3.4dvh, 2.45rem);
+  font-size: 1.13rem;
   font-weight: 840;
-  line-height: 1.09;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.12;
 }
 .resultAmount[data-negative] { color: #90304e; }
 .resultContext strong { color: #244b6c; }
-.resultAction, .narrowViews button {
+button.resultContent { cursor: pointer; }
+.resultContent > svg { flex: none; color: #563581; }
+button.resultContent:is(:hover, [aria-expanded="true"]) { background: #e4e9f5; border-color: #b6c6dd; }
+.narrowViews button {
   display: inline-flex;
   gap: 5px;
   align-items: center;
@@ -1084,8 +1096,7 @@
   font-weight: 740;
   cursor: pointer;
 }
-.resultAction[aria-expanded="true"], .narrowViews button[aria-pressed="true"], .resultAction:hover { background: #eaddf4; }
-.resultActionShort { display: none; }
+.narrowViews button[aria-pressed="true"] { background: #eaddf4; }
 .narrowViews { display: none; }
 .explorerButton {
   display: grid;
@@ -1102,7 +1113,7 @@
 .explorerButton:hover, .explorerButton[aria-expanded="true"] { background: #f0e5f7; }
 .explorerButton svg, .explanationTrigger svg { color: var(--primary); }
 .explorerButton[aria-expanded="true"] svg, .explanationTrigger[aria-expanded="true"] svg,
-.resultAction[aria-expanded="true"] svg:last-child { rotate: 180deg; }
+.resultContent[aria-expanded="true"] > svg { rotate: 180deg; }
 .explanationCard { border: 1px solid #e0d1eb; border-radius: 9px; background: #fcf7fe; }
 .explanationTrigger {
   display: grid;
@@ -1191,7 +1202,7 @@
 .inlineDetail :global(.inline-balance-data)[data-detail-pages] :is(button, li, figure, h4) { break-inside: avoid; }
 
 @media (max-width: 700px) {
-  .dashboard[data-month-balance] { grid-template-rows: auto auto minmax(0, 1fr); }
+  .dashboard[data-month-balance] { grid-template-rows: auto minmax(0, 1fr); }
   .dashboard[data-month-balance][data-narrow-view] .panelGrid { grid-template-columns: minmax(0, 1fr); }
   .dashboard[data-narrow-view="budget"] .column[data-side="right"],
   .dashboard[data-narrow-view="explanations"] .column[data-side="left"] { display: none; }
@@ -1209,16 +1220,7 @@
   .dashboard[data-month-balance] { padding-block: 3px; gap: 3px; }
   .dashboard[data-month-balance] .panel[data-panel="budget"] { padding-block: 3px; }
   .dashboard[data-month-balance] .panel[data-panel="budget"] .panelBody { gap: 2px; }
-  .monthResult { display: block; position: relative; padding: 5px 8px; }
-  .monthResult > div {
-    display: grid; align-items: baseline; grid-template-columns: max-content minmax(0, 1fr); gap: 0 7px;
-  }
-  .resultLabel { grid-column: 1 / -1; min-height: 20px; padding-inline-end: 68px; }
   .resultLabel, .resultContext { font-size: .69rem; line-height: 1.15; }
-  .resultAmount { font-size: 1.25rem; }
-  .resultAction { position: absolute; inset-block-start: 4px; inset-inline-end: 6px; min-height: 20px; padding: 1px 5px; gap: 2px; }
-  .resultActionFull, .resultAction > svg:first-child { display: none; }
-  .resultActionShort { display: inline; }
   .narrowViews button { min-height: 22px; padding-block: 1px; }
   .budgetRealizedColumns { padding-block: 1px; }
   .budgetRowList[data-row-layout] { row-gap: 1px; }
