@@ -2,7 +2,7 @@
 
 import { createContext, Suspense, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, Landmark, X } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Landmark, X } from "lucide-react";
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { replaceViewSearch } from "@/components/layout/view-search";
 import { startDetailTiming } from "@/components/layout/detail-timing";
@@ -453,8 +453,45 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   readonly moments: readonly MomentLifeMoneySummary[];
 }) {
   const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
+  const [page, setPage] = useState({ previous: false, next: false });
+  const viewport = useRef<HTMLDivElement>(null);
   const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
   const id = useId();
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    function update() {
+      if (!node) return;
+      const previous = node.scrollLeft > 2;
+      const next = node.scrollLeft + node.clientWidth < node.scrollWidth - 2;
+      setPage(current => current.previous === previous && current.next === next ? current : { previous, next });
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    node.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!selected) return;
+    const frame = requestAnimationFrame(() => {
+      const node = viewport.current;
+      const row = node?.querySelector("[data-realized-post][data-open]");
+      if (!row || !node?.hasAttribute("data-paged") || !node.clientWidth) return;
+      const offset = row.getBoundingClientRect().left - node.getBoundingClientRect().left + node.scrollLeft;
+      node.scrollLeft = Math.floor((offset + 2) / node.clientWidth) * node.clientWidth;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
+
+  function movePage(direction: -1 | 1) {
+    const node = viewport.current;
+    if (node) node.scrollBy({ left: direction * node.clientWidth, behavior: "instant" });
+  }
   const restLabel = basis === "income" ? "Reste sur les revenus identifiés" : "Reste à ventiler";
   const groups = [
     { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "transport", "license", "taxes", "contracts", "health", "daily", "constrained", "essential"] },
@@ -463,14 +500,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   ];
   const beforeSavings = rows.find(row => row.key === "fixed")
     ?? rows.findLast(row => row.key === "income" || row.key === "salary");
-  return <>
-    <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
-      <div className={styles.budgetRealizedColumns}>
-        <span>Poste</span><span>Montant</span>
-        <span>{restLabel}</span>
-      </div>
-    </BalanceAtom>
-    {rows.filter(row => row.key !== "bridge" && row.key !== "closing").map(({ key, amount, rest, contributors, params, detail, noClassifiedExpense }) => {
+  const budgetRows = rows.filter(row => row.key !== "bridge" && row.key !== "closing")
+    .map(({ key, amount, rest, contributors, params, detail, noClassifiedExpense }) => {
       const { label, icon } = balanceBudgetLabels[key];
       const active = selected === key && root?.placement === "budget";
       const open = selected === key && (!root || active);
@@ -492,7 +523,7 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
       </>;
       const panelId = id + "-" + key;
       return <BalanceAtom key={key} name={"realized-" + key} priority={key === "total" ? 114 : 98}
-        minimum={active || !root || root.placement !== "budget" ? 1 : 0}>
+        minimum={key === "total" || active || !root || root.placement !== "budget" ? 1 : 0}>
         {heading && <h3 className={styles.budgetGroup}>{heading}</h3>}
         <div className={styles.budgetRealizedRow} data-realized-post={key} data-open={open || undefined}>
           {expandable ? <button className={styles.budgetRealizedLine} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}
@@ -519,7 +550,32 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
           <Link className={styles.textButton} href="/cagnottes">Voir les cagnottes <span aria-hidden>→</span></Link>
         </details>}
       </BalanceAtom>;
-    })}
+    });
+  return <>
+    <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
+      <div className={styles.budgetRealizedColumns}>
+        <div className={styles.budgetColumnStart}>Poste
+          {(page.previous || page.next) && <div className={styles.budgetPageButtons} role="group" aria-label="Pages du budget réalisé">
+            <button type="button" aria-controls={id + "-pages"} aria-label="Page précédente du budget" disabled={!page.previous}
+              onClick={() => movePage(-1)}><ChevronLeft size={14} aria-hidden /></button>
+            <button type="button" aria-controls={id + "-pages"} aria-label="Page suivante du budget" disabled={!page.next}
+              onClick={() => movePage(1)}><ChevronRight size={14} aria-hidden /></button>
+          </div>}
+        </div><span>Montant</span>
+        <span>{restLabel}</span>
+      </div>
+    </BalanceAtom>
+    <div ref={viewport} id={id + "-pages"} className={styles.budgetRowViewport} data-adaptive-row-viewport
+      role="group" aria-label="Postes du budget réalisé" tabIndex={page.previous || page.next ? 0 : undefined}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        if (!page.previous && !page.next) return;
+        event.preventDefault();
+        movePage(event.key === "ArrowRight" ? 1 : -1);
+      }}>
+      <div className={styles.budgetRowList} data-adaptive-row-list>{budgetRows.filter(row => row.key !== "total")}</div>
+    </div>
+    {budgetRows.find(row => row.key === "total")}
   </>;
 }
 function SummaryCard({ model, onOpen, dailySeries, onPreview, includeFixed }: {

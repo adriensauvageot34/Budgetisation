@@ -108,10 +108,19 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const list = root.querySelector<HTMLElement>("[data-adaptive-list]");
       list?.style.removeProperty("max-block-size");
       const detail = root.querySelector<HTMLElement>(":scope > [data-adaptive-active]")?.querySelector<HTMLElement>(detailSelector);
+      const rowViewport = root.querySelector<HTMLElement>("[data-adaptive-row-viewport]");
+      const rowList = rowViewport?.querySelector<HTMLElement>("[data-adaptive-row-list]");
+      const rowScroll = rowViewport?.scrollLeft ?? 0;
+      if (rowViewport) {
+        delete rowViewport.dataset.paged;
+        rowViewport.style.removeProperty("--adaptive-row-height");
+      }
 
       const atoms = flows.flatMap(flow => {
         const focusBonus = flow.parentElement?.hasAttribute("data-adaptive-active") ? 30 : 0;
-        return Array.from(flow.querySelectorAll<HTMLElement>(":scope > [data-balance-atom]"), (element): Atom => ({
+        return Array.from(flow.querySelectorAll<HTMLElement>(
+          ":scope > [data-balance-atom], :scope > [data-adaptive-row-viewport] > [data-adaptive-row-list] > [data-balance-atom]",
+        ), (element): Atom => ({
           element,
           priority: Number(element.dataset.priority) + focusBonus,
           minimum: Number(element.dataset.minimum),
@@ -164,6 +173,17 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       }
       limitDetail(usedHeight());
 
+      function fitRows() {
+        if (!rowViewport || !rowList) return;
+        const height = usedHeight();
+        if (height <= limit + .5 || rowViewport.hasAttribute("data-paged")) return;
+        const space = Math.floor(rowViewport.getBoundingClientRect().height - (height - limit));
+        rowViewport.style.setProperty("--adaptive-row-height", `${Math.max(1, space)}px`);
+        rowViewport.dataset.paged = "";
+        rowViewport.scrollLeft = rowScroll;
+      }
+      fitRows();
+
       const listAtom = list && atoms.find(({ element }) => element.contains(list));
       function fitList() {
         if (!list || !listAtom) return;
@@ -196,6 +216,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         }
         fitList();
         limitDetail(usedHeight());
+        fitRows();
         if (distributeSpareHeight) root.style.removeProperty("--adaptive-spare-growth");
         if (!afterPaint) verificationFrame = requestAnimationFrame(() => verifyLayout(true));
       }

@@ -545,6 +545,24 @@
   font-variant-numeric: tabular-nums;
 }
 .budgetRealizedColumns { font-size: .68rem; color: var(--muted-label); }
+.budgetColumnStart { display: flex; align-items: center; gap: 7px; min-height: 21px; }
+.budgetPageButtons { display: flex; gap: 3px; }
+.budgetPageButtons button {
+  display: grid; width: 23px; height: 21px; place-content: center; border: 1px solid #d6c3e8;
+  border-radius: 5px; background: #fcf8ff; color: #563581; cursor: pointer;
+}
+.budgetPageButtons button:disabled { opacity: .43; cursor: default; }
+.budgetPageButtons button:hover:not(:disabled) { background: #e7d8f6; }
+.budgetRowList { display: grid; gap: 3px; min-width: 0; }
+.budgetRowViewport[data-paged] {
+  block-size: var(--adaptive-row-height); overflow: auto hidden; overscroll-behavior-inline: contain;
+  scrollbar-width: thin; scrollbar-color: #b393cb transparent;
+}
+.budgetRowViewport[data-paged] .budgetRowList {
+  display: block; block-size: calc(100% - 2px); column-count: 1; column-fill: auto; column-gap: 0;
+}
+.budgetRowViewport[data-paged] .budgetRowList > .atom { break-inside: avoid; margin-block-end: 3px; }
+.budgetRowViewport:focus-visible { outline: 2px solid #7246ae; outline-offset: -2px; }
 .budgetRealizedColumns > :not(:first-child), .budgetRealizedMoney, .budgetRealizedRest { text-align: end; }
 .budgetRealizedLabel { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .budgetRealizedLabel img { flex: none; }
