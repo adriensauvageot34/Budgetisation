@@ -483,7 +483,7 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, livret, moments
       const positiveMovement = key !== "total" && Number(metricValue(amount)) > 0;
       const trigger = <>
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
-          <span>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
+          <span title={label}>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
         <span className={styles.budgetRealizedMoney}>{noClassifiedExpense
           ? <small>{detail?.commute ? "Trajets estimés" : "Aucun montant classé"}</small>
           : <>{positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" /></>}</span>

@@ -81,4 +81,14 @@
   .rail:has(.top p:empty) .top p { display: none; }
   .rail:has(.top p:empty) .arrows { flex-direction: column; }
   .rail:has(.top p:empty) .viewport { grid-column: 1; grid-row: 1; padding-block: 0 2px; }
+  .rail[data-expanded-outing] { grid-template-columns: minmax(0, 1fr) auto; }
+  .rail[data-expanded-outing] .outingHead { grid-column: 1 / -1; }
+  .rail[data-expanded-outing] .top { grid-column: 2; grid-row: 2; }
+  .rail[data-expanded-outing] .top p {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .rail[data-expanded-outing] .top:not(:has(.arrows)) { display: none; }
+  .rail[data-expanded-outing] .viewport { grid-column: 1; grid-row: 2; }
+  .outingHead h4 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .monthAmount small { display: none; }
 }

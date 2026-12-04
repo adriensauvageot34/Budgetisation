@@ -1225,4 +1225,18 @@
   .budgetRowList[data-row-layout] .budgetRealizedLine { padding-block: 0; font-size: .68rem; }
   .budgetRowList[data-row-layout] .budgetRealizedRest { padding-block: 0; }
   .budgetRowList[data-row-layout] .budgetGroup { margin: 0; padding-block: 0; font-size: .65rem; line-height: 1.1; }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedLine {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    grid-template-rows: auto;
+    gap: 2px;
+    min-height: 15px;
+    font-size: .62rem;
+  }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedLabel { grid-row: auto; gap: 1px; }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedLabel img { display: none; }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedLabel svg { width: 8px; }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedLabel > span {
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .budgetRowList[data-row-layout] [data-paired] .budgetRealizedRest { grid-column: auto; padding-inline: 2px; }
 }
