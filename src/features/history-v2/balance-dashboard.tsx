@@ -374,9 +374,12 @@ function MonthResult({ month, reading, canReviewAccount }: {
         <span aria-hidden> · </span>{formatMoney(account.opening)} au départ</p>
         : total && <p className={styles.resultContext}>Dépenses du budget <strong><MoneyMetric metric={total} /></strong></p>}
     </div>
-    {(account || canReviewAccount) && <button className={styles.resultAction} type="button"
+    {(account || canReviewAccount) && <button className={styles.resultAction} type="button" aria-label="Voir le compte du mois"
       aria-expanded={isActive({ kind: "bridge" })} onClick={() => onOpen({ target: { kind: "bridge" }, label: "Passage du budget au compte" })}>
-      <Landmark size={15} aria-hidden /> Voir le compte du mois <ChevronDown size={14} aria-hidden />
+      <Landmark size={15} aria-hidden />
+      <span className={styles.resultActionFull}>Voir le compte du mois</span>
+      <span className={styles.resultActionShort} aria-hidden="true">Compte</span>
+      <ChevronDown size={14} aria-hidden />
     </button>}
   </section>;
 }
