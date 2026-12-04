@@ -82,6 +82,7 @@ const labelRules: readonly [RegExp, Hint][] = [
   [/\b(?:playstation|nintendo eshop|xbox live)\b/u, { label: "Jeux vidéo", post: "activities" }],
   [/\b(?:shotgun|billetreduc|ticketmaster)\b/u, { label: "Billetterie", post: "activities", illustration: "night" }],
   [/\b(?:pharmacie|pharm de richter|parapharmacie|laboratoire d analyses|doctolib)\b/u, { label: "Santé / pharmacie", post: "health" }],
+  [/\b(?:cabinet medical|dr herbreteau montpe(?:llier)?)\b/u, { label: "Consultation médicale", post: "health" }],
   [/\b(?:google one|google google one)\b/u, { label: "Abonnement numérique", post: "contracts" }],
   [/\b(?:google play|app store)\b/u, { label: "Achats numériques", post: "digital" }],
   [/\b(?:boulangerie|marie blachere|galzin|fournil de maraussan|nombre d or|moulin du courreau)\b/u, { label: "Boulangerie", post: "groceries" }],
@@ -103,6 +104,7 @@ const labelRules: readonly [RegExp, Hint][] = [
   [/\b(?:souk du maghreb)\b/u, { label: "Épicerie / alimentation générale", post: "groceries" }],
   [/\b(?:self de montpellier|monsieur snacking|easy vending)\b/u, { label: "Restauration / distribution automatique", post: "restaurants" }],
   [/\b(?:apt musique)\b/u, { label: "Sortie musicale", post: "activities", illustration: "night" }],
+  [/\bexpeleo photographie\b/u, { label: "Photographie", post: "activities" }],
 ];
 
 const documentedPurchases: readonly [RegExp, Hint][] = [

@@ -841,6 +841,8 @@ check(() => {
   assert.equal(resolve("Crédit Agricole - CRÉDIT AGRICOLE ASSUR").post, "contracts");
   assert.equal(resolve("Le Patio de Saint Roch").post, "tobacco-vape");
   assert.equal(resolve("Kiwi.com").post, "travel");
+  assert.equal(resolve("Cabinet médical").post, "health");
+  assert.equal(resolve("Expeleo Photographie").post, "activities");
   assert.deepEqual(resolve("Amazon", { description: "Produits de soin selon la facture." }), { label: "Soins personnels", post: "care" });
   assert.equal(resolve("Amazon", { description: "Produits de soin", linkedActivity: "celebration" }).post, "activities");
   assert.equal(resolve("Volfoni", { mixed: true }), undefined);
