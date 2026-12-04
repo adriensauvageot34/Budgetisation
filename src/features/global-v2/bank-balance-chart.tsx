@@ -58,7 +58,7 @@ export function BankBalanceChart({ series }: { readonly series: readonly BankBal
             onPointerEnter={event => { if (event.pointerType === "mouse") setHovered(month); }}
             onFocus={() => setHovered(month)} onBlur={() => setHovered(undefined)}
             onClick={() => setSelected(month)}>
-            {balance && <i aria-hidden style={{ top: `${y(balance.closing)}%` }} />}
+            {balance && <i aria-hidden data-reconstructed={balance.source === "reconstructed" || undefined} style={{ top: `${y(balance.closing)}%` }} />}
             {(index % 3 === 0 || index === series.length - 1) && <small aria-hidden>{shortMonthFormat.format(date)}</small>}
           </button>;
         })}

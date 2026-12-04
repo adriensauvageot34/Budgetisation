@@ -30,7 +30,7 @@ import type {
   GlobalReadModelTransportState,
   GlobalV2ExpandedResourceName,
 } from "@/query-api/global-v2";
-import { globalV2MethodRef } from "@/query-api/global-v2";
+import { expandGlobalBackgroundFoodReadModel, globalV2MethodRef } from "@/query-api/global-v2";
 import { globalModulePresentation, globalUiCopy } from "./catalog";
 import { economicMetric, economicStructureGroups, economicStructureLabel } from "./economic-ui";
 import { emitGlobalV2UxEvent } from "./instrumentation";
@@ -52,6 +52,7 @@ import { buildHabitCoverageModel, groupRhythmMomentsByYear } from "./rhythm-coll
 import { resolveRhythmDetailContext, type RhythmDetailContext, type RhythmDetailOrigin } from "./rhythm-detail-routing";
 import { globalV2PersonaPanelResource, type GlobalV2PersonaPanelModel } from "@/query-api/global-v2/persona-panel";
 import { BackgroundRhythms, useBackgroundRhythms } from "./background-rhythms";
+import { formatFoodMoney } from "./food-money-presentation";
 import { useGlobalV2Resource } from "./use-global-resource";
 import { GlobalV2VisitRuntime, parseGlobalDeepLink, type GlobalV2UiRequest, type GlobalV2UiTransport } from "./visit-runtime";
 import styles from "./global-v2.module.css";
@@ -1134,6 +1135,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
   const categories = transportData(categoriesResult.state);
   const timeline = transportData(timelineResult.state);
   const rhythms = transportData(background.state);
+  const foodMoney = useMemo(() => rhythms && expandGlobalBackgroundFoodReadModel(rhythms).annual.money, [rhythms]);
   const analyzedMonths = evolution?.series.find(({ seriesId }) => seriesId === "economic:actual")?.points.map(({ unitKey }) => unitKey);
   const period = analysisPeriod(certifiedThrough, analyzedMonths);
 
@@ -1374,7 +1376,8 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
       </div>
       <div ref={right} className={atomic.column} data-side="right">
         {visible.has("CATEGORIES_NEEDS") && <AtomicSection slot="categories" active={focus?.slot === "categories"} detail={selectedCategory ? undefined : detail("categories")}
-          onToggle={() => toggleSection("categories")} summary={visibleRows.slice(0, 3).map(row => humanLabel(row.labelKey)).join(" · ")}>
+          onToggle={() => toggleSection("categories")} summary={visibleRows.slice(0, 3).map(row =>
+            `${humanLabel(row.labelKey)} ${formatMoney(m2TypedNumber(row))}`).join(" · ")}>
           {focus?.slot === "categories" && <>
           <Atom name="distribution-controls" priority={90} minimum={1}>
             <div role="group" aria-label="Mode de répartition" className={atomic.distributionModes}>
@@ -1409,7 +1412,7 @@ export function GlobalV2Page({ bundle, transport, certifiedThrough, goalHistory 
           </>}
         </AtomicSection>}
         {visible.has("RHYTHM") && <AtomicSection slot="food" active={focus?.slot === "food"} onToggle={() => toggleSection("food")}
-          summary={rhythms && `≥ ${formatMoney(Number(rhythms.food.annual.total))} sur la période`}>
+          summary={foodMoney && `${formatFoodMoney(foodMoney.total)} · dont ${formatFoodMoney(foodMoney.courses)} de courses`}>
           {focus?.slot === "food" && rhythm("food")}
         </AtomicSection>}
         {visible.has("RHYTHM") && <AtomicSection slot="car" active={focus?.slot === "car"} detail={detail("car")} onToggle={() => toggleSection("car")}

@@ -13,10 +13,11 @@ function StreamValue({ label, value, tone }: { readonly label: string; readonly 
   return <span data-tone={tone}><span>{label}</span><span aria-hidden="true">{formatFoodMoney(value)}</span><span className={styles.srOnly}>{foodMoneyAccessibleLabel(value)}</span></span>;
 }
 
-export function FoodRhythmRiver({ food, selectedMonth, onMonthChange }: {
+export function FoodRhythmRiver({ food, selectedMonth, onMonthChange, showAnnualAnnotations = true }: {
   readonly food: GlobalBackgroundFoodSemantic;
   readonly selectedMonth?: string;
   readonly onMonthChange: (month: string | undefined) => void;
+  readonly showAnnualAnnotations?: boolean;
 }) {
   const months = useMemo(() => food.months.map(({ month }) => month), [food.months]);
   const interaction = useAnnualMonthFocus(months, selectedMonth, onMonthChange);
@@ -59,7 +60,7 @@ export function FoodRhythmRiver({ food, selectedMonth, onMonthChange }: {
       </div>}
       <AnnualMonthInteractionLayer domain="food" months={months} state={interaction.state} buttonRefs={interaction.monthButtons} onPreview={interaction.preview} onSelect={interaction.select} onMove={interaction.move} onClose={() => interaction.close()} />
     </div>
-    {food.annotations.length === 0 ? null : <div className={styles.rhythmAnnotations}>{food.annotations.map((annotation) => <RhythmAnnotation key={annotation.annotationId} text={annotation.text} />)}</div>}
+    {showAnnualAnnotations && food.annotations.length > 0 && <div className={styles.rhythmAnnotations}>{food.annotations.map((annotation) => <RhythmAnnotation key={annotation.annotationId} text={annotation.text} />)}</div>}
     {selected === undefined ? null : <FoodMonthFocus month={selected} annotations={food.annotations} onClose={() => interaction.close()} />}
   </article>;
 }
