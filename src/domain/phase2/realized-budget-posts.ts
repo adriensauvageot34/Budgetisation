@@ -2,8 +2,9 @@ import type { Money } from "@/core/money";
 import type { LocalDate } from "@/core/time";
 
 export const realizedVariablePosts = [
-  "groceries", "tobacco-vape", "vehicle", "license", "taxes", "contracts", "daily",
-  "work-adrien", "work-manon", "work-other", "restaurants", "activities", "clothing", "other", "uncategorized",
+  "groceries", "tobacco-vape", "vehicle", "transport", "license", "taxes", "contracts", "health", "daily",
+  "work-adrien", "work-manon", "work-other", "restaurants", "activities", "travel", "clothing", "care", "home", "digital", "gifts",
+  "mixed", "other", "uncategorized",
 ] as const;
 
 export type RealizedVariablePost = typeof realizedVariablePosts[number];

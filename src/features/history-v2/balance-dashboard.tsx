@@ -419,16 +419,24 @@ const balanceBudgetLabels = {
   groceries: { label: "Courses alimentaires", icon: "groceries" },
   "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
   vehicle: { label: "Voiture", icon: "car" },
+  transport: { label: "Train, transports et VTC", icon: "travel" },
   license: { label: "Permis de conduire", icon: "car" },
   taxes: { label: "Impôts", icon: "expenses" },
   contracts: { label: "Assurances et abonnements", icon: "housing" },
+  health: { label: "Santé et pharmacie", icon: "health" },
   daily: { label: "Autre quotidien indispensable", icon: "housing" },
   "work-adrien": { label: "Dépenses de travail · Adrien", icon: "profiles" },
   "work-manon": { label: "Dépenses de travail · Manon", icon: "profiles" },
   "work-other": { label: "Autres dépenses de travail", icon: "profiles" },
   restaurants: { label: "Restaurants et livraisons", icon: "restaurant" },
   activities: { label: "Activités et sorties", icon: "activity" },
-  clothing: { label: "Vêtements", icon: "clothing" },
+  travel: { label: "Voyages et hébergements", icon: "travel" },
+  clothing: { label: "Vêtements et accessoires", icon: "clothing" },
+  care: { label: "Soins personnels et animaux", icon: "health" },
+  home: { label: "Maison et équipement", icon: "home" },
+  digital: { label: "Achats et services numériques", icon: "purchase" },
+  gifts: { label: "Cadeaux et dons", icon: "savings" },
+  mixed: { label: "Achats multi-catégories", icon: "purchase" },
   constrained: { label: "Charges variables contraintes", icon: "car" },
   essential: { label: "Quotidien indispensable", icon: "groceries" },
   optional: { label: "Loisirs et achats facultatifs", icon: "activity" },
@@ -449,9 +457,9 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   const id = useId();
   const restLabel = basis === "income" ? "Reste sur les revenus identifiés" : "Reste à ventiler";
   const groups = [
-    { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "license", "taxes", "contracts", "daily", "constrained", "essential"] },
+    { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "transport", "license", "taxes", "contracts", "health", "daily", "constrained", "essential"] },
     { label: "Dépenses liées au travail", keys: ["work-adrien", "work-manon", "work-other"] },
-    { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "clothing", "optional", "other"] },
+    { label: "Loisirs et achats", keys: ["restaurants", "activities", "travel", "clothing", "care", "home", "digital", "gifts", "mixed", "optional", "other"] },
   ];
   const beforeSavings = rows.find(row => row.key === "fixed")
     ?? rows.findLast(row => row.key === "income" || row.key === "salary");

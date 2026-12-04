@@ -814,7 +814,7 @@ check(() => {
 const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
 const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
 const { projectRealizedCommute, readRealizedOutingContexts } = requirePhase2("@/server/phase2/realized-budget-context");
-const { indexHistoricalExpenseCategories, resolveRealizedExpenseCategory } = requirePhase2("@/server/phase2/realized-expense-categorization");
+const { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } = requirePhase2("@/server/phase2/realized-expense-categorization");
 check(() => {
   const history = indexHistoricalExpenseCategories([
     { merchant: "OSK", subcategory: "Bureau de tabac / presse" },
@@ -837,6 +837,18 @@ check(() => {
   assert.deepEqual(resolve("Langue & Loisirs", { reviewedActivity: "activite_loisir" }), { label: "Activité / loisir", post: "activities" });
   assert.equal(resolve("Amazon", { purchaseSubcategory: "Vêtements", linkedActivity: "celebration" }).label, "Vêtements");
   assert.ok(resolve("Amazon", { linkedActivity: "celebration", linkedActivityInferred: true }).deduction);
+  assert.equal(resolve("ALMA ORNIKAR").post, "license");
+  assert.equal(resolve("Crédit Agricole - CRÉDIT AGRICOLE ASSUR").post, "contracts");
+  assert.equal(resolve("Le Patio de Saint Roch").post, "tobacco-vape");
+  assert.equal(resolve("Kiwi.com").post, "travel");
+  assert.deepEqual(resolve("Amazon", { description: "Produits de soin selon la facture." }), { label: "Soins personnels", post: "care" });
+  assert.equal(resolve("Amazon", { description: "Produits de soin", linkedActivity: "celebration" }).post, "activities");
+  assert.equal(resolve("Volfoni", { mixed: true }), undefined);
+  assert.equal(resolve("SumUp *Un marché"), undefined);
+  assert.equal(realizedPostForKnownCategory("Péage"), "vehicle");
+  assert.equal(realizedPostForKnownCategory("Toilettage / soins animaux"), "care");
+  assert.equal(realizedPostForKnownCategory("Logiciel / extension navigateur"), "digital");
+  assert.equal(realizedPostForKnownCategory("Commande multi-catégories"), "mixed");
 });
 check(() => {
   const component = (subcategory, value, options = {}) => {

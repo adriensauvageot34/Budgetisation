@@ -3,7 +3,7 @@ import "server-only";
 import { selectEconomicComponentsForScope } from "@/analytics/context";
 import { projectHistorySpendingComponents } from "@/analytics/history-v2";
 import { addMoney, compareMoney, isZeroMoney, parseMoney, type Money } from "@/core/money";
-import { addMonths, parseInstant, parseLocalDate, type YearMonth } from "@/core/time";
+import { addMonths, parseInstant, parseLocalDate, parseYearMonth, type YearMonth } from "@/core/time";
 import { realizedVariablePosts, type RealizedBudgetDetails, type RealizedCommute, type RealizedPostDetail, type RealizedPostOperation, type RealizedVariablePost } from "@/domain/phase2/realized-budget-posts";
 import { calendarMetadata } from "@/app/mois-a-venir/calendar-metadata";
 import { getBootstrapContext } from "@/server/bootstrap/context";
@@ -17,7 +17,7 @@ import { monthlyFuelKey } from "./forecast-monthly-history";
 import type { EconomicReferenceEntry } from "./month-reference";
 import { matchesForecastCategory } from "./remaining-month-forecast";
 import { readRealizedCommute, readRealizedOutingContexts } from "./realized-budget-context";
-import { indexHistoricalExpenseCategories, resolveRealizedExpenseCategory } from "./realized-expense-categorization";
+import { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } from "./realized-expense-categorization";
 import { parseRealizedReview } from "./planner/realized-review";
 
 const zero = parseMoney("0");
@@ -44,6 +44,8 @@ function variablePost({ observation, constrained, optional, post }: RealizedComp
   if (matchesForecastCategory("adrien-work-meals", observation) || matchesForecastCategory("adrien-work-coffee", observation)) return "work-adrien";
   if (matchesForecastCategory("manon-work-meals", observation) || subcategory === "Café au travail" && observation.person === "Manon") return "work-manon";
   if (preciseType === "Repas du midi au travail" || subcategory === "Café au travail") return "work-other";
+  const knownPost = realizedPostForKnownCategory(subcategory || preciseType || "");
+  if (knownPost) return knownPost;
   const leisure = classifyLeisureObservation(observation);
   if (leisure === "clothing" || subcategory === "Vêtements") return "clothing";
   if (leisure === "restaurant" || leisure === "takeaway") return "restaurants";
@@ -75,7 +77,7 @@ export function projectRealizedBudgetPosts(components: readonly RealizedComponen
       continue;
     }
     const group = groups.get(key) ?? { amount: zero, items: new Map<string, Money>() };
-    const label = component.observation.subcategory || "Sans catégorie";
+    const label = component.observation.subcategory || component.observation.preciseType || "Sans catégorie";
     group.amount = addMoney(group.amount, component.amount);
     group.items.set(label, addMoney(group.items.get(label) ?? zero, component.amount));
     groups.set(key, group);
@@ -183,6 +185,23 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     }];
   });
   const missing = entries.filter(entry => !entry.fixed && !entry.observation.subcategory);
+  const closedMonths = bootstrap.periods.filter(item => item.isClosed && item.financeStatus === "complete")
+    .map(item => item.month.slice(0, 7)).sort();
+  const knownMonths = new Set(closedMonths);
+  const merchantIds = missing.flatMap(entry => {
+    const id = optionalCanonicalString(byOperation.get(entry.observation.operationId) ?? {}, ["merchant_id"]);
+    return id ? [id] : [];
+  });
+  const merchantRead = async () => {
+    const merchantRows = await repository.loadEntityRows("merchants", "merchant_id", [...new Set(merchantIds)]);
+    const keys = [...new Set(merchantRows.flatMap(row => {
+      const key = optionalCanonicalString(row, ["activity_key"]);
+      return key ? [key] : [];
+    }))];
+    const activities = await repository.loadEntityRows("merchantActivities", "activity_key", keys);
+    const activityLabels = new Map(activities.map(row => [String(row.activity_key), String(row.label ?? "")]));
+    return new Map(merchantRows.map(row => [String(row.merchant_id), activityLabels.get(String(row.activity_key))]));
+  };
   const outingSources = entries.flatMap(entry => {
     if (entry.fixed || !entry.operation) return [];
     const post = variablePost(entry);
@@ -210,17 +229,19 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
     }
     return new Map([...categories].flatMap(([key, set]) => set.size === 1 ? [[key, [...set][0]!] as const] : []));
   };
-  const [outings, review, historical, purchaseCategories] = await Promise.all([
+  const [outings, review, historical, purchaseCategories, merchantActivities] = await Promise.all([
     readRealizedOutingContexts(repository, outingSources, people, true).catch(() => undefined),
     missing.length ? repository.loadRealizedReview(authorized.householdId, month).then(parseRealizedReview).catch(() => undefined) : undefined,
     missing.length ? repository.loadHistoricalExpenseCategoryRows({
-      start: parseLocalDate(addMonths(month, -12) + "-01"), endExclusive: range.start,
+      start: parseLocalDate((closedMonths[0] ?? month) + "-01"),
+      endExclusive: parseLocalDate(addMonths(parseYearMonth(closedMonths.at(-1) ?? month), 1) + "-01"),
     }).then(rows => indexHistoricalExpenseCategories(rows.flatMap(row => {
       const merchant = optionalCanonicalString(row, ["marchand"]);
       const subcategory = subcategories.labels[String(row.subcategory_id)];
-      return merchant && subcategory ? [{ merchant, subcategory }] : [];
+      return merchant && subcategory && knownMonths.has(String(row.date_bancaire).slice(0, 7)) ? [{ merchant, subcategory }] : [];
     }))).catch(() => new Map<string, string>()) : new Map<string, string>(),
     purchaseRead().catch(() => new Map<string, string>()),
+    merchantRead().catch(() => new Map<string, string>()),
   ]);
   const reviewedByOperation = Map.groupBy((review?.cards ?? []).flatMap(card =>
     card.operationIds.map(operationId => ({ operationId, card }))), item => item.operationId);
@@ -238,7 +259,10 @@ export async function readRealizedBudgetPosts(month: YearMonth, labels: Promise<
       linkedActivityInferred: outing?.inferred,
       reviewedActivity: card?.activity,
       merchant: entry.observation.merchant ?? "",
-      bankLabel: optionalCanonicalString(record, ["libelle_bancaire", "description_precise"]) ?? "",
+      bankLabel: optionalCanonicalString(record, ["libelle_bancaire"]) ?? "",
+      description: optionalCanonicalString(record, ["description_precise"]),
+      merchantActivity: merchantActivities.get(String(record.merchant_id)),
+      mixed: record.operation_mixte === true,
     }, historical) : undefined;
     const resolved = hint ? { ...entry, post: hint.post, observation: { ...entry.observation, subcategory: hint.label } } : entry;
     const post = entry.fixed ? "fixed" : variablePost(resolved);
