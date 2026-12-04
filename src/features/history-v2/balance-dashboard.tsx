@@ -394,7 +394,6 @@ function MonthExplanation({ reading, canReviewAccount }: { readonly reading: Rea
         <button className={styles.explanationTrigger} type="button" aria-expanded={bankOpen}
           onClick={() => onOpen({ target: { kind: "bridge" }, label: "Passage du budget au compte" })}>
           <span>{bridge ? "Comment on arrive au solde" : "Mouvements du compte"}</span>
-          {bridge && <strong>Écart <MoneyMetric metric={bridge.amount} /></strong>}
           <ChevronDown size={14} aria-hidden />
         </button>
         {!bankOpen && account && <dl className={styles.explanationAmounts}>
@@ -414,10 +413,8 @@ function MonthExplanation({ reading, canReviewAccount }: { readonly reading: Rea
   </>;
 }
 const balanceBudgetLabels = {
-  opening: { label: "Solde bancaire au début du mois", icon: "expenses" },
   salary: { label: "Salaires reçus", icon: "expenses" },
-  credits: { label: "Crédits bancaires", icon: "expenses" },
-  "other-credits": { label: "Autres entrées d’argent", icon: "expenses" },
+  income: { label: "Autres revenus identifiés", icon: "expenses" },
   fixed: { label: "Charges fixes", icon: "housing" },
   groceries: { label: "Courses alimentaires", icon: "groceries" },
   "tobacco-vape": { label: "Tabac et vape", icon: "tobacco" },
@@ -450,14 +447,14 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
   const [selected, setSelected] = useState<RealizedBudgetPart["key"]>();
   const { root, onOpen, onLayout, reset } = useContext(BalanceInteraction);
   const id = useId();
-  const restLabel = basis === "account" ? "Reste après ce poste" : basis === "credits" ? "Reste sur les crédits" : "Reste à ventiler";
+  const restLabel = basis === "income" ? "Reste sur les revenus identifiés" : "Reste à ventiler";
   const groups = [
     { label: "Charges contraintes", keys: ["groceries", "tobacco-vape", "vehicle", "license", "taxes", "contracts", "daily", "constrained", "essential"] },
     { label: "Dépenses liées au travail", keys: ["work-adrien", "work-manon", "work-other"] },
     { label: "Loisirs et autres dépenses", keys: ["restaurants", "activities", "clothing", "optional", "other"] },
   ];
   const beforeSavings = rows.find(row => row.key === "fixed")
-    ?? rows.findLast(row => row.key === "credits" || row.key === "salary" || row.key === "other-credits");
+    ?? rows.findLast(row => row.key === "income" || row.key === "salary");
   return <>
     <BalanceAtom name="realized-columns" priority={100} minimum={root ? 0 : 1}>
       <div className={styles.budgetRealizedColumns}>
@@ -472,8 +469,7 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
       const related = key === "activities" && !detail?.operations.length ? moments : undefined;
       const expandable = !!params || !!contributors?.length || !!detail || !!related?.length;
       const heading = groups.find(group => group.keys.find(name => rows.some(row => row.key === name)) === key)?.label;
-      const beforeReconciliation = key === "total" && rows.some(row => row.key === "bridge");
-      const positiveMovement = !["opening", "closing", "total"].includes(key) && Number(metricValue(amount)) > 0;
+      const positiveMovement = key !== "total" && Number(metricValue(amount)) > 0;
       const trigger = <>
         <span className={styles.budgetRealizedLabel}><ClayIcon name={icon} size={22} />
           <span>{label}</span>{expandable && <ChevronDown size={12} aria-hidden />}</span>
@@ -481,9 +477,8 @@ function RealizedBudgetRows({ reading: { basis, rows }, savings, moments }: {
           ? <small>{detail?.commute ? "Trajets estimés" : "Aucun montant classé"}</small>
           : <>{positiveMovement && "+"}<MoneyMetric metric={amount} partialDisplay="value-only" /></>}</span>
         <span className={styles.budgetRealizedRest}>
-          {key === "opening" ? "Départ" : noClassifiedExpense ? "—" : rest && <>
+          {noClassifiedExpense ? "—" : rest && <>
             <span className="sr-only">{restLabel} </span><MoneyMetric metric={rest} partialDisplay="value-only" />
-            {beforeReconciliation && <small>Avant rapprochement</small>}
           </>}
         </span>
       </>;

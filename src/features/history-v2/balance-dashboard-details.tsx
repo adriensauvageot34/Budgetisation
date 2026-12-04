@@ -23,6 +23,7 @@ import type { HistoryOverlayTarget } from "./types";
 import { overlayTargetKey } from "./route-state";
 import type { RealizedBudgetReading } from "./realized-budget-reading";
 import { projectBalanceReconciliation } from "./balance-reconciliation";
+import { RealizedPostCards } from "./realized-post-cards";
 import styles from "./balance-dashboard.module.css";
 
 export type BalanceTarget = HistoryOverlayTarget | { readonly kind: "minimal" };
@@ -121,6 +122,27 @@ function DetailRow({ label, children }: { readonly label: string; readonly child
   return <div className={styles.detailRow}><span title={label}>{label}</span><strong>{children}</strong></div>;
 }
 
+function BankMovements({ credits, debits }: { credits: RealizedBudgetReading["otherCredits"]; debits: RealizedBudgetReading["otherDebits"] }) {
+  const [selected, setSelected] = useState<string>();
+  const groups = [
+    { title: "Crédits hors revenus", sign: "+", entries: credits },
+    { title: "Débits à rapprocher du budget", sign: "−", entries: debits },
+  ];
+  return groups.map(({ title, sign, entries }) => entries?.length ? <div key={title}>
+    <h3>{title}</h3>
+    <PagedRows label={title} items={entries} size={3}>{page => page.map(({ key, label, amount, detail }) => {
+      const id = sign + key;
+      return <div key={id}>
+        <button type="button" className={styles.explanationTrigger} aria-expanded={selected === id}
+          onClick={() => setSelected(selected === id ? undefined : id)}>
+          <span>{label}</span><strong>{sign}{formatMoney(amount)}</strong><ChevronRight size={14} aria-hidden />
+        </button>
+        {selected === id && <RealizedPostCards label={label} icon="expenses" detail={detail} />}
+      </div>;
+    })}</PagedRows>
+  </div> : null);
+}
+
 function BankDetail({ scope, reading }: { readonly scope: HistoryScope; readonly reading?: RealizedBudgetReading }) {
   const state = useQueryRuntime({ resource: queryResourceKeys.historyBankEconomyBridge, scope, params: {} });
   const { account, rows } = reading ?? {};
@@ -139,10 +161,10 @@ function BankDetail({ scope, reading }: { readonly scope: HistoryScope; readonly
       <div><dt>Débits</dt><dd>{formatMoney(account.debits)}</dd></div>
       <div><dt>Solde de fin</dt><dd>{formatMoney(account.closing)}</dd></div>
     </dl>}
+    <BankMovements credits={reading?.otherCredits} debits={reading?.otherDebits} />
     {account && total && <dl className={styles.bankBudgetBridge}>
       <div><dt>Dépenses du budget</dt><dd><MoneyMetric metric={total.amount} /></dd></div>
-      {gap && total.rest && <div><dt>Reste avant rapprochement</dt><dd><MoneyMetric metric={total.rest} /></dd></div>}
-      {gap && <div><dt>Écart appliqué au reste</dt><dd><MoneyMetric metric={gap.amount} /></dd></div>}
+      {gap && <div><dt>Écart entre dépenses et débits</dt><dd><MoneyMetric metric={gap.amount} /></dd></div>}
     </dl>}
     <DetailState state={state}>{model => <DisplayState node={model.bridge}>{bridge => {
       const { scoped, outsideBridge, adjustments, residual } = projectBalanceReconciliation(bridge,

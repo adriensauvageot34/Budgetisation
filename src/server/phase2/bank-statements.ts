@@ -2,12 +2,13 @@ import "server-only";
 
 import Big from "big.js";
 import { addDays, addMonths, parseInstant, parseLocalDate, parseYearMonth, type YearMonth } from "@/core/time";
-import type { BankMonthCredit, BankMonthReading } from "@/domain/phase2/bank-month-reading";
+import type { BankMonthMovement, BankMonthReading } from "@/domain/phase2/bank-month-reading";
 import { getBootstrapContext } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { createAuthorizedRuntimeContext } from "@/server/canonical/context";
 import { CanonicalRepository } from "@/server/canonical/repository";
 import { optionalCanonicalString, type CanonicalRecord } from "@/server/canonical/record";
+import { realizedPlaceKey } from "./planner/realized-places";
 
 type StatementRecord = {
   import_batch_id: string;
@@ -16,7 +17,7 @@ type StatementRecord = {
 };
 
 type StatementMonth = { month: string; deposits: number; withdrawals: number };
-type HistoricalBankMonth = StatementMonth & { creditDetails: BankMonthCredit[] };
+type HistoricalBankMonth = StatementMonth & { creditDetails: BankMonthMovement[]; otherDebitDetails: BankMonthMovement[] };
 type BankStatement = {
   accountId: string;
   label: string;
@@ -98,10 +99,28 @@ export function readSavingsStatements(householdId: string) {
   return readStatements(householdId, "CA_SAVINGS");
 }
 
+function movementKind(row: CanonicalRecord, category: string | undefined, names: readonly string[]): BankMonthMovement["kind"] {
+  if (row.flux === "Revenu" && category === "Salaire / revenu professionnel") return "salary";
+  const context = realizedPlaceKey([row.type_ressource, row.contexte_ressource].join(" "));
+  const bankText = realizedPlaceKey(String(row.libelle_bancaire ?? ""));
+  if (/\b(?:avance personnelle|remboursement d avance|remboursement de pret)\b/u.test(context + " " + bankText)) return "advance";
+  if (row.flux === "Flux technique") return "technical";
+  if (row.flux === "Remboursement" || row.rembourse_operation_id
+    || /\b(?:remb impot|remboursement|prest sante)\b/u.test(bankText)
+    || /\bremboursement\b/u.test(context)) return "refund";
+  if (row.flux === "Revenu") return "income";
+  const counterparty = realizedPlaceKey(String(row.marchand ?? "").split(/\r?\n/u, 1)[0]!)
+    .match(/^(?:de|web|vir inst (?:de|vers)) (?:monsieur|madame|mle|mme) (.+)$/u)?.[1];
+  if (row.flux === "Transfert interne" && (row.transfert_associe_operation_id ||
+    (counterparty && names.some(name => name === counterparty || counterparty.endsWith(" " + name))))) return "transfer";
+  return "unknown";
+}
+
 export function projectHistoricalBankMonths(rows: readonly CanonicalRecord[], labels: Readonly<Record<string, string>>,
-  completeMonths: ReadonlySet<string>): ReadonlyMap<string, HistoricalBankMonth> {
+  completeMonths: ReadonlySet<string>, personNames: readonly string[] = []): ReadonlyMap<string, HistoricalBankMonth> {
   const months = new Map<string, HistoricalBankMonth>();
   const incomplete = new Set<string>();
+  const names = personNames.map(realizedPlaceKey).filter(Boolean);
   for (const row of rows) {
     if (row.source_system !== "Banque") continue;
     const date = optionalCanonicalString(row, ["date_bancaire"]);
@@ -112,14 +131,15 @@ export function projectHistoricalBankMonths(rows: readonly CanonicalRecord[], la
       incomplete.add(month);
       continue;
     }
-    const m = months.get(month) ?? { month, deposits: 0, withdrawals: 0, creditDetails: [] };
+    const m = months.get(month) ?? { month, deposits: 0, withdrawals: 0, creditDetails: [], otherDebitDetails: [] };
     m.deposits += Math.max(amount, 0);
     m.withdrawals += Math.max(-amount, 0);
-    if (amount > 0) {
+    if (amount > 0 || amount < 0 && row.flux !== "Dépense") {
       const category = labels[String(row.subcategory_id)];
-      const salary = row.flux === "Revenu" && category === "Salaire / revenu professionnel";
-      const label = optionalCanonicalString(row, ["marchand", "description_precise"]) ?? category ?? "Entrée bancaire";
-      m.creditDetails.push({ id: String(row.operation_id), date: parseLocalDate(date), label, cents: amount, salary });
+      const label = optionalCanonicalString(row, ["marchand", "description_precise"]) ?? category ?? "Mouvement bancaire";
+      const entries = amount > 0 ? m.creditDetails : m.otherDebitDetails;
+      entries.push({ id: String(row.operation_id), date: parseLocalDate(date),
+        label: label.split(/\r?\n/u, 1)[0]!, cents: Math.abs(amount), kind: movementKind(row, category, names) });
     }
     months.set(month, m);
   }
@@ -157,12 +177,13 @@ export function projectBankMonthReading(month: YearMonth, statements: readonly B
     }
     const closing = closingFromStatements(statements, month);
     return { credits, debits, creditDetails: archived?.deposits === credits ? archived.creditDetails : undefined,
+      otherDebitDetails: archived?.withdrawals === debits ? archived.otherDebitDetails : undefined,
       balance: { opening: closing - credits + debits, closing, source: "statement", anchorDate } };
   }
 
   if (!archived) return null;
-  const { deposits: credits, withdrawals: debits, creditDetails } = archived;
-  const reading = { credits, debits, creditDetails };
+  const { deposits: credits, withdrawals: debits, creditDetails, otherDebitDetails } = archived;
+  const reading = { credits, debits, creditDetails, otherDebitDetails };
   if (!sharedStart || month >= sharedStart || statements.some(statement => statement.asOf < sharedStart + "-01")) return reading;
   let closing = closingFromStatements(statements, addMonths(sharedStart, -1));
   for (let cursor = addMonths(month, 1); cursor < sharedStart; cursor = addMonths(cursor, 1)) {
@@ -186,7 +207,7 @@ export async function readBankMonthBalance(householdId: string, month: YearMonth
     if (!completeMonths.has(month)) return new Map<string, HistoricalBankMonth>();
     const repository = new CanonicalRepository(createCanonicalReadClient(), context);
     const rows = await repository.loadOperationsByBankRange({ start: parseLocalDate(month + "-01"), endExclusive });
-    return projectHistoricalBankMonths(rows, subcategories.labels, completeMonths);
+    return projectHistoricalBankMonths(rows, subcategories.labels, completeMonths, context.persons.map(person => person.displayName));
   }).catch(() => new Map<string, HistoricalBankMonth>());
   return projectBankMonthReading(month, statements, history);
 }

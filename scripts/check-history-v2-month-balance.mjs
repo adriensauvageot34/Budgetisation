@@ -777,32 +777,38 @@ check(() => {
     { componentKey: "unknown", amount: money(5), nonNegative: true },
   ] });
   const summary = { publicationMeta: meta, actualValue: visible(known(money(180))) };
-  const bankFlows = { credits: 25000, debits: 18000 };
+  const credit = (cents, kind = "income") => ({ id: kind, label: kind, date: "2026-02-02", cents, kind });
+  const bankFlows = { credits: 25000, debits: 18000, creditDetails: [credit(25000)] };
   const spending = { publicationMeta: meta, behavior: visible(models.behavior), matrix: visible(models.matrix) };
   const rows = reading => reading.rows.map(({ key, amount, rest }) => [key, amount.value, rest?.value]);
   const credits = realizedBudgetReading(summary, spending, bankFlows);
-  assert.equal(credits.basis, "credits");
+  assert.equal(credits.basis, "income");
   assert.deepEqual(rows(credits), [
-    ["credits", "250", "250"], ["fixed", "-100", "150"], ["constrained", "-10", "140"], ["essential", "-40", "100"],
+    ["income", "250", "250"], ["fixed", "-100", "150"], ["constrained", "-10", "140"], ["essential", "-40", "100"],
     ["optional", "-25", "75"], ["other", "-5", "70"], ["total", "180", "70"],
   ]);
-  const bank = { credits: 22000, debits: 19025, balance: { opening: 10000, closing: 12975, source: "statement" } };
+  const bank = { credits: 22000, debits: 19025, creditDetails: [credit(17000, "salary"), credit(5000, "refund")],
+    balance: { opening: 10000, closing: 12975, source: "statement" } };
   const account = realizedBudgetReading(summary, spending, bank);
-  assert.equal(account.basis, "account");
+  assert.equal(account.basis, "income");
   assert.deepEqual(rows(account), [
-    ["opening", "100", "100"], ["credits", "220", "320"], ["fixed", "-100", "220"], ["constrained", "-10", "210"],
-    ["essential", "-40", "170"], ["optional", "-25", "145"], ["other", "-5", "140"], ["total", "180", "140"],
-    ["bridge", "-10.25", "129.75"], ["closing", "129.75", "129.75"],
+    ["salary", "170", "170"], ["fixed", "-100", "70"], ["constrained", "-10", "60"],
+    ["essential", "-40", "20"], ["optional", "-25", "-5"], ["other", "-5", "-10"], ["total", "180", "-10"],
+    ["bridge", "-10.25", undefined], ["closing", "129.75", "129.75"],
   ]);
+  assert.deepEqual(account.otherCredits.map(group => [group.key, group.amount]), [["refund", "50"]]);
   const expenses = realizedBudgetReading(summary, spending);
   assert.equal(expenses.basis, "expenses");
   assert.deepEqual(rows(expenses).at(-1), ["total", "180", "0"]);
   const partial = { ...summary, actualValue: visible({ status: "PARTIAL", value: money(180), partialMeaning: "OBSERVED_ONLY" }) };
   const partialBudget = realizedBudgetReading(partial, spending, bank);
-  assert.equal(partialBudget.basis, "credits");
+  assert.equal(partialBudget.basis, "income");
   assert.equal(partialBudget.rows.at(-1).rest.status, "PARTIAL");
   assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, bankFlows)
-    .rows.map(row => row.key), ["credits", "total"]);
+    .rows.map(row => row.key), ["income", "total"]);
+  const unclassifiedCredits = realizedBudgetReading(summary, spending, { ...bank, creditDetails: undefined });
+  assert.equal(unclassifiedCredits.basis, "expenses");
+  assert.equal(unclassifiedCredits.rows.some(row => row.key === "salary" || row.key === "income"), false);
   assert.deepEqual(realizedBudgetReading().rows, []);
 });
 const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
@@ -865,12 +871,13 @@ check(() => {
   const summary = { publicationMeta: meta, actualValue: visible({ status: "KNOWN", value: detail.total }) };
   const spending = { publicationMeta: meta, matrix: { visibility: "HIDDEN" },
     behavior: visible({ result: { status: "KNOWN", value: [{ key: "FIXED", amount: "100" }] } }) };
-  const bank = { credits: 22000, debits: 24825, balance: { opening: 10000, closing: 7175, source: "reconstructed" } };
+  const bank = { credits: 22000, debits: 24825, balance: { opening: 10000, closing: 7175, source: "reconstructed" },
+    creditDetails: [{ id: "salary", date: "2026-02-02", label: "Employeur", cents: 22000, kind: "salary" }] };
   const reading = realizedBudgetReading(summary, spending, bank, detail);
-  assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest.value]), [
-    ["opening", "100"], ["credits", "320"], ["fixed", "220"], ["groceries", "180"], ["tobacco-vape", "168"],
-    ["vehicle", "148"], ["work-adrien", "145"], ["work-manon", "137"], ["restaurants", "122"], ["activities", "97"],
-    ["clothing", "87"], ["uncategorized", "82"], ["total", "82"], ["bridge", "71.75"], ["closing", "71.75"],
+  assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest?.value]), [
+    ["salary", "220"], ["fixed", "120"], ["groceries", "80"], ["tobacco-vape", "68"],
+    ["vehicle", "48"], ["work-adrien", "45"], ["work-manon", "37"], ["restaurants", "22"], ["activities", "-3"],
+    ["clothing", "-13"], ["uncategorized", "-18"], ["total", "-18"], ["bridge", undefined], ["closing", "71.75"],
   ]);
   const unmatched = realizedBudgetReading(summary, spending, bank, { ...detail, total: "240" });
   assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
@@ -913,10 +920,37 @@ check(() => {
     undefined, "Un mois manquant coupe la chaîne du solde.");
   const reading = realizedBudgetReading({ actualValue: { visibility: "VISIBLE", data: { status: "KNOWN", value: money(400) } } },
     undefined, feb);
-  assert.deepEqual(reading.rows.map(row => [row.key, row.amount.value, row.rest.value]), [
-    ["opening", "285", "285"], ["salary", "1000", "1285"], ["other-credits", "185", "1470"],
-    ["total", "400", "1070"], ["bridge", "-100", "970"], ["closing", "970", "970"],
+  assert.deepEqual(reading.rows.map(row => [row.key, row.amount.value, row.rest?.value]), [
+    ["salary", "1000", "1000"], ["total", "400", "600"], ["bridge", "-100", undefined], ["closing", "970", "970"],
   ]);
+  assert.deepEqual(reading.otherCredits.map(group => [group.key, group.amount]), [["refund", "35"], ["unknown", "150"]]);
+});
+check(() => {
+  const operation = (operation_id, montant, flux, fields = {}) => ({ operation_id, montant, flux,
+    date_bancaire: "2026-03-02", source_system: "Banque", ...fields });
+  const archived = projectHistoricalBankMonths([
+    operation("wage", "2302.80", "Revenu", { subcategory_id: "payroll" }),
+    operation("member", "80.25", "Transfert interne", { marchand: "DE MLE    MARTIN CAMILLE" }),
+    operation("loan", "38", "Transfert interne", { type_ressource: "Remboursement d’avance personnelle" }),
+    operation("tax", "112", "Revenu", { libelle_bancaire: "Virement - DGFIP REMB IMPOT REVENUS" }),
+    operation("return", "7.05", "Remboursement"),
+    operation("health", "32.19", "Transfert interne", { libelle_bancaire: "Virement - PREST SANTE" }),
+    operation("payment", "-1717", "Dépense"),
+    operation("unclear-debit", "-221", "Transfert interne", { marchand: "VIR INST vers Personne extérieure" }),
+    operation("cash", "-90", "Flux technique"),
+  ], { payroll: "Salaire / revenu professionnel" }, new Set(["2026-03"]), ["Camille"]);
+  const recorded = projectBankMonthReading("2026-03", [], archived);
+  const bank = { ...recorded, balance: { opening: 30000, closing: 84429, source: "statement" } };
+  const reading = realizedBudgetReading({ actualValue: { visibility: "VISIBLE", data: { status: "KNOWN", value: money(1693.40) } } },
+    undefined, bank);
+  assert.equal(reading.account.credits, "2572.29");
+  assert.equal(reading.account.debits, "2028");
+  assert.equal(reading.account.closing, "844.29");
+  assert.equal(reading.rows.find(row => row.key === "income"), undefined);
+  assert.equal(reading.rows.find(row => row.key === "total").rest.value, "609.4");
+  assert.deepEqual(reading.otherCredits.map(group => [group.key, group.amount]),
+    [["transfer", "80.25"], ["refund", "151.24"], ["advance", "38"]]);
+  assert.deepEqual(reading.otherDebits.map(group => [group.key, group.amount]), [["technical", "90"], ["unknown", "221"]]);
 });
 check(() => {
   const document = engine.buildBankEconomyBridge({ bankOutflows: money(200), actual: money(205), lines: [
