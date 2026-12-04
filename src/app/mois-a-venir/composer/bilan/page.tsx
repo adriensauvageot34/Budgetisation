@@ -51,7 +51,7 @@ export default async function ComposerBalancePage({
     readRealizedBudgetPosts(month, subcategoryPresentation).catch(() => undefined),
     readSavingsMonthEntries(createCanonicalReadClient(), context.household.householdId, month)
       .then(entries => entries.filter(entry => entry.status === "saved" && entry.cents > 0)
-        .map(({ id, label, cents }) => ({ id, label, cents }))).catch(() => []),
+        .map(({ id, label, cents, accounted }) => ({ id, label, cents, accounted }))).catch(() => []),
     readSavingsStatementMonth(context.household.householdId, month).catch(() => undefined),
   ]);
   const button = styles.reconstructionLink;
@@ -60,6 +60,7 @@ export default async function ComposerBalancePage({
     initialState.spendingNature.status === "success" ? initialState.spendingNature.response.data : undefined,
     bank,
     budgetPosts,
+    { allocations: savings, livretNet: livret?.net },
   );
 
   return <>

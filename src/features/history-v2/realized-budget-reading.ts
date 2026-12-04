@@ -10,7 +10,7 @@ import type { HistorySpendingSegmentDetailParams, MonthBalanceSummaryReadModel, 
 import { publicationMetasAreCoherent } from "./publication-coherence";
 
 export type RealizedBudgetPart = {
-  key: RealizedVariablePost | "salary" | "income" | "fixed" | "constrained" | "essential" | "optional" | "total" | "bridge" | "closing";
+  key: RealizedVariablePost | "salary" | "income" | "fixed" | "savings" | "constrained" | "essential" | "optional" | "total" | "bridge" | "closing";
   amount: MetricValue<Money>;
   rest?: MetricValue<Money>;
   contributors?: readonly { id: string; label: string; amount: Money }[];
@@ -34,6 +34,10 @@ export type RealizedBudgetReading = {
   otherCredits?: readonly BankMovementGroup[];
   otherDebits?: readonly BankMovementGroup[];
   uncategorizedShare?: number;
+};
+type RealizedSavingsInput = {
+  readonly allocations: readonly { cents: number; accounted: boolean }[];
+  readonly livretNet?: number;
 };
 const fromCents = (value: number) => parseMoney(new Big(value).div(100).toFixed(2));
 const known = (value: Money): MetricValue<Money> => ({ status: "KNOWN", value });
@@ -66,7 +70,7 @@ const variablePosts = [
 ] as const;
 
 export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, spending?: MonthSpendingNatureReadModel,
-  bank?: BankMonthReading | null, detailed?: RealizedBudgetDetails): RealizedBudgetReading {
+  bank?: BankMonthReading | null, detailed?: RealizedBudgetDetails, savings?: RealizedSavingsInput): RealizedBudgetReading {
   const account = bank?.balance ? {
     opening: fromCents(bank.balance.opening), closing: fromCents(bank.balance.closing),
     credits: fromCents(bank.credits), debits: fromCents(bank.debits), variation: fromCents(bank.balance.closing - bank.balance.opening),
@@ -140,11 +144,22 @@ export function realizedBudgetReading(summary?: MonthBalanceSummaryReadModel, sp
     remaining = addMoney(remaining, value);
     result.push({ key, amount: known(value), rest: known(remaining), detail: bankOperations(entries) });
   }
+  function addSavings() {
+    if (!savings || (!savings.allocations.length && savings.livretNet === undefined)) return;
+    const recorded = savings.allocations.reduce((total, entry) => total + entry.cents, 0);
+    const accounted = savings.allocations.filter(entry => entry.accounted).reduce((total, entry) => total + entry.cents, 0);
+    // Recorded allocations and the net growth of the livrets can represent the same money.
+    const amount = fromCents(-(Math.max(recorded, savings.livretNet ?? 0) - accounted));
+    if (creditDetails) remaining = addMoney(remaining, amount);
+    result.push({ key: "savings", amount: known(amount), ...(creditDetails ? { rest: observedAmount(remaining) } : {}) });
+  }
+  if (!rows.some(row => row.key === "fixed")) addSavings();
   for (const row of rows) {
     const amount = row.amount.status === "KNOWN" || row.amount.status === "PARTIAL"
       ? { ...row.amount, value: subtractMoney(zero, row.amount.value) } : row.amount;
     if (amount.status === "KNOWN" || amount.status === "PARTIAL") remaining = addMoney(remaining, amount.value);
     result.push({ ...row, amount, rest: observedAmount(remaining) });
+    if (row.key === "fixed") addSavings();
   }
   if (!rows.length) remaining = subtractMoney(remaining, actual.value);
   result.push({ key: "total", amount: actual, rest: observedAmount(remaining) });

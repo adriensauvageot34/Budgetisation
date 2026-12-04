@@ -797,6 +797,17 @@ check(() => {
     ["bridge", "-10.25", undefined], ["closing", "129.75", "129.75"],
   ]);
   assert.deepEqual(account.otherCredits.map(group => [group.key, group.amount]), [["refund", "50"]]);
+  const saved = (cents, accounted = false) => ({ cents, accounted });
+  const withSavings = (allocations, livretNet) => realizedBudgetReading(summary, spending, bank, undefined, { allocations, livretNet });
+  const fromLivret = withSavings([], 4000);
+  assert.deepEqual(rows(fromLivret).slice(1, 4), [["fixed", "-100", "70"], ["savings", "-40", "30"], ["constrained", "-10", "20"]]);
+  assert.deepEqual(rows(fromLivret).slice(-3), [["total", "180", "-50"], ["bridge", "-10.25", undefined], ["closing", "129.75", "129.75"]]);
+  assert.deepEqual(rows(withSavings([saved(3000)], 4000)).find(row => row[0] === "savings"), ["savings", "-40", "30"]);
+  assert.deepEqual(rows(withSavings([saved(6000)], 4000)).find(row => row[0] === "savings"), ["savings", "-60", "10"]);
+  assert.deepEqual(rows(withSavings([saved(3000), saved(1000, true)], 4000)).find(row => row[0] === "savings"), ["savings", "-30", "40"]);
+  assert.deepEqual(rows(withSavings([], -1500)).find(row => row[0] === "savings"), ["savings", "0", "70"]);
+  assert.deepEqual(rows(realizedBudgetReading(summary, spending, undefined, undefined, { allocations: [saved(4000)] })).at(-1),
+    ["total", "180", "0"], "L’épargne ne change pas le reste à ventiler quand les revenus sont indisponibles.");
   const expenses = realizedBudgetReading(summary, spending);
   assert.equal(expenses.basis, "expenses");
   assert.deepEqual(rows(expenses).at(-1), ["total", "180", "0"]);
