@@ -8,7 +8,7 @@ import { packRealizedOverview } from "./realized-overview-wire";
 
 type Category = Pick<RealizedCardGroup, "id" | "label" | "shortLabel">;
 export type RealizedCardSummary = Pick<RealizedCard,
-  "id" | "section" | "label" | "art" | "date" | "endDate" | "eventStatus" | "amount" | "pilotStatus" | "participant" | "mobilityNote"
+  "id" | "section" | "label" | "art" | "date" | "endDate" | "eventStatus" | "amount" | "pilotStatus" | "participant" | "attendees" | "mobilityNote"
 > & {
   sourceId: string;
   pilotSourceId?: string;
@@ -31,7 +31,7 @@ export type RealizedCardSummary = Pick<RealizedCard,
   search: readonly string[];
 };
 
-export type RealizedBoardOverview = Pick<RealizedBoard, "month" | "participantPortraits" | "julyPortraits"> & {
+export type RealizedBoardOverview = Pick<RealizedBoard, "month" | "participantPortraits" | "julyPortraits" | "guestPortraits"> & {
   cards: Readonly<Record<string, RealizedCardSummary>>;
   flatKeys: readonly string[];
   categoryKeys: readonly string[];
@@ -40,7 +40,7 @@ export type RealizedBoardOverview = Pick<RealizedBoard, "month" | "participantPo
 export type InitialRealizedDetail = Readonly<{ key: string; card: RealizedCard }>;
 
 function summarize({ card, source, operation }: RealizedCardView, category?: Category): RealizedCardSummary {
-  const { id, section, label, art, date, endDate, eventStatus, amount, pilotStatus, participant, mobilityNote } = card;
+  const { id, section, label, art, date, endDate, eventStatus, amount, pilotStatus, participant, attendees, mobilityNote } = card;
   const sortDate = date ?? [
     ...card.payments.map(payment => payment.date),
     ...(card.occurrences ?? []).map(item => item.date),
@@ -51,7 +51,7 @@ function summarize({ card, source, operation }: RealizedCardView, category?: Cat
   const flowKinds = [...new Set(card.payments.map(payment => payment.flow))];
   const dialogCaption = cardCaption(card);
   const search = [
-    searchText(label, date, endDate, searchableDate(date), dialogCaption, participant),
+    searchText(label, date, endDate, searchableDate(date), dialogCaption, participant, attendees?.join(" ")),
     ...(presentation ? [searchText(label, presentation.title, presentation.context)] : []),
     ...flowKinds.map(flow => searchText(label, realizedFlowLabels[flow])),
     ...(card.places ?? []).map(place => searchText(label, place.label, place.address, searchableDate(date))),
@@ -73,7 +73,7 @@ function summarize({ card, source, operation }: RealizedCardView, category?: Cat
     items: card.work.items.map(({ id, label, count, badge }) => ({ id, label, count, badge })),
   };
   return {
-    id, section, label, art, date, endDate, eventStatus, amount, pilotStatus, participant, mobilityNote,
+    id, section, label, art, date, endDate, eventStatus, amount, pilotStatus, participant, attendees, mobilityNote,
     sourceId: source.id, pilotSourceId: source.pilotSourceId, categoryId: category?.id, sortDate, dialogCaption,
     caption: presentation ? presentation.context : cardCaption(card, null),
     displayTitle: presentation?.title !== label ? presentation?.title : undefined,
@@ -90,7 +90,7 @@ function summarize({ card, source, operation }: RealizedCardView, category?: Cat
 }
 
 export function realizedBoardOverview(board: RealizedBoard, initialCardId?: string) {
-  const { month, participantPortraits, julyPortraits } = board;
+  const { month, participantPortraits, julyPortraits, guestPortraits } = board;
   const categoryByCard = new Map<string, Category>();
   const groups = board.groups.map(({ id, label, shortLabel, cardIds }) => {
     const group = { id, label, shortLabel };
@@ -114,6 +114,6 @@ export function realizedBoardOverview(board: RealizedBoard, initialCardId?: stri
   });
   const target = initialCardId && (flatById.get(initialCardId) ?? flat.find(view => view.source.id === initialCardId));
   const initialDetail = target ? { key: `flat:${target.card.id}`, card: target.card } : undefined;
-  const overview = { month, participantPortraits, julyPortraits, cards, flatKeys, categoryKeys, groups } satisfies RealizedBoardOverview;
+  const overview = { month, participantPortraits, julyPortraits, guestPortraits, cards, flatKeys, categoryKeys, groups } satisfies RealizedBoardOverview;
   return { overview: packRealizedOverview(overview), initialDetail };
 }

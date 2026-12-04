@@ -99,10 +99,21 @@ function CardDate({ date, end }: { date: string; end?: string }) {
   </span>;
 }
 
-function ParticipantBadge({ name, portrait, role = "Participant" }: { name: string; portrait?: string; role?: string }) {
-  return <span className={styles.workParticipant} data-realized-participant={name} title={`${role} · ${name}`}>
-    {portrait ? <img src={portrait} alt={`${role} · ${name}`} width={29} height={29} />
-      : <span aria-label={`${role} · ${name}`}>{name === "Manon et son père" ? "M+" : name.slice(0, 1)}</span>}
+type BoardPortraits = Readonly<Record<string, string | undefined>>;
+
+function ParticipantBadge({ name, portraits, portrait, role = "Participant" }: {
+  name: string; portraits: BoardPortraits; portrait?: string; role?: string;
+}) {
+  const [unavailable, setUnavailable] = useState<readonly string[]>([]);
+  const source = portrait ?? portraits[name];
+  const images = (source ? [source] : name === "Couple" ? [portraits.Adrien, portraits.Manon] : [])
+    .filter((image): image is string => !!image && !unavailable.includes(image));
+  const label = `${role} · ${name}`;
+  return <span className={styles.workParticipant} data-realized-participant={name} data-pair={images.length === 2 || undefined}
+    role="img" aria-label={label} title={label}>
+    {images.length ? images.map(image => <img key={image} src={image} alt="" width={29} height={29}
+      loading="lazy" decoding="async" onError={() => setUnavailable(previous => [...previous, image])} />)
+      : <span aria-hidden="true">{name === "Manon et son père" ? "M+" : name.slice(0, 1)}</span>}
   </span>;
 }
 
@@ -118,9 +129,9 @@ function WorkDayFooter({ work }: { work: NonNullable<RealizedCardSummary["work"]
   </span>;
 }
 
-const RealizedMonthCard = memo(function RealizedMonthCard({ card, category, open, prepare, detailKey, date, position, portrait }: {
+const RealizedMonthCard = memo(function RealizedMonthCard({ card, category, open, prepare, detailKey, date, position, portrait, portraits }: {
   card: RealizedCardSummary; category?: RealizedBoardOverview["groups"][number]; open: (cardId: string) => void; date?: string;
-  position?: PackedCardPosition; portrait?: string;
+  position?: PackedCardPosition; portrait?: string; portraits: BoardPortraits;
   detailKey: string; prepare: (key?: string, cardId?: string) => void;
 }) {
   const { badges, relatedCount, caption, trip, travel } = card;
@@ -130,6 +141,8 @@ const RealizedMonthCard = memo(function RealizedMonthCard({ card, category, open
   const isEstimated = !!card.pilotStatus && card.pilotStatus !== "confirmed";
   const paymentCount = card.paymentIds.length;
   const participant = card.work?.name ?? card.participant;
+  const attendees = card.attendees?.length ? card.attendees : participant ? [participant] : [];
+  const badgesToShow = attendees.length === 2 && attendees.includes("Adrien") && attendees.includes("Manon") ? ["Couple"] : attendees;
   const hasBeneficiary = caption?.startsWith("Bénéficiaire · ");
   const firstPlace = card.places?.[0];
   const additionalPlaces = (card.places?.length ?? 0) - 1;
@@ -187,22 +200,25 @@ const RealizedMonthCard = memo(function RealizedMonthCard({ card, category, open
         <span className={styles.cardTripRoute}>{compactTravel ?? mobilityNote}</span>
       </span>}
       {card.work && <WorkDayFooter work={card.work} />}
-      {(category || flow || card.pilotStatus || participant) && <span className={styles.cardFooter}>
+      {(category || flow || card.pilotStatus || badgesToShow.length > 0) && <span className={styles.cardFooter}>
         {card.section === "flows" && flow ? <span className={styles.cardCategory} data-flow-kind={flow}>{realizedFlowLabels[flow]}</span>
           : category && <span className={styles.cardCategory}>{category.shortLabel}</span>}
         {card.pilotStatus && <JulyPilotChip status={card.pilotStatus} />}
-        {participant && <span className={styles.cardParticipant}>
-          <ParticipantBadge name={participant} portrait={portrait} role={hasBeneficiary ? "Bénéficiaire" : undefined} />
+        {badgesToShow.length > 0 && <span className={styles.cardParticipant} title={attendees.join(", ")}>
+          {badgesToShow.slice(0, 7).map(name => <ParticipantBadge key={name} name={name} portraits={portraits}
+            portrait={name === participant ? portrait : undefined} role={hasBeneficiary ? "Bénéficiaire" : undefined} />)}
+          {badgesToShow.length > 7 && <small aria-label={badgesToShow.slice(7).join(", ")}>+${badgesToShow.length - 7}</small>}
         </span>}
       </span>}
     </span>
   </button>;
 });
 
-function RealizedDetail({ card, month, terms, open }: {
+function RealizedDetail({ card, month, terms, open, portraits }: {
   card: RealizedCard;
   month: string;
   terms: readonly string[];
+  portraits: BoardPortraits;
   open: (cardId: string, paymentId?: string, componentId?: string) => void;
 }) {
   const startMonth = card.date?.slice(0, 7), endMonth = card.endDate?.slice(0, 7);
@@ -217,8 +233,13 @@ function RealizedDetail({ card, month, terms, open }: {
         <a className="underline" href={realizedComposerHref(otherMonth, card.id)}>Voir en {monthLabel(otherMonth)}</a>
       </li>)}</ul>
     </nav>}
-    {!card.work && card.participant && <section aria-label="Participants">
-      <p>{card.section === "events" ? "Participation" : "Personne associée"} · {card.participant}</p>
+    {!card.work && (card.attendees?.length || card.participant) && <section aria-labelledby="realized-participants-title">
+      <h3 id="realized-participants-title">{card.section === "events" ? "Participants" : "Personne associée"}</h3>
+      <ul className={styles.detailParticipants}>
+        {(card.attendees?.length ? card.attendees : card.participant ? [card.participant] : []).map(name => <li key={name}>
+          <ParticipantBadge name={name} portraits={portraits} />{name}
+        </li>)}
+      </ul>
     </section>}
     {card.work && <section aria-labelledby="realized-work-title">
       <h3 id="realized-work-title">{card.work.mode === "unspecified" ? "Achats de café" : `Journée de travail · ${card.work.name}`}</h3>
@@ -319,6 +340,7 @@ export function RealizedComposerMonth({ overview: packed, initialDetail, editabl
   returnHref?: string;
 }) {
   const overview = useMemo(() => unpackRealizedOverview(packed), [packed]);
+  const portraits = useMemo(() => ({ ...overview.guestPortraits, ...overview.julyPortraits }), [overview]);
   const [sortOrder, setSortOrder] = useState<SortOrder>(pilot ? "date" : "amount-desc");
   const [flowFilter, setFlowFilter] = useState<FlowFilter>("");
   const [statusFilter, setStatusFilter] = useState<JulyPilotStatus | "">(initialStatus ?? "");
@@ -511,8 +533,7 @@ export function RealizedComposerMonth({ overview: packed, initialDetail, editabl
         if (!isMounted(card.id, position)) return null;
         return <RealizedMonthCard key={card.id} card={card} category={category} position={position} detailKey={detailKey} prepare={prepareDetail}
           date={sortOrder === "date" ? card.sortDate : undefined}
-          portrait={card.work ? overview.participantPortraits[card.work.participant.personId]
-            : card.participant && overview.julyPortraits[card.participant]} open={open} />;
+          portraits={portraits} portrait={card.work && overview.participantPortraits[card.work.participant.personId]} open={open} />;
       })}
     </div>;
   }
@@ -605,7 +626,7 @@ export function RealizedComposerMonth({ overview: packed, initialDetail, editabl
             cardId={selected.pilotSourceId ?? selected.sourceId} className={styles.editCard}>
             <Pencil size={15} aria-hidden="true" /> Modifier dans le brouillon
           </JulyEditLink>}
-          {detail ? <div className={styles.realizedDetail} data-budget-reveal><RealizedDetail card={detail} month={overview.month} terms={terms} open={open} /></div>
+          {detail ? <div className={styles.realizedDetail} data-budget-reveal><RealizedDetail card={detail} month={overview.month} terms={terms} open={open} portraits={portraits} /></div>
             : failedKey && failedKey === detailKey ? <div>
               <p role="alert">Les détails de cette carte sont indisponibles.</p>
               <button type="button" className={styles.editCard} onClick={() => { setFailedKey(undefined); setRetry(value => value + 1); }}>Réessayer</button>

@@ -301,6 +301,22 @@ assert.ok(compactCard.search.some(line => matches(line, searchText("Avoir test")
 assert.ok(!("payments" in compactCard) && !("occurrences" in compactCard)
   && !("reviewNotes" in compactCard) && !("reviewReferences" in compactCard));
 assert.deepEqual(compactCard.flowKinds, ["expense"]);
+const attendeeEventId = "10000000-0000-4000-8000-000000000001";
+const { realizedEventAttendees } = require("@/server/phase2/planner/realized-review");
+assert.deepEqual(realizedEventAttendees({
+  eventAttendees: { [attendeeEventId]: ["Adrien", " Invité de test ", "Adrien", null], invalid: ["Autre"] },
+}), [[attendeeEventId, ["Adrien", "Invité de test"]]]);
+const attendeeCard = { ...splitCard, attendees: ["Adrien", "Invité de test"], keepPaymentsTogether: true };
+const attendeeBoard = { ...board, cards: [attendeeCard], groups: [], categoryCards: undefined,
+  julyPortraits: { Adrien: "/api/persona-portrait/adrien" },
+  guestPortraits: { "Invité de test": "/api/persona-portrait/guest-test" } };
+const attendeeOverview = realizedBoardOverview(attendeeBoard, attendeeCard.id);
+const attendeeSummary = unpackRealizedOverview(attendeeOverview.overview).cards[`flat:${attendeeCard.id}`];
+assert.deepEqual(attendeeSummary.attendees, attendeeCard.attendees);
+assert.ok(attendeeSummary.search.some(line => matches(line, searchText("Invité de test").split(" "))));
+const attendeeHtml = renderToStaticMarkup(createElement(RealizedComposerMonth, attendeeOverview));
+assert.match(attendeeHtml, /data-realized-participant="Invité de test"/u);
+assert.match(attendeeHtml, /src="\/api\/persona-portrait\/guest-test"/u);
 const movement = { flow: "transfer", amount: "-700.00", label: "Personne test", components: [] };
 assert.deepEqual(paymentPresentation(movement), { title: "Virement envoyé", context: "Vers Personne test" });
 assert.deepEqual(paymentPresentation({ ...movement, flow: "income", category: "Salaire / revenu professionnel", participant: "Adrien" }),

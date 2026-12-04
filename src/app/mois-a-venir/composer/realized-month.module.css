@@ -346,8 +346,16 @@
   font-weight: 700;
 }
 .workParticipant img { display: block; height: 100%; width: 100%; object-fit: cover; }
-.cardParticipant { margin-inline-start: auto; }
-.cardParticipant .workParticipant { width: 25px; height: 25px; }
+.workParticipant[data-pair] { display: inline-flex; width: 42px; border-radius: 999px; }
+.workParticipant[data-pair] img { flex: none; width: 60%; border-radius: 50%; }
+.workParticipant[data-pair] img + img { margin-inline-start: -20%; }
+.cardParticipant { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.cardParticipant .workParticipant { height: 25px; }
+.cardParticipant .workParticipant:not([data-pair]) { width: 25px; }
+.cardParticipant .workParticipant + .workParticipant { margin-inline-start: -4px; }
+.cardParticipant small { margin-inline: 3px; font-size: .73rem; }
+.detailParticipants { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0; list-style: none; }
+.detailParticipants li { display: inline-flex; align-items: center; gap: 5px; }
 .observedBadges { display: inline-flex; align-items: center; gap: 3px; }
 .observedBadges img { width: 21px; height: 21px; object-fit: contain; border-radius: 50%; }
 .observedBadges small { font-size: .7rem; color: #655574; }

@@ -12,8 +12,20 @@ type ReviewCard = Readonly<{
 export type RealizedReview = Readonly<{
   version: 1; cards: readonly ReviewCard[];
   participants: Readonly<Record<string, JulyParticipant>>;
+  eventAttendees?: Readonly<Record<string, readonly string[]>>;
   purchaseActors?: Readonly<Record<string, string>>;
 }>;
+
+export function realizedEventAttendees(review?: RealizedReview) {
+  const entries = review?.eventAttendees;
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) return [];
+  return Object.entries(entries).flatMap(([id, roster]) => {
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(id) || !Array.isArray(roster)) return [];
+    const names = [...new Set(roster.flatMap(name => typeof name === "string" && name.trim().length <= 64 && name.trim()
+      ? [name.trim()] : []))].slice(0, 30);
+    return names.length ? [[id, names] as const] : [];
+  });
+}
 
 export function parseRealizedReview(value: unknown): RealizedReview | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -84,7 +96,7 @@ export function applyRealizedReview(input: {
       payments: selected.map(payment => spec.groups?.[payment.id] ? { ...payment, reviewGroup: spec.groups[payment.id] } : payment),
       keepPaymentsTogether: true,
       carTrip: spec.legIds ? trip(spec.legIds, spec.participant) : previous?.carTrip,
-      reviewNotes: spec.notes,
+      reviewNotes: spec.notes ?? previous?.reviewNotes,
       reviewReferences: linked,
     });
   }

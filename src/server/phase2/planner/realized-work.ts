@@ -5,6 +5,7 @@ import { parseLocalDate, type HouseholdTimeZone } from "@/core/time";
 import type { ProspectivePersonRef } from "@/domain/phase2/planned-contract";
 import type { BootstrapHousehold, BootstrapPerson } from "@/server/bootstrap/types";
 import { optionalCanonicalString, type CanonicalRecord } from "@/server/canonical/record";
+import { portraitHouseholdId } from "@/server/persona-portraits";
 import type { RealizedPayment } from "./realized-month";
 import type { RealizedPlace } from "./realized-places";
 
@@ -51,6 +52,9 @@ export function realizedWorkPeople(household: BootstrapHousehold | null, people:
 
   const profiles = Object.entries(workProfiles).flatMap(([key, profile]) => {
     const matches = people.filter(person => firstName(person.displayName) === key);
+    if (matches.length === 1 && includePortraits && household?.householdId === portraitHouseholdId) {
+      portraits[matches[0]!.personId] ??= `/api/persona-portrait/${key}`;
+    }
     return matches.length === 1 ? [{ ...profile, ref: { kind: "HOUSEHOLD_PERSON", personId: matches[0]!.personId },
       siteAddress: siteAddresses.get(matches[0]!.personId) } satisfies WorkPerson] : [];
   });
