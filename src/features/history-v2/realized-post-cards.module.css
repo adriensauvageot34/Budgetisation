@@ -17,20 +17,19 @@
 .viewport:focus-visible { outline: 2px solid #7246ae; outline-offset: -2px; }
 .viewport > li { display: flex; min-width: 0; scroll-snap-align: start; }
 .card {
-  --art-size: 34px;
+  --art-size: 72px;
   flex: 1; display: grid; grid-template-columns: var(--art-size) minmax(0, 1fr);
   min-width: 0; align-content: start; gap: 7px; padding: 6px 7px;
   border: 1px solid #dfcfeb; background: linear-gradient(155deg, #fffafe, #f8f2fe);
   border-radius: 10px; color: #34224d; overflow-wrap: anywhere;
 }
-.card[data-merchant-art] { --art-size: 72px; }
 .card[data-card-kind="outing"] { border-color: #dbc6ea; background: linear-gradient(155deg, #fff9fd, #efe2f8); }
 .card[data-card-kind="commute"] { border-color: #d0deec; background: linear-gradient(155deg, #f9fcff, #eaf1f9); }
 .card[data-card-kind="coffee"] { border-color: #e9d8c6; background: linear-gradient(155deg, #fffaf3, #f7ede5); }
 .cardBody { display: grid; min-width: 0; align-content: start; gap: 3px; }
 .cardBody > header { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
 .art { display: grid; place-items: center; width: var(--art-size); height: var(--art-size); border-radius: 8px; }
-.art img { width: 100%; height: 100%; object-fit: contain; }
+.art > :is(img, svg) { width: 100%; height: 100%; object-fit: contain; }
 .amount { font-size: .95rem; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .card h4 { min-width: 0; margin: 1px 0 0; font-size: .8rem; line-height: 1.18; }
 .card[data-merchant-art] h4 { font-weight: 780; }
@@ -44,12 +43,10 @@
 .cardBody > small { color: #5f4e70; font-size: .68rem; line-height: 1.2; }
 .card .deduction { justify-self: start; padding: 2px 5px; border-radius: 4px; background: #f2eaf7; color: #604d76; }
 :global([data-row-layout]) .viewport { padding-block: 1px 3px; }
-:global([data-row-layout]) .card { --art-size: 30px; padding: 4px 6px; gap: 5px; }
-:global([data-row-layout]) .card[data-merchant-art] { --art-size: 54px; }
+:global([data-row-layout]) .card { --art-size: 54px; padding: 4px 6px; gap: 5px; }
 :global([data-row-layout]) .cardBody { gap: 2px; }
 @media (max-width: 700px), (max-height: 720px) {
-  .card { --art-size: 30px; padding: 4px 6px; gap: 5px; }
-  .card[data-merchant-art] { --art-size: 54px; }
+  .card { --art-size: 54px; padding: 4px 6px; gap: 5px; }
   .cardBody { gap: 2px; }
   .amount { font-size: .84rem; }
 }
