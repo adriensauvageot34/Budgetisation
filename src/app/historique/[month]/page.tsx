@@ -15,6 +15,7 @@ import { MonthGoalReview } from "@/app/mois-a-venir/month-goal-display";
 import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
 import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import { HistoryV2Page, parseHistoryCalendarFilters, parseHistoryOverlaySearch, type HistoryV2InitialState } from "@/features/history-v2";
+import { composerBalanceHref, isWorkspaceMonth } from "@/app/mois-a-venir/month-entry";
 
 export const metadata: Metadata = { title: "Historique" };
 export const dynamic = "force-dynamic";
@@ -39,6 +40,15 @@ export default async function HistoryMonthRoute({
     notFound();
   }
   const rawView = first(rawSearch.view);
+  if (rawView === "balance" && isWorkspaceMonth(month)) {
+    const destination = new URLSearchParams();
+    for (const [key, values] of Object.entries(rawSearch)) {
+      if (key === "view" || key === "month" || values === undefined) continue;
+      for (const value of Array.isArray(values) ? values : [values]) destination.append(key, value);
+    }
+    const suffix = destination.toString();
+    redirect(composerBalanceHref(month) + (suffix ? "&" + suffix : ""));
+  }
   if (rawView !== undefined && rawView !== "balance") {
     const canonical = new URLSearchParams();
     for (const [key, rawValue] of Object.entries(rawSearch)) {
@@ -77,6 +87,6 @@ export default async function HistoryMonthRoute({
     [initialState, goals] = await Promise.all([readHistoryBalance(month), readMonthGoalReview(month).catch(() => ({}))]);
   }
 
-  return <>{Object.keys(goals).length > 0 && <AppToolbarContent><MonthGoalReview report={goals} /></AppToolbarContent>}
+  return <>{Object.keys(goals).length > 0 && <AppToolbarContent><MonthGoalReview report={goals} benchmarks /></AppToolbarContent>}
     <HistoryV2Page month={scopeMonth} view={view} filters={parseHistoryCalendarFilters(rawSearch)} initialState={initialState} initialOverlay={parseHistoryOverlaySearch(rawSearch)} /></>;
 }

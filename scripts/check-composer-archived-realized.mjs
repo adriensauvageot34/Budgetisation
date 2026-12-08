@@ -21,22 +21,25 @@ assert.equal(ARCHIVED_REALIZED_MONTHS.length, 11);
 for (const month of ARCHIVED_REALIZED_MONTHS) assert.equal(realizedComposerHref(month), `/mois-a-venir/composer?month=${month}`);
 assert.ok(["2026-03", "2026-04", "2026-05", "2026-06"].every(isArchivedRealizedMonth));
 assert.equal(isArchivedRealizedMonth("2026-07"), false);
-assert.equal(forecastWindowMonths.length, 14);
+assert.equal(forecastWindowMonths.length, 17);
 assert.equal(forecastWindowMonths[0], "2026-08");
-assert.equal(forecastWindowMonths.at(-1), "2027-09");
+assert.equal(forecastWindowMonths.at(-1), "2027-12");
 assert.equal(globalAnalysisEntryHref(), "/analyse-globale");
 assert.equal(globalAnalysisEntryHref("2026-07"), "/analyse-globale?month=2026-07");
 assert.equal(globalAnalysisEntryHref("2027-09"), "/analyse-globale?month=2027-09");
-assert.equal(globalAnalysisEntryHref("2027-10"), "/analyse-globale");
+assert.equal(globalAnalysisEntryHref("2027-10"), "/analyse-globale?month=2027-10");
+assert.equal(globalAnalysisEntryHref("2028-01"), "/analyse-globale");
 assert.equal(workspacePeriodHref("2025-08", "/analyse-globale"), "/mois-a-venir/composer?month=2025-08");
-for (const month of ["2026-08", "2026-09", "2026-10"]) {
+for (const month of ["2026-08", "2026-09", "2026-10", "2026-11"]) {
   assert.equal(workspacePeriodHref(month, "/analyse-globale"), realizedComposerHref(month));
   assert.equal(workspacePeriodHref(month, "/mois-a-venir/composer/calendrier"), `/mois-a-venir/composer/calendrier?month=${month}`);
 }
-assert.equal(workspacePeriodHref("2026-07", "/analyse-globale"), "/mois-a-venir/juillet-v2");
-assert.equal(workspacePeriodHref("2026-05", "/mois-a-venir/composer/bilan"), "/mois-a-venir/composer/bilan?month=2026-05");
-assert.equal(workspacePeriodHref("2026-07", "/mois-a-venir/composer/bilan"), "/mois-a-venir/juillet-v2");
-assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/bilan"), "/mois-a-venir?month=2027-09");
+assert.equal(workspacePeriodHref("2026-07", "/analyse-globale"), realizedComposerHref("2026-07"));
+for (const month of [...ARCHIVED_REALIZED_MONTHS, "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]) {
+  assert.equal(workspacePeriodHref(month, "/mois-a-venir/composer/bilan", "2026-12"), `/mois-a-venir/composer/bilan?month=${month}`);
+}
+assert.equal(workspacePeriodHref("2026-12", "/mois-a-venir/composer/bilan", "2026-12"), "/mois-a-venir?month=2026-12");
+assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/bilan", "2026-12"), "/mois-a-venir?month=2027-09");
 assert.equal(workspacePeriodHref("2027-09", "/mois-a-venir/composer/calendrier"), "/mois-a-venir/composer/calendrier?month=2027-09");
 assert.match(probableMerchantPlace("Maison Regnier", "Paiement par carte - X1111 MAISON REGNIER CHAUD")?.address ?? "", /Chaudes-Aigues/);
 
@@ -298,6 +301,22 @@ assert.ok(compactCard.search.some(line => matches(line, searchText("Avoir test")
 assert.ok(!("payments" in compactCard) && !("occurrences" in compactCard)
   && !("reviewNotes" in compactCard) && !("reviewReferences" in compactCard));
 assert.deepEqual(compactCard.flowKinds, ["expense"]);
+const attendeeEventId = "10000000-0000-4000-8000-000000000001";
+const { realizedEventAttendees } = require("@/server/phase2/planner/realized-review");
+assert.deepEqual(realizedEventAttendees({
+  eventAttendees: { [attendeeEventId]: ["Adrien", " Invité de test ", "Adrien", null], invalid: ["Autre"] },
+}), [[attendeeEventId, ["Adrien", "Invité de test"]]]);
+const attendeeCard = { ...splitCard, attendees: ["Adrien", "Invité de test"], keepPaymentsTogether: true };
+const attendeeBoard = { ...board, cards: [attendeeCard], groups: [], categoryCards: undefined,
+  julyPortraits: { Adrien: "/api/persona-portrait/adrien" },
+  guestPortraits: { "Invité de test": "/api/persona-portrait/guest-test" } };
+const attendeeOverview = realizedBoardOverview(attendeeBoard, attendeeCard.id);
+const attendeeSummary = unpackRealizedOverview(attendeeOverview.overview).cards[`flat:${attendeeCard.id}`];
+assert.deepEqual(attendeeSummary.attendees, attendeeCard.attendees);
+assert.ok(attendeeSummary.search.some(line => matches(line, searchText("Invité de test").split(" "))));
+const attendeeHtml = renderToStaticMarkup(createElement(RealizedComposerMonth, attendeeOverview));
+assert.match(attendeeHtml, /data-realized-participant="Invité de test"/u);
+assert.match(attendeeHtml, /src="\/api\/persona-portrait\/guest-test"/u);
 const movement = { flow: "transfer", amount: "-700.00", label: "Personne test", components: [] };
 assert.deepEqual(paymentPresentation(movement), { title: "Virement envoyé", context: "Vers Personne test" });
 assert.deepEqual(paymentPresentation({ ...movement, flow: "income", category: "Salaire / revenu professionnel", participant: "Adrien" }),

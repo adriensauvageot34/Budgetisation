@@ -52,11 +52,24 @@ export function projectMonthCalendar(outflows: readonly CalendarOutflow[],
     dailyTotals: Record<string, string> } {
   const items: CalendarItem[] = [
     ...outflows.map(projectFixedCalendarItem),
-    ...expenses.map(item => {
+    ...expenses.flatMap(item => {
       const date = getPlannedExpenseDateRange(item).startDate;
-      return { fullLabel: item.title, calendarLabel: getPlannedExpenseCalendarLabel(item), brandKey: null, key: item.id, label: item.title,
-        amount: item.grossCost, date, nature: item.status === "PLANNED" ? "PLANNED_EXPENSE" as const : "DECLARED_REALIZED" as const,
-        dateCertainty: date ? "DECLARED" as const : "UNKNOWN" as const, expense: item };
+      const repair = item.context.repair;
+      const appointment = repair?.appointmentDate;
+      const deposit = repair?.deposit;
+      const depositLine = item.status === "PLANNED" && !item.observedMatch && deposit
+        ? item.costItems.find(line => line.id === deposit.costItemId) : undefined;
+      const depositAmount = depositLine ? plannedLineGross(depositLine) : null;
+      const facts: CalendarItem[] = [{ fullLabel: item.title, calendarLabel: getPlannedExpenseCalendarLabel(item), brandKey: null, key: item.id,
+        label: item.title, amount: depositAmount ? new Big(item.grossCost).minus(depositAmount).toFixed(2) : item.grossCost,
+        date, nature: item.status === "PLANNED" ? "PLANNED_EXPENSE" : "DECLARED_REALIZED",
+        dateCertainty: date ? "DECLARED" : "UNKNOWN", expense: item }];
+      if (appointment?.startsWith(item.targetMonth + "-") && appointment !== date)
+        facts.push({ key: item.id + "-garage", label: "Rendez-vous au garage", fullLabel: item.title, calendarLabel: "Garage",
+          amount: null, date: appointment, nature: "PLAN_MOMENT", dateCertainty: "DECLARED" });
+      if (deposit && depositAmount) facts.push({ key: item.id + "-deposit", label: "Acompte garage", fullLabel: item.title,
+        calendarLabel: "Acompte garage", amount: depositAmount, date: deposit.date, nature: "PLAN_MOMENT", dateCertainty: "DECLARED" });
+      return facts;
     }),
     ...planMoments.map(item => ({ key: `plan-context-${item.id}`, label: item.label, fullLabel: item.label, calendarLabel: item.label, brandKey: null,
       amount: null, date: item.date, dateCertainty: item.date ? "DECLARED" as const : "UNKNOWN" as const,

@@ -120,6 +120,11 @@
   margin-inline: auto;
   overflow: clip;
 }
+@media (min-width: 930px) and (max-width: 1120px) {
+  .balanceShell .bar { flex-wrap: nowrap; gap: 6px 8px; padding-inline: 12px; }
+  .balanceShell .toolbar { flex: 1 1 0; order: 0; }
+  .balanceShell .period select { width: clamp(135px, 16vw, 175px); }
+}
 
 .menuAccount { margin-top: 4px; border-top: 1px solid #e7d9ef; padding-top: 4px; }
 .logoDropdown .menuAccount button {

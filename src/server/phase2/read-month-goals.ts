@@ -23,18 +23,33 @@ export const readMonthGoalReview = cacheForServerRender(async (month: string) =>
   const { context, session } = await getBootstrapSession();
   const household = context.household;
   if (!household) return {};
-  const { settings } = await readMonthGoalSettings(session.supabase, household.householdId, month);
-  if (settings.goal === null && !Object.keys(settings.categoryTargets).some(key => Object.hasOwn(monthGoalPosts, key))) return {};
   const period = context.periods.find(item => item.month === month + "-01");
-  if (month === JULY_COMPOSER_MONTH && period?.financeStatus === "complete") {
-    const { budget } = await readJulyPlanning(context, session.supabase);
-    return projectJulyGoalReadings(presentJulyBudgetJourney(budget), settings, true, false);
-  }
   const today = planningDate(household.timezone);
-  const evidence = await readMonthPredictionEvidence(createCanonicalReadClient(), household.householdId, month, true,
-    { asOfDate: today, timezone: household.timezone });
-  return projectRealizedGoalPosts(settings, evidence.currentEconomicEntries.filter(row => row.date.startsWith(month)),
-    !period?.isClosed || period.financeStatus !== "complete");
+  const partial = !period?.isClosed || period.financeStatus !== "complete";
+  const referenceMonth = today.slice(0, 7);
+  const client = createCanonicalReadClient();
+  const options = { asOfDate: today, timezone: household.timezone };
+  const readEvidence = (target: string) => readMonthPredictionEvidence(client, household.householdId, target, true, options).catch(() => undefined);
+  const [{ settings }, evidence] = await Promise.all([
+    readMonthGoalSettings(session.supabase, household.householdId, month),
+    readEvidence(referenceMonth),
+  ]);
+  const observed = evidence && month >= evidence.history.startMonth && month <= evidence.history.endMonth
+    ? evidence.history.economicEntries.filter(row => row.date.startsWith(month))
+    : (month === referenceMonth ? evidence : await readEvidence(month))?.currentEconomicEntries;
+  const closedMonths = context.periods.filter(item => item.isClosed && item.financeStatus === "complete"
+    && item.month < referenceMonth + "-01").map(item => item.month.slice(0, 7)).sort();
+  const report = projectRealizedGoalPosts(settings, observed ?? [], partial || !observed, null, true, evidence && {
+    month,
+    entries: evidence.history.economicEntries,
+    closedMonths: closedMonths.filter(key => key >= evidence.history.startMonth && key <= evidence.history.endMonth),
+    bankCompleteMonths: evidence.completeMonths ?? [],
+  });
+  if (month === JULY_COMPOSER_MONTH && settings.goal !== null && period?.financeStatus === "complete") {
+    const data = await readJulyPlanning(context, session.supabase).catch(() => undefined);
+    if (data) report.end = projectJulyGoalReadings(presentJulyBudgetJourney(data.budget), settings, true, false).end;
+  }
+  return report;
 });
 
 export const readClosingGoal = cacheForServerRender(async (month: string) => {

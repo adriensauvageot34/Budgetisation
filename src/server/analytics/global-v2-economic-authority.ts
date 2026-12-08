@@ -51,7 +51,7 @@ export async function resolveGlobalM1HouseholdAuthority(input: {
     time: { kind: "month" as const, month: targetMonth },
   };
   const eligiblePeriods = input.repository.context.periods
-    .filter(({ month }) => month.slice(0, 7) <= targetMonth)
+    .filter(({ month, isClosed, financeStatus }) => month.slice(0, 7) <= targetMonth && isClosed && financeStatus === "complete")
     .sort((a, b) => a.month.localeCompare(b.month));
   const closureStartMonth = eligiblePeriods[0]?.month.slice(0, 7) ?? targetMonth;
   await input.repository.preloadEconomicFactsClosure({
@@ -138,7 +138,7 @@ export async function resolveGlobalM1HouseholdAuthority(input: {
       targetMonth,
       months: monthlyAuthorities,
     });
-  const history = await Promise.all(monthlyAuthorities.slice(-12).map(async (authority) => {
+  const history = await Promise.all(monthlyAuthorities.map(async (authority) => {
     const monthScope = { subject: { kind: "household" as const }, time: { kind: "month" as const, month: authority.month } };
     const source = authority.month === targetMonth
       ? monthlyMinimalSource

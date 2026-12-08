@@ -38,7 +38,7 @@ export async function resolveGlobalFoodGroceryPurchaseAwarePilot(input: {
   readonly m2MonthlyComponents: readonly GlobalM2MonthlyComponent[];
   readonly subcategoryRows: readonly CanonicalRecord[];
 }) {
-  if (input.months.length !== 12) throw new TypeError("FOOD_PILOT_PERIOD_MONTH_COUNT");
+  if (input.months.length === 0) throw new TypeError("FOOD_PILOT_PERIOD_EMPTY");
   const first = input.months[0]!;
   const last = input.months.at(-1)!;
   const canonical = await input.repository.loadPurchaseAwareCanonical({
@@ -88,13 +88,19 @@ export async function resolveGlobalFoodGroceryPurchaseAwarePilot(input: {
   });
   const { data: wallets, error: walletError } = await input.repository.client.from("benefit_wallets")
     .select("coverage_start,coverage_end,import_batch_id").eq("household_id", input.repository.context.householdId);
-  if (walletError !== null || wallets?.length !== 1) throw new TypeError("FOOD_PILOT_WALLET_COVERAGE_INVALID");
-  const wallet = wallets[0]!;
-  const { data: batch, error: batchError } = await input.repository.client.from("import_batches")
-    .select("coverage_status").eq("import_batch_id", wallet.import_batch_id).single();
-  if (batchError !== null || batch?.coverage_status !== "PARTIAL") throw new TypeError("FOOD_PILOT_BATCH_COVERAGE_INVALID");
+  if (walletError !== null || wallets === null) throw new TypeError("FOOD_PILOT_WALLET_COVERAGE_INVALID");
+  const batchIds = [...new Set(wallets.flatMap(wallet => typeof wallet.import_batch_id === "string" ? [wallet.import_batch_id] : []))];
+  if (batchIds.length === 0) throw new TypeError("FOOD_PILOT_BATCH_COVERAGE_INVALID");
+  const { data: batches, error: batchError } = await input.repository.client.from("import_batches")
+    .select("import_batch_id,coverage_status").eq("household_id", input.repository.context.householdId)
+    .in("import_batch_id", batchIds);
+  if (batchError !== null || batches === null) throw new TypeError("FOOD_PILOT_BATCH_COVERAGE_INVALID");
+  const coveredBatches = new Set(batches.filter(batch => batch.coverage_status === "PARTIAL" || batch.coverage_status === "FULL")
+    .map(batch => batch.import_batch_id));
+  const coveredWallets = wallets.filter(wallet => coveredBatches.has(wallet.import_batch_id));
+  if (coveredWallets.length === 0) throw new TypeError("FOOD_PILOT_BATCH_COVERAGE_INVALID");
   const coverageMonths = input.months.map((month, index) => [index,
-    String(wallet.coverage_start).slice(0, 7) <= month && month <= String(wallet.coverage_end).slice(0, 7)
+    coveredWallets.some(wallet => String(wallet.coverage_start).slice(0, 7) <= month && month <= String(wallet.coverage_end).slice(0, 7))
       ? "IN_COVERAGE" : "OUT_OF_COVERAGE"] as const);
   const benefitContext = buildGlobalBackgroundBenefitContext({
     canonical, food: background.food,

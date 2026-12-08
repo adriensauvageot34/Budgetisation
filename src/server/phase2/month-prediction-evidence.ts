@@ -12,6 +12,7 @@ import { BENEFIT_PROVIDERS, type BenefitProvider } from "@/domain/phase2/benefit
 import type { CanonicalBenefitWallet, BenefitLedgerEntry } from "./benefit-wallet-funding";
 import { monthInputsSchema } from "./month-scenario";
 import type { MonthSourceCache } from "./month-source-cache";
+import { MONTHLY_FORECAST_FIRST_TARGET, MONTHLY_FORECAST_HISTORY_START } from "./forecast-monthly-history";
 
 /** Purchase identity replaces its bank components; funding never adds a second cost. */
 export function mergePredictionPurchases(bank: readonly EconomicReferenceEntry[], purchases: readonly {
@@ -42,13 +43,22 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   const timezone = options.timezone ?? household?.data?.timezone ?? "Europe/Paris";
   const asOf = options.asOfDate ?? planningDate(timezone);
   const boundary = targetMonth < asOf.slice(0, 7) ? targetMonth : asOf.slice(0, 7);
-  const latest = await snapshotWork("Evidence_LatestDate", () => client.from("operations").select("date_bancaire").lt("date_bancaire", `${boundary}-01`)
-    .order("date_bancaire", { ascending: false }).limit(1).maybeSingle());
-  if (latest.error) throw latest.error;
+  const monthlyBudget = targetMonth >= MONTHLY_FORECAST_FIRST_TARGET;
+  const closed = monthlyBudget ? await snapshotWork("Evidence_ClosedFinancialMonths", () => client.from("analysis_periods").select("month")
+    .eq("household_id", householdId).eq("is_closed", true).eq("finance_status", "complete")
+    .gte("month", `${MONTHLY_FORECAST_HISTORY_START}-01`).lt("month", `${boundary}-01`).order("month")) : null;
+  if (closed?.error) throw closed.error;
+  const closedHistoryMonths = closed?.data?.map(row => row.month.slice(0, 7));
+  const latest = !closedHistoryMonths?.length ? await snapshotWork("Evidence_LatestDate", () => client.from("operations").select("date_bancaire")
+    .lt("date_bancaire", `${boundary}-01`).order("date_bancaire", { ascending: false }).limit(1).maybeSingle()) : null;
+  if (latest?.error) throw latest.error;
   const previous = new Date(`${boundary}-01T12:00:00Z`); previous.setUTCMonth(previous.getUTCMonth() - 1);
-  const endMonth = latest.data?.date_bancaire?.slice(0, 7) ?? (allowEmptyHistory ? previous.toISOString().slice(0, 7) : null);
+  const endMonth = closedHistoryMonths?.at(-1) ?? latest?.data?.date_bancaire?.slice(0, 7)
+    ?? (allowEmptyHistory ? previous.toISOString().slice(0, 7) : null);
   if (!endMonth) throw new TypeError("MONTH_PREDICTION_HISTORY_MISSING");
   const first = new Date(`${endMonth}-01T12:00:00Z`); first.setUTCMonth(first.getUTCMonth() - 11);
+  if (monthlyBudget && endMonth >= MONTHLY_FORECAST_HISTORY_START)
+    first.setTime(Date.parse(`${MONTHLY_FORECAST_HISTORY_START}-01T12:00:00Z`));
   const startDate = first.toISOString().slice(0, 10);
   const end = new Date(`${targetMonth}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1);
   const endExclusive = end.toISOString().slice(0, 10);
@@ -74,12 +84,12 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   // Funding, coverage and balances have their own writers. Only reuse the
   // canonical rows covered by the historical proof.
   const readHistoricalRows = () => Promise.all([
-    page("Evidence_BankOperations", offset => client.from("operations").select("operation_id,date_bancaire,personne_concernee,type_precis,marchand,merchant_id,need_id,montant,flux,recurrence_series_id,reference_contrat,transfert_associe_operation_id,source_system")
+    page("Evidence_BankOperations", offset => client.from("operations").select("operation_id,date_bancaire,personne_concernee,type_precis,marchand,merchant_id,need_id,montant,flux,recurrence_series_id,reference_contrat,transfert_associe_operation_id,source_system,nature_fixe_variable,importance")
       .gte("date_bancaire", startDate).lt("date_bancaire", endExclusive).lte("date_bancaire", asOf).order("operation_id").range(offset, offset + 999)),
     page("Evidence_CanonicalCosts", offset => client.from("financial_economic_cost_canonical").select("operation_id,subcategory_id,canonical_economic_net,canonical_component_key")
       .order("canonical_component_key").range(offset, offset + 999)),
-    page("Evidence_Purchases", offset => client.from("purchase_events").select("purchase_event_id,gross_amount,gross_amount_status,subcategory_id,need_id,merchant_id,semantic_purpose")
-      .eq("household_id", householdId).eq("purchase_visibility", "PURCHASE_AWARE_PILOT").order("purchase_event_id").range(offset, offset + 999)),
+    page("Evidence_Purchases", offset => client.from("purchase_events").select("purchase_event_id,gross_amount,gross_amount_status,subcategory_id,need_id,merchant_id,semantic_purpose,purchase_visibility")
+      .eq("household_id", householdId).order("purchase_event_id").range(offset, offset + 999)),
     page("Evidence_PurchaseMemberships", offset => client.from("purchase_event_memberships").select("purchase_event_id,operation_id,canonical_component_key,membership_kind")
       .eq("household_id", householdId).order("purchase_event_membership_id").range(offset, offset + 999)),
     page("Evidence_PurchaseTiming", offset => client.from("purchase_event_timing_assertions").select("purchase_event_id,timing_authority,timing_precision,economic_date,economic_month,evidence_refs")
@@ -117,10 +127,14 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
     return op && name && Number(cost.canonical_economic_net) >= 0 ? [{ operationId: op.operation_id, date: op.date_bancaire,
       amount: String(cost.canonical_economic_net), subcategory: name, canonicalComponentKey: cost.canonical_component_key,
       person: need?.personne_concernee ?? op.personne_concernee, need: need?.name ?? null, preciseType: op.type_precis,
-      merchant: op.marchand, merchantId: op.merchant_id, funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true }] : [];
+      merchant: op.marchand, merchantId: op.merchant_id, nature: op.nature_fixe_variable, importance: op.importance,
+      funding: { BANK: String(cost.canonical_economic_net) }, fundingComplete: true,
+      bankConfirmedCash: op.source_system === "Banque" ? String(cost.canonical_economic_net) : "0.00" }] : [];
   });
   const limitations = new Set<string>();
+  const walletPurchaseIds = new Set(benefitLedger.filter(row => row.entry_kind === "PURCHASE_DEBIT").map(row => row.purchase_event_id));
   const purchases = events.flatMap(event => {
+    if (event.purchase_visibility !== "PURCHASE_AWARE_PILOT" && !walletPurchaseIds.has(event.purchase_event_id)) return [];
     const timing = resolvePurchaseEventTiming(timings.filter(t => t.purchase_event_id === event.purchase_event_id).map(t => ({
       authority: t.timing_authority, precision: t.timing_precision, economicDate: t.economic_date,
       economicMonth: t.economic_month, evidenceRefs: t.evidence_refs,
@@ -136,11 +150,13 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
     const op = ids.map(id => operationById.get(id)).find(Boolean), need = needById.get(event.need_id ?? op?.need_id);
     const distribution: Partial<Record<"BANK" | "SWILE" | "EDENRED", string>> = {};
     let fundingComplete = funds.length > 0;
+    let bankConfirmedCash = new Big(0);
     for (const fund of funds) {
       const source = fund.funding_kind === "BANK_CARD" ? "BANK" : walletById.get(fund.benefit_wallet_id)?.provider;
       if (!["BANK", "SWILE", "EDENRED"].includes(source) || fund.amount_status !== "KNOWN") { fundingComplete = false; continue; }
       const key = source as keyof typeof distribution;
       distribution[key] = new Big(distribution[key] ?? 0).plus(fund.amount).toFixed(2);
+      if (key === "BANK" && operationById.get(fund.bank_operation_id)?.source_system === "Banque") bankConfirmedCash = bankConfirmedCash.plus(fund.amount);
     }
     fundingComplete = fundingComplete && event.gross_amount_status === "KNOWN" && Object.values(distribution).reduce((n, amount) => n.plus(amount!), new Big(0)).eq(event.gross_amount);
     if (event.gross_amount_status === "PARTIAL") limitations.add("PURCHASE_AMOUNT_LOWER_BOUND");
@@ -150,7 +166,8 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
       person: need?.personne_concernee ?? op?.personne_concernee ?? null, need: need?.name ?? null,
       preciseType: event.semantic_purpose === "WORK_LUNCH" ? "Repas du midi au travail" : op?.type_precis ?? null,
       merchant: op?.marchand ?? null, merchantId: event.merchant_id ?? op?.merchant_id ?? null,
-      funding: distribution, fundingComplete,
+      nature: op?.nature_fixe_variable ?? null, importance: op?.importance ?? null,
+      funding: distribution, fundingComplete, bankConfirmedCash: bankConfirmedCash.toFixed(2),
       bankPaymentObserved: fundingComplete && funds.filter(f => f.funding_kind === "BANK_CARD").every(f => f.amount_status === "KNOWN" && operationById.has(f.bank_operation_id)) } satisfies EconomicReferenceEntry }];
   });
   const rows = mergePredictionPurchases(bank, purchases);
@@ -200,6 +217,7 @@ export async function readMonthPredictionEvidence(client: SupabaseClient, househ
   ]));
   const latestObservedBookingDate = operations.map(o => o.date_bancaire).sort().at(-1) ?? null;
   return { benefitWalletEvidence: { wallets: canonicalWallets, ledger, openingObservations }, timezone, asOfDate: asOf, manualBankBalanceObservation, history: { startMonth: startDate.slice(0, 7), endMonth,
+    ...(closedHistoryMonths ? { closedMonths: closedHistoryMonths } : {}),
     economicEntries: rows.filter(r => r.date.slice(0, 7) <= endMonth),
     incompleteMobilityLegs: legs.filter(l => l.estimated_fuel_cost === null && l.travel_date.slice(0, 7) <= endMonth).map(l => ({ id: l.mobility_leg_id, date: l.travel_date, origin: l.origin_source_label, destination: l.destination_source_label })), mobilityLegs: mobility.filter(l => l.date.slice(0, 7) <= endMonth) },
     currentEconomicEntries: rows.filter(r => r.date.startsWith(targetMonth)), currentMobilityLegs: mobility.filter(l => l.date.startsWith(targetMonth)),

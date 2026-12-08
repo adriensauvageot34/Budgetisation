@@ -9,7 +9,7 @@ export function JulyEditorNavigation({ busy, leave }: { busy: boolean; leave: (n
   const router = useRouter();
   return <nav className={styles.reconstructionModes} aria-label="Mode de juillet">
     <button type="button" disabled={busy} onClick={() => leave(() => router.push(composerCalendarHref(JULY_COMPOSER_MONTH)))}>Calendrier</button>
-    <button type="button" disabled={busy} onClick={() => leave(() => router.push(JULY_COMPOSER_HREF))}>Au 15 juillet</button>
+    <button type="button" disabled={busy} onClick={() => leave(() => router.push(JULY_COMPOSER_HREF))}>Cartes</button>
     <span className={styles.reconstructionLink} aria-current="page">Édition</span>
   </nav>;
 }

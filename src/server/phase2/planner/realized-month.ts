@@ -12,6 +12,7 @@ import { canonicalString, optionalCanonicalString, type CanonicalRecord } from "
 import { CanonicalRepository } from "@/server/canonical/repository";
 import { buildOperationRow, groupFactsByOperation, loadOperationReferenceLabels } from "@/server/query/sources/operations";
 import { operationFromCanonicalRow } from "@/server/query/sources/shared";
+import { guestPortraitSources } from "@/server/persona-portraits";
 import { commerceBadgeImages } from "@/ui/media/commerce-illustrations";
 import { matchJulyCarTrips, readJulyCarLegs } from "./july-car-trips";
 import { cashActivityPlace, distinctRealizedPlaces, merchantPlaceAlias, probableMerchantPlace, realizedPlace, realizedPlaceKey, type RealizedPlace } from "./realized-places";
@@ -19,7 +20,7 @@ import { realizedWorkDays, realizedWorkPeople, householdCouplePortrait, workDayI
 import { julyEventParticipant, julyPaymentParticipant, type JulyParticipant } from "./july-realized-decisions";
 import { buildHistoricalRealizedContext } from "./historical-realized-context";
 import { groceryDetour, groceryShopper, historicalMealPerson, historicalPaymentParticipant, historicalProjectTags, isUberRide } from "./historical-realized-patterns";
-import { applyRealizedReview, parseRealizedReview, type ReviewReference } from "./realized-review";
+import { applyRealizedReview, parseRealizedReview, realizedEventAttendees, type ReviewReference } from "./realized-review";
 import type { MonthSourceCache } from "../month-source-cache";
 
 type Art = Readonly<{ assetKey?: string; templateKey?: string; iconKey: string; src?: string }>;
@@ -86,6 +87,7 @@ export type CardGroup = {
   observedTravel?: readonly string[];
   mobilityNote?: string;
   participant?: JulyParticipant;
+  attendees?: readonly string[];
   keepPaymentsTogether?: boolean;
   reviewNotes?: readonly string[];
   reviewReferences?: readonly ReviewReference[];
@@ -113,6 +115,7 @@ export type RealizedBoard = Readonly<{
   groups: readonly RealizedCardGroup[];
   participantPortraits: Readonly<Record<string, string>>;
   julyPortraits: Readonly<Partial<Record<JulyParticipant, string>>>;
+  guestPortraits?: Readonly<Record<string, string>>;
 }>;
 export type RealizedCalendarSource = Readonly<{
   month: YearMonth;
@@ -344,7 +347,7 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
   const july = month === JULY_COMPOSER_MONTH;
   const historical = isArchivedRealizedMonth(month);
   const imported = isImportedRealizedMonth(month);
-  const reviewRead = (july || historical) && bootstrap.household
+  const reviewRead = (july || historical || imported) && bootstrap.household
     ? repository.loadRealizedReview(bootstrap.household.householdId, month).then(parseRealizedReview)
     : Promise.resolve(undefined);
   const people = july || historical || imported ? realizedWorkPeople(bootstrap.household, bootstrap.persons, includeCardDetails) : { profiles: [], portraits: {} };
@@ -357,7 +360,7 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
   const referenceRead = Promise.all([operationRead, factRead]).then(([rows, facts]) =>
     loadOperationReferenceLabels(repository, rows, facts, { includePlaceLabels: false }));
   const causalLinkRead = eventIds.then(ids => repository.loadActivityCausalFinancialLinkRows(ids)).then(parseActivityCausalFinancialLinks);
-  const linkedOperationsRead = imported && includeCardDetails ? Promise.all([operationRead, causalLinkRead]).then(([rows, links]) => {
+  const linkedOperationsRead = imported ? Promise.all([operationRead, causalLinkRead]).then(([rows, links]) => {
     const idsInMonth = new Set<string>(rows.map(row => row.operationId));
     const ids = [...new Set(links.flatMap(({ canonicalComponentKey }) => canonicalComponentKey.startsWith("operation:")
       ? [canonicalComponentKey.slice("operation:".length)] : []))].filter(id => !idsInMonth.has(id));
@@ -498,9 +501,12 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
     return card;
   }
   // Create parent cards first so every child and financial link has a single owner.
-  const orderedEvents = sessions ? [...observedEvents].sort((a, b) =>
-    Number(sessions.rootId(a.event.lifeEventId) !== a.event.lifeEventId)
-    - Number(sessions.rootId(b.event.lifeEventId) !== b.event.lifeEventId)) : observedEvents;
+  const importedRoots = new Map<string, string>(observedEvents.map(({ event }) =>
+    [event.lifeEventId, event.parentLifeEventId ?? event.lifeEventId]));
+  const parentOf = (event: ActivityOccurrenceFact): string | undefined =>
+    sessions?.rootId(event.lifeEventId) ?? (imported ? importedRoots.get(event.lifeEventId) : undefined);
+  const orderedEvents = sessions || imported ? [...observedEvents].sort((a, b) =>
+    Number(parentOf(a.event) !== a.event.lifeEventId) - Number(parentOf(b.event) !== b.event.lifeEventId)) : observedEvents;
   const nightReturns = new Map<string, Set<CardGroup>>();
   const homeClock = new Intl.DateTimeFormat("fr-CA", { timeZone: bootstrap.household?.timezone ?? "Europe/Paris",
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -527,7 +533,7 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
       }
       continue;
     }
-    const root = sessions?.rootId(event.lifeEventId);
+    const root = parentOf(event);
     const parentCard = root && root !== event.lifeEventId ? eventCards.get(root) : undefined;
     if (parentCard) {
       (parentCard.occurrences ??= []).push({ id: event.lifeEventId, label: title, date: event.startDate,
@@ -542,10 +548,16 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
       ...(visual.recurring ? { occurrences: [] } : { date: event.startDate, endDate: event.endDate, eventStatus: event.validationStatus }),
       ...(carTrip ? { carTrip } : {}),
     };
-    if (imported && !visual.recurring && event.participantIds.length === 1) {
-      card.participant = people.profiles.find(person => person.ref.personId === event.participantIds[0])?.name;
+    if (imported && !visual.recurring) {
+      card.participant = event.participantIds.length === 1
+        ? people.profiles.find(person => person.ref.personId === event.participantIds[0])?.name
+        : event.participantIds.length === 2 ? "Couple" : undefined;
       card.keepPaymentsTogether = true;
     }
+    const eventNote = optionalCanonicalString(eventById.get(event.lifeEventId) ?? {}, ["note"]);
+    const confirmationPrefix = "Confirmation utilisateur · ";
+    const confirmation = eventNote?.split("\n").find(note => note.startsWith(confirmationPrefix))?.slice(confirmationPrefix.length);
+    if (includeCardDetails && confirmation) card.reviewNotes = [...(card.reviewNotes ?? []), confirmation];
     const observedRoutes = travelByEvent.get(event.lifeEventId);
     if (observedRoutes?.length) card.observedTravel = observedRoutes;
     if (july && !visual.recurring) {
@@ -901,7 +913,7 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
       }];
     }
   }
-  if (review) {
+  if (review && (review.cards.length || Object.keys(review.participants).length || Object.keys(review.purchaseActors ?? {}).length)) {
     const byEvent = new Map(observedEvents.map(observed => [String(observed.event.lifeEventId), observed]));
     const byLeg = new Map(carLegs.map(leg => [leg.legId, leg]));
     const references = new Map(payments.map(payment => [payment.id, payment]));
@@ -926,6 +938,29 @@ async function readRealizedMonthData(bootstrap: RealizedBootstrap, month: YearMo
         return legs.length ? historicalCarTrip(legs, placeById, leg => participant ?? tripParticipant(leg), manon ? "Manon" : undefined, true) : undefined;
       },
     });
+  }
+  const rosters = realizedEventAttendees(review);
+  const reviewedCardsByEvent = new Map((review?.cards ?? []).flatMap(spec => spec.eventId ? [[spec.eventId, spec.id] as const] : []));
+  const uncataloguedIds = rosters.flatMap(([id]) => !eventById.has(id) ? [id] : []);
+  const attendedEvents = uncataloguedIds.length ? await repository.loadLifeEventRecords(uncataloguedIds) : [];
+  for (const event of attendedEvents) eventById.set(String(event.life_event_id), event);
+  for (const [eventId, attendees] of rosters) {
+    const id = `event-${eventId}`;
+    const card = cards.get(reviewedCardsByEvent.get(eventId) ?? id) ?? cards.get(id);
+    if (card) {
+      card.attendees = attendees;
+      card.keepPaymentsTogether = true;
+      continue;
+    }
+    const event = eventById.get(eventId);
+    if (!event) continue;
+    const date = optionalCanonicalString(event, ["start_date"]);
+    const endDate = optionalCanonicalString(event, ["end_date"]) ?? date;
+    const label = optionalCanonicalString(event, ["title"]);
+    if (!label || !date || !endDate || date >= range.endExclusive || endDate < range.start) continue;
+    const places = eventCards.get(eventId)?.occurrences?.find(item => item.id === eventId)?.places;
+    cards.set(id, { id, section: "events", label, art: activity, date, endDate, places, payments: [], attendees, keepPaymentsTogether: true,
+      eventStatus: optionalCanonicalString(event, ["validation_status"]) });
   }
   const visibleCards = [...cards.values()].flatMap(card => {
     const work = workCards.get(card.id);
@@ -966,6 +1001,7 @@ export async function readRealizedMonth(bootstrap: RealizedBootstrap, month: Yea
   const couple = month === JULY_COMPOSER_MONTH || historical || isImportedRealizedMonth(month)
     ? householdCouplePortrait(bootstrap.household) : undefined;
   if (couple) julyPortraits.Couple = couple;
+  const guestPortraits = guestPortraitSources(visibleCards.flatMap(({ card }) => card.attendees ?? []), bootstrap.household?.householdId);
   const totals = Object.fromEntries((["expense", "income", "refund", "transfer", "other"] as const).map(flow => {
     const items = payments.filter(payment => payment.flow === flow);
     return [flow, { amount: realizedBankSum(items), count: items.length }];
@@ -1008,5 +1044,6 @@ export async function readRealizedMonth(bootstrap: RealizedBootstrap, month: Yea
     groups: realizedGroups(categoryCards ?? realizedCards),
     participantPortraits: people.portraits,
     julyPortraits,
+    guestPortraits,
   };
 }

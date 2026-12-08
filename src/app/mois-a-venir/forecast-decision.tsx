@@ -161,11 +161,13 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
   </details>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, resourceNames, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, lastBankBalance, resourceNames, resourcesEditable, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
   simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
+  resourcesEditable?: boolean;
   bankMovement?: { net: string; adjustment: string };
+  lastBankBalance?: { amount: string; asOfDate: string } | null;
   goal?: MonthGoalReading; goalEditor?: ReactNode; goalEditable?: boolean;
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
@@ -194,23 +196,28 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
     : "Vérifie l’effet du montant sur le mois.";
   if (compact) {
     const underway = cutoff.startsWith(month);
+    const reference = underway && displayedCash.opening === null ? lastBankBalance : null;
     return <div className={styles.snapshot} data-forecast-diagnosis data-trial-active={!!result || undefined} aria-busy={trial?.busy}>
       {bankMovement ? <ForecastHeaderPopover label="Variation du compte" value={signedEuros.format(Number(bankMovement.net))}>
         <p>Écart entre le 1er et le 31 juillet, d’après les opérations importées.</p>
         <p>Rapprochement avec le budget après épargne · {signedEuros.format(Number(bankMovement.adjustment))}.</p>
         <ForecastJump row="bank-transfers">Voir les virements</ForecastJump>
         <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
-      </ForecastHeaderPopover> : <ForecastHeaderPopover label={underway ? "Compte · " + labelDate(cutoff) : "Compte en début de mois"}
-        value={underway && displayedCash.opening !== null ? euros.format(Number(displayedCash.opening)) : underway ? "Solde inconnu" : "À confirmer"}>
+      </ForecastHeaderPopover> : <ForecastHeaderPopover label={reference ? "Dernier solde · " + labelDate(reference.asOfDate) : underway ? "Compte · " + labelDate(cutoff) : "Compte en début de mois"}
+        value={reference ? euros.format(Number(reference.amount)) : underway && displayedCash.opening !== null ? euros.format(Number(displayedCash.opening)) : underway ? "Solde inconnu" : "À confirmer"}>
+        {reference && <p>Solde constaté sur les comptes courants au {labelDate(reference.asOfDate)}. Depuis cette date, les mouvements bancaires restent à importer.</p>}
         <CashReadout path={displayedCash} month={month} cutoff={cutoff} end={displayedBankEnd} />
       </ForecastHeaderPopover>}
       {overview}
       <ForecastHeaderPopover label={bankMovement ? "Budget après épargne" : (result ? "Essai au " : simulation ? "Fin simulée · " : "Fin de mois · ") + labelDate(last)}
         value={bankMovement && value !== null ? signedEuros.format(Number(value)) : balanceText(value)} outcome risk={shortfall}
-        caption={goal?.target != null ? "Objectif " + euros.format(Number(goal.target)) : goalEditable ? "Fixer un objectif" : undefined}>
+        caption={resourceNames.length && value !== null ? "Ressources partielles" : goal?.target != null
+          ? "Objectif " + euros.format(Number(goal.target)) : goalEditable ? "Fixer un objectif" : undefined}>
         {bankMovement && <p>Recettes de juillet moins dépenses réelles et épargne affectée. Le solde bancaire dépend aussi du montant déjà présent sur le compte.</p>}
         {value !== null && displayedRange && <OutcomeRange value={value} range={displayedRange} />}
-        {value === null && <p>{resourceNames.length ? resourceNames.join(" et ") + " à renseigner" : "Ressources ou montants à préciser"}</p>}
+        {resourceNames.length > 0 && <p>{value !== null && "Calcul avec les ressources chiffrées. "}À renseigner pour le mois · {resourceNames.join(" et ")}.</p>}
+        {value === null && resourceNames.length === 0 && <p>Ressources ou montants à préciser.</p>}
+        {resourceNames.length > 0 && <ForecastJump row="resources">{resourcesEditable ? "Compléter les ressources du mois" : "Voir les ressources du mois"}</ForecastJump>}
         {goal?.target != null && <MonthGoalBadge goal={result?.goals?.end?.target === goal.target ? result.goals.end : goal} />}
         {result && <><p>Avant l’essai · <b>{balanceText(result.before)}</b></p>
           {result.next && <p>{money(result.next.moved)} déplacés en {monthFormat.format(new Date(result.next.month + "-01T12:00:00Z"))}</p>}

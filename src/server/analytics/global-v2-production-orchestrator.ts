@@ -96,10 +96,8 @@ export async function resolveGlobalV2ProductionOwnerOutputs(
   const { context } = repository;
   const eligiblePeriods = context.periods.filter((period) =>
     period.isClosed
-    && period.month <= context.asOf.slice(0, 10)
-    && period.financeStatus !== "unknown"
-    && period.lifeStatus !== "unknown"
-    && period.calendarStatus !== "unknown")
+    && period.month.slice(0, 7) < context.asOf.slice(0, 7)
+    && period.financeStatus === "complete")
     .sort((left, right) => left.month.localeCompare(right.month));
   const latest = eligiblePeriods.at(-1);
   if (latest === undefined) throw new TypeError("GLOBAL_CERTIFIED_THROUGH_MISSING");

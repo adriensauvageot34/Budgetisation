@@ -4,6 +4,7 @@ import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import type { EconomicReferenceEntry } from "./month-reference";
 import type { ObservationRef } from "./forecast-opportunities";
+import { forecastHistorySlot } from "./forecast-monthly-history";
 
 export type BankObservation = Readonly<{ id: string; date: string; amount: string; direction: "IN" | "OUT" | "TRANSFER";
   sourceSystem?: string | null;
@@ -31,14 +32,23 @@ export function economicObservations(rows: readonly EconomicReferenceEntry[]): E
 export type PlannedObservationMatch = Readonly<{ plannedExpenseId: string; observedRef: ObservationRef;
   plannedEconomic: string; observedEconomic: string; variance: string; declared: boolean; level: "USER_CONFIRMED" | "EXACT_UNIQUE";
   bankObserved: boolean; unbookedBankAmount: string | null }>;
-export function plannedObservationCategory(expense: Pick<PlannedExpenseScenarioEntry, "costItems">): string | null {
-  const roots = new Set(expense.costItems.map(item => item.baselineKey ?? (["restaurant", "fast_food"].includes(item.modulePath?.at(-1) ?? "") ? "household-restaurants" : null)));
+export function plannedObservationCategory(expense: Pick<PlannedExpenseScenarioEntry, "costItems"> & Partial<Pick<PlannedExpenseScenarioEntry, "targetMonth" | "context">>): string | null {
+  const roots = new Set(expense.costItems.map(item => item.baselineKey
+    ?? (["restaurant", "fast_food"].includes(item.modulePath?.at(-1) ?? "") ? "household-restaurants" : forecastHistorySlot(item, expense.context))));
   return roots.size === 1 ? [...roots][0]! : null;
 }
-export function coherentPlannedObservation(expense: Pick<PlannedExpenseScenarioEntry, "costItems" | "context">, row: EconomicReferenceEntry,
+export function coherentPlannedObservation(expense: Pick<PlannedExpenseScenarioEntry, "costItems" | "context" | "plannedDate">, row: EconomicReferenceEntry,
   matchesCategory: (key: string, row: EconomicReferenceEntry) => boolean, personNames: Readonly<Record<string, string>>) {
   const key = plannedObservationCategory(expense);
   const refs = [...(expense.context?.participantPersonIds ?? []), ...(expense.context?.participantRefs ?? []).flatMap(r => r.kind === "HOUSEHOLD_PERSON" ? [r.personId] : [])];
+  if (row.amountStatus !== "PARTIAL" && (expense.context?.repair || expense.context?.savingsFunding)
+    && expense.plannedDate && Math.abs(Date.parse(row.date) - Date.parse(expense.plannedDate)) <= 7 * 86400000
+    && expense.costItems.reduce((sum, item) => sum.plus(plannedLineGross(item)), new Big(0)).eq(row.amount)) {
+    if (expense.context.repair) return /r[ée]paration|entretien|garage|pi[èe]ce/iu.test(row.subcategory);
+    // A linked purchase lacks a universal bank category. Suggest exact amounts in a narrow window;
+    // the automatic matcher still requires a separate merchant and funding match.
+    return true;
+  }
   return row.amountStatus !== "PARTIAL" && key !== null && matchesCategory(key, row)
     && (row.person === null || refs.some(id => personNames[id] === row.person));
 }

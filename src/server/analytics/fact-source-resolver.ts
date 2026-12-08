@@ -299,11 +299,10 @@ export class FactSourceResolver {
       .filter(({ month, financeStatus, isClosed }) =>
         financeStatus === "complete" && isClosed && month.slice(0, 7) <= targetMonth)
       .map(({ month }) => month.slice(0, 7) as YearMonth)
-      .sort()
-      .slice(-12);
+      .sort();
     const firstMonth = referenceMonths[0];
     const lastMonth = referenceMonths.at(-1);
-    if (referenceMonths.length !== 12 || firstMonth === undefined || lastMonth === undefined) return unknown();
+    if (referenceMonths.length < 12 || firstMonth === undefined || lastMonth === undefined) return unknown();
 
     const bundle = await this.repository.loadMinimalPlanningBundle({
       start: parseLocalDate(`${firstMonth}-01`),

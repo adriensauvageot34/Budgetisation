@@ -5,16 +5,17 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 const maxDensity = 4;
 type Density = 0 | 1 | 2 | 3 | 4;
 
-export function DensityAtom({ name, priority, minimum = 0, className, motionClassName, children }: {
+export function DensityAtom({ name, priority, minimum = 0, pairable, className, motionClassName, children }: {
   readonly name: string;
   readonly priority: number;
   readonly minimum?: Density;
+  readonly pairable?: boolean;
   readonly className: string;
   readonly motionClassName: string;
   readonly children: ReactNode;
 }) {
   return <div className={className} data-balance-atom={name} data-priority={priority}
-    data-minimum={minimum} data-density={Math.max(2, minimum)}>
+    data-minimum={minimum} data-density={Math.max(2, minimum)} data-adaptive-pairable={pairable || undefined}>
     <div className={motionClassName}>{children}</div>
   </div>;
 }
@@ -36,7 +37,8 @@ function setDensity(atom: Atom, density: number) {
  * Sections keep their DOM order and intrinsic heights. A whole column shares one
  * height budget, so every pixel released by one section is offered to its neighbours.
  */
-export function useAdaptiveColumn(revision: number, detailSelector: string, motionType: string, mediaQuery?: string) {
+export function useAdaptiveColumn(revision: number, detailSelector: string, motionType: string, mediaQuery?: string,
+  detailOverflow: "scroll" | "pages" = "scroll") {
   const column = useRef<HTMLDivElement>(null);
   const fitLayout = useRef<(animate: boolean) => void>(null);
 
@@ -66,6 +68,18 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       if (frame === 0) frame = requestAnimationFrame(() => fit(true));
     }
 
+    function resetDetail() {
+      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow], [data-detail-pages], [data-detail-layout]")) {
+        if (viewport.hasAttribute("data-detail-overflow") || viewport.hasAttribute("data-detail-pages")) {
+          viewport.style.removeProperty("--balanced-detail-height");
+          viewport.removeAttribute("tabindex");
+        }
+        delete viewport.dataset.detailOverflow;
+        delete viewport.dataset.detailPages;
+        delete viewport.dataset.detailLayout;
+      }
+    }
+
     function fit(animate: boolean) {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(verificationFrame);
@@ -74,10 +88,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         for (const animation of animations.values()) animation.cancel();
         animations.clear();
         lastTops.clear();
-        for (const viewport of root.querySelectorAll("[data-detail-overflow]")) {
-          viewport.removeAttribute("data-detail-overflow");
-          viewport.removeAttribute("tabindex");
-        }
+        resetDetail();
         lastWidth = root.clientWidth;
         lastHeight = root.clientHeight;
         return;
@@ -94,17 +105,21 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       }
       animations.clear();
 
-      for (const viewport of root.querySelectorAll<HTMLElement>("[data-detail-overflow]")) {
-        delete viewport.dataset.detailOverflow;
-        viewport.removeAttribute("tabindex");
-      }
+      resetDetail();
       const list = root.querySelector<HTMLElement>("[data-adaptive-list]");
       list?.style.removeProperty("max-block-size");
       const detail = root.querySelector<HTMLElement>(":scope > [data-adaptive-active]")?.querySelector<HTMLElement>(detailSelector);
+      const rowList = root.querySelector<HTMLElement>("[data-adaptive-row-list]");
+      if (rowList) {
+        delete rowList.dataset.rowLayout;
+        for (const row of rowList.querySelectorAll<HTMLElement>(":scope > [data-paired]")) delete row.dataset.paired;
+      }
 
       const atoms = flows.flatMap(flow => {
         const focusBonus = flow.parentElement?.hasAttribute("data-adaptive-active") ? 30 : 0;
-        return Array.from(flow.querySelectorAll<HTMLElement>(":scope > [data-balance-atom]"), (element): Atom => ({
+        return Array.from(flow.querySelectorAll<HTMLElement>(
+          ":scope > [data-balance-atom], :scope > [data-adaptive-row-list] > [data-balance-atom]",
+        ), (element): Atom => ({
           element,
           priority: Number(element.dataset.priority) + focusBonus,
           minimum: Number(element.dataset.minimum),
@@ -124,6 +139,33 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       const distributeSpareHeight = root.hasAttribute("data-adaptive-fill");
       if (distributeSpareHeight) root.style.setProperty("--adaptive-spare-growth", "0");
       for (const atom of atoms) setDensity(atom, atom.minimum);
+
+      function fitRows() {
+        if (!rowList || usedHeight() <= limit + .5) return;
+        rowList.dataset.rowLayout ??= "compact";
+        const rows = Array.from(rowList.children).filter((row): row is HTMLElement =>
+          row instanceof HTMLElement && row.dataset.density !== "0");
+        // Pair adjacent closed rows while keeping section headings and expanded content full width.
+        for (let index = 0; index + 1 < rows.length && usedHeight() > limit + .5; index++) {
+          const first = rows[index]!, second = rows[index + 1]!;
+          if (!first.dataset.adaptivePairable || !second.dataset.adaptivePairable || first.hasAttribute("data-paired")
+            || second.hasAttribute("data-paired") || first.querySelector("details[open]") || second.querySelector("details[open]")) continue;
+          const previousHeight = usedHeight();
+          first.dataset.paired = "";
+          second.dataset.paired = "";
+          if (usedHeight() >= previousHeight) {
+            delete first.dataset.paired;
+            delete second.dataset.paired;
+          }
+        }
+      }
+
+      fitRows();
+      const adaptiveDetail = detail?.querySelector("[data-adaptive-detail-layout]");
+      if (adaptiveDetail && !adaptiveDetail.closest("[hidden]") && detail && usedHeight() > limit + 1.25) {
+        detail.dataset.detailLayout = "compact";
+        if (usedHeight() > limit + 1.25) detail.dataset.detailLayout = "rail";
+      }
       const upgrades = atoms.flatMap(atom => Array.from({ length: maxDensity - atom.minimum }, (_, index) => {
         const level = atom.minimum + index + 1;
         // Showing an additional piece of information ranks ahead of enlarging
@@ -146,7 +188,8 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
         if (!detail || height <= limit + 1.25) return;
         const space = Math.max(48, Math.ceil(detail.getBoundingClientRect().height - (height - limit)));
         detail.style.setProperty("--balanced-detail-height", `${space}px`);
-        detail.dataset.detailOverflow = "";
+        if (detailOverflow === "pages") detail.dataset.detailPages = "";
+        else detail.dataset.detailOverflow = "";
         detail.tabIndex = 0;
       }
       limitDetail(usedHeight());
@@ -182,6 +225,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
           offerUpgrades(height);
         }
         fitList();
+        fitRows();
         limitDetail(usedHeight());
         if (distributeSpareHeight) root.style.removeProperty("--adaptive-spare-growth");
         if (!afterPaint) verificationFrame = requestAnimationFrame(() => verifyLayout(true));
@@ -218,6 +262,7 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
     resize.observe(root);
     mutation.observe(root, { childList: true, subtree: true, characterData: true });
     root.addEventListener("load", schedule, true);
+    root.addEventListener("toggle", schedule, true);
     media?.addEventListener("change", schedule);
     document.fonts.addEventListener("loadingdone", schedule);
     fitLayout.current = fit;
@@ -228,11 +273,12 @@ export function useAdaptiveColumn(revision: number, detailSelector: string, moti
       resize.disconnect();
       mutation.disconnect();
       root.removeEventListener("load", schedule, true);
+      root.removeEventListener("toggle", schedule, true);
       media?.removeEventListener("change", schedule);
       document.fonts.removeEventListener("loadingdone", schedule);
       for (const animation of animations.values()) animation.cancel();
     };
-  }, [detailSelector, motionType, mediaQuery]);
+  }, [detailSelector, motionType, mediaQuery, detailOverflow]);
 
   useLayoutEffect(() => { fitLayout.current?.(false); }, [revision]);
   return column;

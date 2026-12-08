@@ -22,7 +22,7 @@ export function readJulyRealizedBoard(context: RealizedBootstrap, cache: MonthSo
   const household = context.household;
   if (!household) throw new TypeError("COMPOSER_JULY_HOUSEHOLD_MISSING");
   const canonical = createCanonicalReadClient();
-  return cache.read("realized-july-board:v2", () => readRealizedMonth(context, parseYearMonth(JULY_COMPOSER_MONTH)), async () => {
+  return cache.read("realized-july-board:v3", () => readRealizedMonth(context, parseYearMonth(JULY_COMPOSER_MONTH)), async () => {
     const { data, error } = await canonical.rpc("composer_july_projection_revision_v1", { p_household: household.householdId });
     return !error && typeof data === "string" && /^[a-f0-9]{64}$/u.test(data) ? data : null;
   });

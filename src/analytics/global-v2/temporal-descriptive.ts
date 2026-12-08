@@ -83,10 +83,11 @@ const monthIndex = temporalMonthIndex;
 export function buildGlobalTemporalDescriptive(input: {
   readonly certifiedThroughMonth: YearMonth;
   readonly points: readonly GlobalTemporalPoint[];
+  readonly descriptiveMonthCount?: number;
 }) {
   const boundary = parseYearMonth(input.certifiedThroughMonth);
   const ordered = normalizeGlobalTemporalPoints(input);
-  const selected = ordered.filter((p) => p.eligible && p.complete && p.status === "KNOWN").slice(-12);
+  const selected = ordered.filter((p) => p.eligible && p.complete && p.status === "KNOWN").slice(-(input.descriptiveMonthCount ?? 12));
   const values = selected.map((p) => p.value!);
   const support = {
     includedMonths: selected.map((p) => p.month),

@@ -1,6 +1,6 @@
 import "server-only";
 import Big from "big.js";
-import { effectiveSavingsAllocations, savingsGoalProgress, type SavingsGoal } from "@/domain/phase2/savings-goals";
+import { effectiveSavingsAllocations, recurringTravelContribution, savingsGoalProgress, type SavingsGoal } from "@/domain/phase2/savings-goals";
 import { savingsDeadlineGap, savingsFundingDate } from "@/domain/phase2/savings-schedule";
 import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned-money";
 import type { PlannedExpense } from "./planned-expenses";
@@ -8,10 +8,12 @@ import type { PlannedExpense } from "./planned-expenses";
 export function projectForecastSavings(goal: SavingsGoal, month: string) {
   const progress = savingsGoalProgress(goal);
   const eligible = !goal.abandoned && !goal.purchasedComplete;
-  const reservations = effectiveSavingsAllocations(goal).filter(row => row.month === month && row.status === "planned" && !row.accounted);
+  const allocations = effectiveSavingsAllocations(goal);
+  const reservations = allocations.filter(row => row.month === month && row.status === "planned" && !row.accounted);
   return { id: goal.goalId, label: goal.label, revision: goal.revision, eligible,
     fundingDate: savingsFundingDate(goal), saved: progress.saved, remaining: progress.remaining,
-    gap: savingsDeadlineGap(goal), reservations, reserved: reservations.reduce((sum, row) => sum + row.cents, 0) };
+    gap: savingsDeadlineGap(goal), reservations, reserved: reservations.reduce((sum, row) => sum + row.cents, 0),
+    recurring: recurringTravelContribution(goal, month, allocations) };
 }
 export type ForecastSavingsProject = ReturnType<typeof projectForecastSavings>;
 

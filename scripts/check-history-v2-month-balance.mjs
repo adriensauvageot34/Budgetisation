@@ -761,4 +761,336 @@ check(() => {
   assert.equal(unknownDetail.causalExpenses.data.status, "UNKNOWN");
   assert.equal(unknownDetail.associatedExpenses.visibility, "HIDDEN");
 });
+const { require: requirePhase2 } = await import("./lib/phase2-ts-loader.mjs");
+const { realizedBudgetReading } = requirePhase2("@/features/history-v2/realized-budget-reading");
+const { projectBankMonthReading, projectDailyBalanceClosings, projectHistoricalBankMonths } = requirePhase2("@/server/phase2/bank-statements");
+check(() => {
+  const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
+  const visible = data => ({ visibility: "VISIBLE", data });
+  const known = value => ({ status: "KNOWN", value });
+  const models = engine.buildSpendingAxes({ actual: money(180), components: [
+    { componentKey: "rent", amount: money(80), necessity: "CONSTRAINED", behavior: "FIXED", nonNegative: true },
+    { componentKey: "membership", amount: money(20), necessity: "OPTIONAL", behavior: "FIXED", nonNegative: true },
+    { componentKey: "fuel", amount: money(10), necessity: "CONSTRAINED", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "groceries", amount: money(40), necessity: "INDISPENSABLE", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "outing", amount: money(25), necessity: "OPTIONAL", behavior: "VARIABLE", nonNegative: true },
+    { componentKey: "unknown", amount: money(5), nonNegative: true },
+  ] });
+  const summary = { publicationMeta: meta, actualValue: visible(known(money(180))) };
+  const credit = (cents, kind = "income") => ({ id: kind, label: kind, date: "2026-02-02", cents, kind });
+  const bankFlows = { credits: 25000, debits: 18000, creditDetails: [credit(25000)] };
+  const spending = { publicationMeta: meta, behavior: visible(models.behavior), matrix: visible(models.matrix) };
+  const rows = reading => reading.rows.map(({ key, amount, rest }) => [key, amount.value, rest?.value]);
+  const credits = realizedBudgetReading(summary, spending, bankFlows);
+  assert.equal(credits.basis, "income");
+  assert.deepEqual(rows(credits), [
+    ["income", "250", "250"], ["fixed", "-100", "150"], ["constrained", "-10", "140"], ["essential", "-40", "100"],
+    ["optional", "-25", "75"], ["other", "-5", "70"], ["total", "180", "70"],
+  ]);
+  const bank = { credits: 22000, debits: 19025, creditDetails: [credit(17000, "salary"), credit(5000, "refund")],
+    balance: { opening: 10000, closing: 12975, source: "statement" } };
+  const account = realizedBudgetReading(summary, spending, bank);
+  assert.equal(account.basis, "income");
+  assert.deepEqual(rows(account), [
+    ["salary", "170", "170"], ["fixed", "-100", "70"], ["constrained", "-10", "60"],
+    ["essential", "-40", "20"], ["optional", "-25", "-5"], ["other", "-5", "-10"], ["total", "180", "-10"],
+    ["bridge", "-10.25", undefined], ["closing", "129.75", "129.75"],
+  ]);
+  assert.deepEqual(account.otherCredits.map(group => [group.key, group.amount]), [["refund", "50"]]);
+  const saved = (cents, accounted = false) => ({ cents, accounted });
+  const withSavings = (allocations, livretNet) => realizedBudgetReading(summary, spending, bank, undefined, { allocations, livretNet });
+  const fromLivret = withSavings([], 4000);
+  assert.deepEqual(rows(fromLivret).slice(1, 4), [["fixed", "-100", "70"], ["savings", "-40", "30"], ["constrained", "-10", "20"]]);
+  assert.deepEqual(rows(fromLivret).slice(-3), [["total", "180", "-50"], ["bridge", "-10.25", undefined], ["closing", "129.75", "129.75"]]);
+  assert.deepEqual(rows(withSavings([saved(3000)], 4000)).find(row => row[0] === "savings"), ["savings", "-40", "30"]);
+  assert.deepEqual(rows(withSavings([saved(6000)], 4000)).find(row => row[0] === "savings"), ["savings", "-60", "10"]);
+  assert.deepEqual(rows(withSavings([saved(3000), saved(1000, true)], 4000)).find(row => row[0] === "savings"), ["savings", "-30", "40"]);
+  assert.deepEqual(rows(withSavings([], -1500)).find(row => row[0] === "savings"), ["savings", "0", "70"]);
+  assert.deepEqual(rows(realizedBudgetReading(summary, spending, undefined, undefined, { allocations: [saved(4000)] })).at(-1),
+    ["total", "180", "0"], "L’épargne ne change pas le reste à ventiler quand les revenus sont indisponibles.");
+  const expenses = realizedBudgetReading(summary, spending);
+  assert.equal(expenses.basis, "expenses");
+  assert.deepEqual(rows(expenses).at(-1), ["total", "180", "0"]);
+  const partial = { ...summary, actualValue: visible({ status: "PARTIAL", value: money(180), partialMeaning: "OBSERVED_ONLY" }) };
+  const partialBudget = realizedBudgetReading(partial, spending, bank);
+  assert.equal(partialBudget.basis, "income");
+  assert.equal(partialBudget.rows.at(-1).rest.status, "PARTIAL");
+  assert.deepEqual(realizedBudgetReading(summary, { ...spending, publicationMeta: { ...meta, revision: 2 } }, bankFlows)
+    .rows.map(row => row.key), ["income", "total"]);
+  const unclassifiedCredits = realizedBudgetReading(summary, spending, { ...bank, creditDetails: undefined });
+  assert.equal(unclassifiedCredits.basis, "expenses");
+  assert.equal(unclassifiedCredits.rows.some(row => row.key === "salary" || row.key === "income"), false);
+  assert.deepEqual(realizedBudgetReading().rows, []);
+});
+const { projectRealizedBudgetPosts } = requirePhase2("@/server/phase2/read-realized-budget-posts");
+const { projectBalanceReconciliation } = requirePhase2("@/features/history-v2/balance-reconciliation");
+const { projectRealizedCommute, readRealizedOutingContexts } = requirePhase2("@/server/phase2/realized-budget-context");
+const { indexHistoricalExpenseCategories, realizedPostForKnownCategory, resolveRealizedExpenseCategory } = requirePhase2("@/server/phase2/realized-expense-categorization");
+const { realizedBundledMerchant } = requirePhase2("@/server/phase2/realized-budget-merchants");
+check(() => {
+  assert.deepEqual(realizedBundledMerchant("PAIEMENT UBER *EATS HELP.UBER - Uber", ""), {
+    label: "Uber Eats", image: "/planned-visuals/commerce/merchants/uber-eats.webp",
+  });
+  assert.equal(realizedBundledMerchant("UBER *TRIP HELP.UBER - Uber", "").image,
+    "/planned-visuals/commerce/merchants/uber.webp");
+  assert.equal(realizedBundledMerchant("BOULANGERIE - Marie Blachère", "").image,
+    "/planned-visuals/commerce/merchants/marie-blachere.webp");
+  assert.equal(realizedBundledMerchant("Prestataire sans illustration", ""), undefined);
+});
+check(() => {
+  const history = indexHistoricalExpenseCategories([
+    { merchant: "OSK", subcategory: "Bureau de tabac / presse" },
+    { merchant: "OSK", subcategory: "Bureau de tabac / presse" },
+    { merchant: "Épicerie mixte", subcategory: "Courses alimentaires" },
+    { merchant: "Épicerie mixte", subcategory: "Vêtements" },
+  ]);
+  const resolve = (merchant, options = {}) => resolveRealizedExpenseCategory({ merchant, bankLabel: merchant, ...options }, history);
+  assert.equal(resolve("OSK MONTPELLIER 23/11 - Osk").label, "Bureau de tabac / presse");
+  assert.ok(resolve("OSK MONTPELLIER 23/11 - Osk").deduction);
+  assert.deepEqual(resolve("ORCHESTRA 0172 - Orchestra"), { label: "Vêtements", post: "clothing" });
+  assert.equal(resolve("Brasserie du Soleil").post, "activities");
+  assert.equal(resolve("Brasserie du Soleil").illustration, "bar");
+  assert.ok(resolve("Brasserie du Soleil").deduction);
+  assert.equal(resolve("Ornikar assurances").post, "contracts");
+  assert.equal(resolve("Amazon"), undefined);
+  assert.equal(resolve("Épicerie mixte"), undefined);
+  assert.equal(resolve("Brasserie du Soleil", { subcategory: "Restaurant" }), undefined);
+  assert.deepEqual(resolve("Amazon", { linkedActivity: "celebration" }), { label: "Achat lié à une célébration", post: "activities" });
+  assert.deepEqual(resolve("Langue & Loisirs", { reviewedActivity: "activite_loisir" }), { label: "Activité / loisir", post: "activities" });
+  assert.equal(resolve("Amazon", { purchaseSubcategory: "Vêtements", linkedActivity: "celebration" }).label, "Vêtements");
+  assert.ok(resolve("Amazon", { linkedActivity: "celebration", linkedActivityInferred: true }).deduction);
+  assert.equal(resolve("ALMA ORNIKAR").post, "license");
+  assert.equal(resolve("Crédit Agricole - CRÉDIT AGRICOLE ASSUR").post, "contracts");
+  assert.equal(resolve("Le Patio de Saint Roch").post, "tobacco-vape");
+  assert.equal(resolve("Kiwi.com").post, "travel");
+  assert.equal(resolve("Cabinet médical").post, "health");
+  assert.equal(resolve("Expeleo Photographie").post, "activities");
+  assert.deepEqual(resolve("Amazon", { description: "Produits de soin selon la facture." }), { label: "Soins personnels", post: "care" });
+  assert.equal(resolve("Amazon", { description: "Produits de soin", linkedActivity: "celebration" }).post, "activities");
+  assert.equal(resolve("Volfoni", { mixed: true }), undefined);
+  assert.equal(resolve("SumUp *Un marché"), undefined);
+  assert.equal(realizedPostForKnownCategory("Péage"), "vehicle");
+  assert.equal(realizedPostForKnownCategory("Toilettage / soins animaux"), "care");
+  assert.equal(realizedPostForKnownCategory("Logiciel / extension navigateur"), "digital");
+  assert.equal(realizedPostForKnownCategory("Commande multi-catégories"), "mixed");
+});
+check(() => {
+  const component = (subcategory, value, options = {}) => {
+    const { person = null, preciseType = null, fixed = false, constrained = false, optional = false } = options;
+    return { amount: money(value), fixed, constrained, optional, observation: {
+      subcategory, amount: money(value), date: "2026-05-01", operationId: subcategory, person, preciseType,
+      merchant: null, nature: fixed ? "Fixe" : "Variable", importance: optional ? "Optionnelle" : null,
+    } };
+  };
+  const detail = projectRealizedBudgetPosts([
+    component("Abonnement télécom", 100, { fixed: true }),
+    component("Courses alimentaires", 42, { constrained: true }),
+    component("Courses alimentaires", -2, { constrained: true }),
+    component("Vape / cigarette électronique", 12),
+    component("Carburant", 20),
+    component("Café au travail", 3, { person: "Adrien" }),
+    component("Restaurant", 8, { person: "Manon", preciseType: "Repas du midi au travail" }),
+    component("Restaurant", 15),
+    component("Activité / loisir", 25, { optional: true }),
+    component("Vêtements", 10),
+    component("", 5),
+  ]);
+  assert.equal(detail.total, "238");
+  assert.equal(detail.fixed, "100");
+  assert.deepEqual(detail.posts.map(({ key, amount }) => [key, amount]), [
+    ["groceries", "40"], ["tobacco-vape", "12"], ["vehicle", "20"], ["work-adrien", "3"], ["work-manon", "8"],
+    ["restaurants", "15"], ["activities", "25"], ["clothing", "10"], ["uncategorized", "5"],
+  ]);
+  assert.equal(detail.posts[0].contributors[0].amount, "40");
+  const meta = { publicationId: "budget-test", revision: 1, factsHash: "same" };
+  const visible = data => ({ visibility: "VISIBLE", data });
+  const summary = { publicationMeta: meta, actualValue: visible({ status: "KNOWN", value: detail.total }) };
+  const spending = { publicationMeta: meta, matrix: { visibility: "HIDDEN" },
+    behavior: visible({ result: { status: "KNOWN", value: [{ key: "FIXED", amount: "100" }] } }) };
+  const bank = { credits: 22000, debits: 24825, balance: { opening: 10000, closing: 7175, source: "reconstructed" },
+    creditDetails: [{ id: "salary", date: "2026-02-02", label: "Employeur", cents: 22000, kind: "salary" }] };
+  const reading = realizedBudgetReading(summary, spending, bank, detail);
+  assert.deepEqual(reading.rows.map(({ key, rest }) => [key, rest?.value]), [
+    ["salary", "220"], ["fixed", "120"], ["groceries", "80"], ["tobacco-vape", "68"],
+    ["vehicle", "48"], ["work-adrien", "45"], ["work-manon", "37"], ["restaurants", "22"], ["activities", "-3"],
+    ["clothing", "-13"], ["uncategorized", "-18"], ["total", "-18"], ["bridge", undefined], ["closing", "71.75"],
+  ]);
+  const unmatched = realizedBudgetReading(summary, spending, bank, { ...detail, total: "240" });
+  assert.equal(unmatched.rows.some(row => row.key === "groceries"), false);
+  assert.equal(unmatched.rows.at(-1).rest.value, "71.75");
+  assert.deepEqual(reading.account, { opening: "100", closing: "71.75", credits: "220", debits: "248.25", variation: "-28.25",
+    source: "reconstructed", anchorDate: undefined });
+  assert.equal(reading.uncategorizedShare, 2);
+  assert.equal(realizedBudgetReading(undefined, undefined, bank).account.closing, "71.75");
+});
+check(() => {
+  const operation = (id, date, value, options = {}) => ({ operation_id: id, date_bancaire: date,
+    date_transaction_reelle: null, montant_bancaire_exact: value, source_system: "Banque", ...options });
+  const archived = projectHistoricalBankMonths([
+    operation("salary", "2026-02-02", "1000", { subcategory_id: "payroll", flux: "Revenu" }),
+    operation("refund", "2026-02-03", "35", { flux: "Remboursement" }),
+    operation("transfer", "2026-02-08", "150", { flux: "Transfert interne" }),
+    operation("payment", "2026-02-12", "-500", { flux: "Dépense" }),
+    operation("wallet", "2026-02-25", "350", { source_system: "Swile" }),
+    operation("march", "2026-03-08", "-100", { flux: "Dépense" }),
+    operation("extra-mapped-row", "2026-04-04", "-5", { flux: "Dépense" }),
+  ], { payroll: "Salaire / revenu professionnel" }, new Set(["2026-02", "2026-03", "2026-04"]));
+  const statements = [
+    { accountId: "a", label: "Courant", asOf: "2026-05-02", startsOn: "2026-04-01", balance: 90000, months: [
+      { month: "2026-04", deposits: 50000, withdrawals: 46000 },
+      { month: "2026-05", deposits: 10000, withdrawals: 1000 },
+    ] },
+    { accountId: "b", label: "Courant", asOf: "2026-05-02", startsOn: "2026-04-01", balance: 10000, months: [] },
+  ];
+  const feb = projectBankMonthReading("2026-02", statements, archived);
+  assert.equal(feb.credits, 118500);
+  assert.equal(feb.debits, 50000);
+  assert.deepEqual(feb.balance, { opening: 28500, closing: 97000, source: "reconstructed", anchorDate: "2026-05-02" });
+  const days = projectDailyBalanceClosings("2026-02", feb.balance, [archived.get("2026-02")]);
+  assert.equal(days.length, 28);
+  assert.deepEqual(days.slice(0, 4), [28500, 128500, 132000, 132000]);
+  assert.equal(days[11], 97000);
+  assert.equal(days.at(-1), feb.balance.closing);
+  assert.equal(projectDailyBalanceClosings("2026-02", feb.balance, []), undefined);
+  assert.deepEqual(feb.creditDetails.map(({ id }) => id), ["salary", "refund", "transfer"]);
+  const march = projectBankMonthReading("2026-03", statements, archived);
+  assert.equal(march.balance.opening, feb.balance.closing);
+  const apr = projectBankMonthReading("2026-04", statements, archived);
+  assert.equal(apr.balance.opening, march.balance.closing);
+  assert.equal(apr.debits, 46000, "Le relevé couvre avril et prime sur les opérations historiques.");
+  assert.equal(projectBankMonthReading("2026-02", statements, new Map([["2026-02", archived.get("2026-02")]])).balance,
+    undefined, "Un mois manquant coupe la chaîne du solde.");
+  const reading = realizedBudgetReading({ actualValue: { visibility: "VISIBLE", data: { status: "KNOWN", value: money(400) } } },
+    undefined, feb);
+  assert.deepEqual(reading.rows.map(row => [row.key, row.amount.value, row.rest?.value]), [
+    ["salary", "1000", "1000"], ["total", "400", "600"], ["bridge", "-100", undefined], ["closing", "970", "970"],
+  ]);
+  assert.deepEqual(reading.otherCredits.map(group => [group.key, group.amount]), [["refund", "35"], ["unknown", "150"]]);
+});
+check(() => {
+  const operation = (operation_id, montant, flux, fields = {}) => ({ operation_id, montant, flux,
+    date_bancaire: "2026-03-02", source_system: "Banque", ...fields });
+  const archived = projectHistoricalBankMonths([
+    operation("wage", "2302.80", "Revenu", { subcategory_id: "payroll" }),
+    operation("member", "80.25", "Transfert interne", { marchand: "DE MLE    MARTIN CAMILLE" }),
+    operation("loan", "38", "Transfert interne", { type_ressource: "Remboursement d’avance personnelle" }),
+    operation("tax", "112", "Revenu", { libelle_bancaire: "Virement - DGFIP REMB IMPOT REVENUS" }),
+    operation("return", "7.05", "Remboursement"),
+    operation("health", "32.19", "Transfert interne", { libelle_bancaire: "Virement - PREST SANTE" }),
+    operation("payment", "-1717", "Dépense"),
+    operation("unclear-debit", "-221", "Transfert interne", { marchand: "VIR INST vers Personne extérieure" }),
+    operation("cash", "-90", "Flux technique"),
+  ], { payroll: "Salaire / revenu professionnel" }, new Set(["2026-03"]), ["Camille"]);
+  const recorded = projectBankMonthReading("2026-03", [], archived);
+  const bank = { ...recorded, balance: { opening: 30000, closing: 84429, source: "statement" } };
+  const reading = realizedBudgetReading({ actualValue: { visibility: "VISIBLE", data: { status: "KNOWN", value: money(1693.40) } } },
+    undefined, bank);
+  assert.equal(reading.account.credits, "2572.29");
+  assert.equal(reading.account.debits, "2028");
+  assert.equal(reading.account.closing, "844.29");
+  assert.equal(reading.rows.find(row => row.key === "income"), undefined);
+  assert.equal(reading.rows.find(row => row.key === "total").rest.value, "609.4");
+  assert.deepEqual(reading.otherCredits.map(group => [group.key, group.amount]),
+    [["transfer", "80.25"], ["refund", "151.24"], ["advance", "38"]]);
+  assert.deepEqual(reading.otherDebits.map(group => [group.key, group.amount]), [["technical", "90"], ["unknown", "221"]]);
+});
+check(() => {
+  const document = engine.buildBankEconomyBridge({ bankOutflows: money(200), actual: money(205), lines: [
+    { lineId: "linked", kind: "ECONOMIC_EXPENSE_WITHOUT_BANK_OUTFLOW", label: "Achat rapproché", signedAmount: money(5), sourceRefs: ["expense:1"] },
+  ], linesComplete: true });
+  const confirmed = projectBalanceReconciliation(document, { debits: money(240), actual: money(205) });
+  assert.equal(confirmed.outsideBridge, "40");
+  assert.equal(confirmed.adjustments.length, 1);
+  assert.equal(confirmed.residual, undefined);
+  const differentScope = projectBalanceReconciliation(document, { debits: money(240), actual: money(215) });
+  assert.equal(differentScope.scoped, false);
+  assert.deepEqual(differentScope.adjustments, []);
+});
+check(() => {
+  const observation = { subcategory: "Courses alimentaires", date: "2026-05-01", amount: "20", operationId: "purchase-1",
+    person: null, preciseType: null, merchant: "Épicerie", nature: "Variable", importance: "Contrainte" };
+  const operation = { id: observation.operationId, label: "Épicerie", date: observation.date };
+  const projected = projectRealizedBudgetPosts([
+    { observation, amount: money(20), operation, fixed: false, constrained: true, optional: false },
+    { observation, amount: money(5), operation, fixed: false, constrained: true, optional: false },
+  ], money(6));
+  assert.equal(projected.total, "25", "Le paiement en titres reste une information de provenance.");
+  assert.deepEqual(projected.posts[0].detail, { operations: [{ ...operation, amount: "25" }],
+    largest: { ...operation, amount: "25" }, mealBenefits: "6" });
+});
+check(() => {
+  const entry = (id, amount, subcategory, operation = {}, fixed = false) => ({
+    amount: money(amount), fixed, constrained: false, optional: false,
+    operation: { id, label: subcategory, ...operation },
+    observation: { amount: money(amount), operationId: id, date: "2026-10-01", subcategory,
+      preciseType: null, person: "Adrien", merchant: null, nature: "Variable", importance: null },
+  });
+  const earlierPayment = { id: "ticket", amount: "12", label: "Billetterie", date: "2026-09-10", role: "Paiement de l’activité" };
+  const includedPayment = { id: "c", amount: "30", label: "Salle", date: "2026-10-10" };
+  const outing = { id: "event:one", title: "Soirée", date: "2026-10-10", place: "Salle", participants: ["Adrien"], travel: "Voiture",
+    payments: [earlierPayment, includedPayment] };
+  const commute = { amount: money(39), days: 15, basis: "certified-trips" };
+  const detail = projectRealizedBudgetPosts([
+    entry("sfr", 20, "Télécom", { label: "SFR", image: "/brands/sfr.svg" }, true),
+    entry("a", 9, "Café au travail", { illustration: "coffee" }),
+    entry("a", 1, "Café au travail", { illustration: "coffee" }),
+    entry("b", 2, "Café au travail", { illustration: "coffee" }),
+    entry("c", 30, "Billet / entrée événement", { outing }),
+    entry("d", 5, "Billet / entrée événement", { outing, date: "2026-10-11" }),
+  ], undefined, commute, "2026-10");
+  assert.equal(detail.total, "67", "Le carburant estimé ne s’ajoute pas aux dépenses.");
+  assert.equal(detail.fixedDetail.operations[0].image, "/brands/sfr.svg");
+  assert.deepEqual(detail.posts.find(row => row.key === "work-adrien").detail.operations, [
+    { id: "coffee", label: "Cafés au travail", illustration: "coffee", paymentCount: 2, amount: "12" },
+  ]);
+  assert.equal(detail.posts.find(row => row.key === "work-manon").amount, "0");
+  assert.deepEqual(detail.posts.find(row => row.key === "work-manon").detail.commute, commute);
+  const [event] = detail.posts.find(row => row.key === "activities").detail.operations;
+  assert.deepEqual(event.outing, { ...outing, payments: [earlierPayment, includedPayment,
+    { id: "d", label: "Billet / entrée événement", date: "2026-10-11", amount: "5" }] });
+  assert.equal(event.month, "2026-10");
+  assert.equal(event.paymentCount, 2, "Un paiement hors mois ne grossit pas le poste du bilan.");
+  assert.equal(event.amount, "35");
+});
+check(() => {
+  const home = "Domicile Adrien & Manon", office = "Promotrans – Montpellier";
+  const trip = (date, origin = home, destination = office, fuelCost = "1.25") => ({ date, origin, destination, fuelCost });
+  assert.deepEqual(projectRealizedCommute("2026-10", [trip("2026-10-01"), trip("2026-10-02", office, home, "1.5"),
+    trip("2026-10-02", office, "Marie Blachère – Montpellier sud", "99")], []),
+  { amount: "2.75", days: 2, basis: "certified-trips" });
+  const history = ["2026-07-01", "2026-07-02", "2026-07-03"].flatMap(date => [trip(date), trip(date, office, home)]);
+  assert.equal(projectRealizedCommute("2026-10", [], history).basis, "historical-estimate");
+  assert.equal(projectRealizedCommute("2026-10", [], history.slice(0, 2)), undefined);
+});
+await (async () => {
+  const eventId = "10000000-0000-4000-8000-000000000001";
+  const ticketId = "10000000-0000-4000-8000-000000000002";
+  const rows = [
+    { operation_id: "a", life_event_id: eventId, validation_status: "Confirmé", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+    { operation_id: "b", life_event_id: eventId, validation_status: "Déduit", amount_precision: "Exacte opération", relation_type: "Paiement_activite" },
+  ];
+  const repo = {
+    loadFinancialLinkRowsByOperationIds: async () => rows,
+    loadEntityRows: async table => table === "places" ? [{ place_id: "place", nom_canonique: "Salle", private_place: false }] : [],
+    loadLifeEventRecords: async () => [{ life_event_id: eventId, title: "Une soirée", start_date: "2026-10-10", primary_place_id: "place" }],
+    loadLifeEventParticipationRows: async () => [{ life_event_id: eventId, person_id: "confirmed-person" }],
+    loadLifeEventObservedTravelRows: async () => [{ life_event_id: eventId, note: "google-timeline:Voiture" }],
+    loadActivityCausalFinancialLinkRows: async () => [{
+      financial_link_id: "ticket-link", life_event_id: eventId, source_kind: "Operation", operation_id: ticketId,
+      allocation_id: null, item_id: null, cash_use_id: null, relation_type: "Paiement_activite",
+      economic_amount_linked: "12", validation_status: "Confirmé",
+    }],
+    loadOperationsByIds: async ids => ids.includes(ticketId) ? [{
+      operation_id: ticketId, date_bancaire: "2026-09-10", montant: "-12", libelle_bancaire: "Billet", marchand: "Billetterie",
+    }] : [],
+  };
+  const contexts = await readRealizedOutingContexts(repo, [{ operationId: "a" }, { operationId: "b" }],
+    new Map([["confirmed-person", "Adrien"]]), false, async () => new Map([[eventId, ["Adrien", "Invité"]]]));
+  check(() => {
+    assert.deepEqual(contexts.get("a"), { id: "event:" + eventId, title: "Une soirée", date: "2026-10-10", place: "Salle",
+      participants: ["Adrien", "Invité"], portraits: {}, travel: "Voiture",
+      payments: [{ id: ticketId, date: "2026-09-10", label: "Billetterie", amount: "12", role: "Paiement de l’activité" }] });
+    assert.equal(contexts.has("b"), false);
+  });
+})();
 console.log(`History V2 Month Balance: ${checks}/${checks} PASS`);

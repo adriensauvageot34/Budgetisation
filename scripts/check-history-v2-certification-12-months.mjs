@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import Big from "big.js";
 import ts from "typescript";
+import { createAnalyticsPublicationClient } from "./lib/analytics-publication-client.mjs";
 
 import { createFixtureSupabaseClient, loadFixtureTables } from "./lib/fixture-supabase-client.mjs";
 import { assertCurrentMinimalCertification, currentMinimalEvidenceFile } from "./lib/history-v2-current-minimal-evidence.mjs";
@@ -57,11 +58,13 @@ for (const extension of [".ts", ".tsx"]) {
 }
 
 const [fixtureDirectory, oracleReportFile, outputDirectory] = process.argv.slice(2);
-const publicationOnly = process.argv.slice(5).includes("--publication-only");
+const live = fixtureDirectory === "--live";
+const publishLive = live && process.argv.slice(5).includes("--publish");
+const publicationOnly = live || process.argv.slice(5).includes("--publication-only");
 const selectedMonth = process.argv.slice(5).find((arg) => arg.startsWith("--month="))?.slice(8);
-if (selectedMonth !== undefined && publicationOnly) throw new Error("Single-month rebuild requires full invariant certification.");
+if (selectedMonth !== undefined && publicationOnly && !live) throw new Error("Single-month rebuild requires full invariant certification.");
 if (fixtureDirectory === undefined || oracleReportFile === undefined || outputDirectory === undefined) {
-  throw new Error("Usage: node scripts/check-history-v2-certification-12-months.mjs <fixture-directory> <expected-vs-engine-final.json> <output-directory>");
+  throw new Error("Usage: node scripts/check-history-v2-certification-12-months.mjs <fixture-directory> <expected-vs-engine-final.json> <output-directory> or --live <household-id> <output-directory> [--publish] [--month=YYYY-MM]");
 }
 const fixturePath = path.resolve(fixtureDirectory);
 const oraclePath = path.resolve(oracleReportFile);
@@ -73,10 +76,21 @@ const monthlyEngines = require(path.join(repositoryRoot, "src/server/analytics/h
 const { CanonicalRepository } = require(path.join(repositoryRoot, "src/server/canonical/repository.ts"));
 const { FactSourceResolver } = require(path.join(repositoryRoot, "src/server/analytics/fact-source-resolver.ts"));
 const { execFileSync } = require("node:child_process");
-const implementationFiles = [...new Set(execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--",
-  "src/analytics", "src/core", "src/query-api", "src/server/analytics", "src/server/canonical", "scripts/check-history-v2-certification-12-months.mjs",
+const implementationPaths = [
+  "src/analytics", "src/core", "src/query-api", "src/server/analytics", "src/server/canonical",
+  "scripts/check-history-v2-certification-12-months.mjs",
   "package.json", "package-lock.json", "pnpm-lock.yaml", "tsconfig.json",
-], { cwd: repositoryRoot, encoding: "utf8" }).trim().split(/\r?\n/u))].filter((file) => fs.existsSync(path.join(repositoryRoot, file))).sort();
+];
+const implementationFiles = live ? implementationPaths.flatMap(file => {
+  const resolved = path.join(repositoryRoot, file);
+  if (!fs.existsSync(resolved)) return [];
+  if (fs.statSync(resolved).isFile()) return [file];
+  return fs.readdirSync(resolved, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => path.relative(repositoryRoot, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, "/"));
+}).sort() : [...new Set(execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", ...implementationPaths],
+  { cwd: repositoryRoot, encoding: "utf8" }).trim().split(/\r?\n/u))]
+  .filter((file) => fs.existsSync(path.join(repositoryRoot, file))).sort();
 const { scopedMetricReadModel } = require(path.join(repositoryRoot, "src/server/analytics/metric-query-service.ts"));
 const { parseActivityCausalFinancialLinks } = require(path.join(repositoryRoot, "src/analytics/facts/index.ts"));
 const calendar = require(path.join(repositoryRoot, "src/analytics/history-v2/calendar/index.ts"));
@@ -89,72 +103,89 @@ const query = require(path.join(repositoryRoot, "src/query-api/index.ts"));
 const time = require(path.join(repositoryRoot, "src/core/time/index.ts"));
 const { selectEconomicComponentsForScope } = require(path.join(repositoryRoot, "src/analytics/context/index.ts"));
 
-const tables = loadFixtureTables(fixturePath);
+const tables = live ? new Map() : loadFixtureTables(fixturePath);
 const one = (table, predicate) => (tables.get(table) ?? []).find(predicate);
-const oracleReport = JSON.parse(fs.readFileSync(oraclePath, "utf8"));
-const oracleMonths = oracleReport.finalExpectedOracle.months;
-const months = Object.freeze([
+const oracleReport = live ? null : JSON.parse(fs.readFileSync(oraclePath, "utf8"));
+const oracleMonths = oracleReport?.finalExpectedOracle.months;
+const certifiedMonths = Object.freeze([
   "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01",
   "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07",
 ]);
-assert.deepEqual(months, [
-  "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01",
-  "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07",
-]);
-assert.deepEqual(Object.keys(oracleMonths).sort(), months, "L'oracle EXPECTED doit couvrir exactement la fenêtre certifiée.");
-if (selectedMonth !== undefined) assert.ok(months.includes(selectedMonth), "Month outside the supported certified History window.");
-const fixtureHouseholds = tables.get("households") ?? [];
-assert.equal(fixtureHouseholds.length, 1, "La fixture History V2 doit contenir un unique Household cible.");
-const householdId = fixtureHouseholds[0].household_id;
-assert.equal(
-  oracleReport.finalExpectedOracle.metadata.householdId,
-  householdId,
-  "L'oracle EXPECTED doit décrire le Household de la fixture, sans le sélectionner.",
-);
-const household = one("households", (row) => row.household_id === householdId);
-const revision = one("household_revisions", (row) => row.household_id === householdId);
-assert.ok(household && revision, "Household/revision fixture absente.");
-assert.equal(typeof revision.updated_at, "string", "La révision Canonical doit exposer son instant de certification.");
-for (const [option, actual] of [["--household=", householdId], ["--source-revision=", String(revision.data_revision)]]) {
-  const expected = process.argv.slice(5).find((arg) => arg.startsWith(option))?.slice(option.length);
-  if (selectedMonth !== undefined) assert.equal(expected, actual, `Single-month producer ${option} mismatch`);
+function fixtureContext() {
+  const fixtureHouseholds = tables.get("households") ?? [];
+  assert.equal(fixtureHouseholds.length, 1, "La fixture History V2 doit contenir un unique Household cible.");
+  const householdId = fixtureHouseholds[0].household_id;
+  assert.equal(
+    oracleReport.finalExpectedOracle.metadata.householdId,
+    householdId,
+    "L'oracle EXPECTED doit décrire le Household de la fixture, sans le sélectionner.",
+  );
+  const household = one("households", (row) => row.household_id === householdId);
+  const revision = one("household_revisions", (row) => row.household_id === householdId);
+  assert.ok(household && revision, "Household/revision fixture absente.");
+  assert.equal(typeof revision.updated_at, "string", "La révision Canonical doit exposer son instant de certification.");
+  for (const [option, actual] of [["--household=", householdId], ["--source-revision=", String(revision.data_revision)]]) {
+    const expected = process.argv.slice(5).find((arg) => arg.startsWith(option))?.slice(option.length);
+    if (selectedMonth !== undefined) assert.equal(expected, actual, `Single-month producer ${option} mismatch`);
+  }
+  const persons = (tables.get("persons") ?? [])
+    .filter((row) => row.household_id === householdId)
+    .map((row) => ({
+      personId: row.person_id,
+      householdId: row.household_id,
+      displayName: row.display_name,
+      status: row.status,
+    }))
+    .sort((left, right) => left.personId.localeCompare(right.personId));
+  const periods = (tables.get("analysis_periods") ?? [])
+    .filter((row) => row.household_id === householdId)
+    .map((row) => ({
+      analysisPeriodId: row.analysis_period_id,
+      householdId: row.household_id,
+      month: row.month,
+      financeStatus: row.finance_status,
+      lifeStatus: row.life_status,
+      locationStatus: row.location_status,
+      calendarStatus: row.calendar_status,
+      isClosed: row.is_closed,
+      sourceRevision: String(row.source_revision),
+    }));
+  return {
+    userId: "history-v2-read-only-certification",
+    householdId,
+    persons,
+    personIds: persons.map(({ personId }) => personId),
+    timezone: household.timezone,
+    periods,
+    dataRevision: String(revision.data_revision),
+    analyticsRevision: String(revision.analytics_revision),
+    contractVersion: "v1",
+    asOf: revision.updated_at,
+  };
 }
-const persons = (tables.get("persons") ?? [])
-  .filter((row) => row.household_id === householdId)
-  .map((row) => ({
-    personId: row.person_id,
-    householdId: row.household_id,
-    displayName: row.display_name,
-    status: row.status,
-  }))
-  .sort((left, right) => left.personId.localeCompare(right.personId));
-const periods = (tables.get("analysis_periods") ?? [])
-  .filter((row) => row.household_id === householdId)
-  .map((row) => ({
-    analysisPeriodId: row.analysis_period_id,
-    householdId: row.household_id,
-    month: row.month,
-    financeStatus: row.finance_status,
-    lifeStatus: row.life_status,
-    locationStatus: row.location_status,
-    calendarStatus: row.calendar_status,
-    isClosed: row.is_closed,
-    sourceRevision: String(row.source_revision),
-  }));
-const runtimeContext = {
-  userId: "history-v2-read-only-certification",
-  householdId,
-  persons,
-  personIds: persons.map(({ personId }) => personId),
-  timezone: household.timezone,
-  periods,
-  dataRevision: String(revision.data_revision),
-  analyticsRevision: String(revision.analytics_revision),
-  contractVersion: "v1",
-  asOf: revision.updated_at,
-};
-const repository = new CanonicalRepository(createFixtureSupabaseClient(fixturePath), runtimeContext);
+const liveClient = live ? createAnalyticsPublicationClient() : null;
+const { createGlobalV2CandidateContext } = live
+  ? require(path.join(repositoryRoot, "src/server/analytics/global-v2-production-orchestrator.ts")) : {};
+const runtimeContext = live
+  ? await createGlobalV2CandidateContext({ client: liveClient, householdId: oracleReportFile, asOf: new Date().toISOString() })
+  : fixtureContext();
+const { householdId, persons } = runtimeContext;
+const months = live ? runtimeContext.periods.filter(period => period.isClosed && period.financeStatus === "complete")
+  .map(period => time.parseYearMonth(period.month.slice(0, 7))).sort() : certifiedMonths;
+assert.ok(months.length > 0, "Aucun mois financier clôturé.");
+if (!live) assert.deepEqual(Object.keys(oracleMonths).sort(), months, "L'oracle EXPECTED doit couvrir exactement la fenêtre certifiée.");
+if (selectedMonth !== undefined) assert.ok(months.includes(selectedMonth), "Month outside the closed History window.");
+const repository = new CanonicalRepository(liveClient ?? createFixtureSupabaseClient(fixturePath), runtimeContext);
 const factResolver = new FactSourceResolver(repository);
+const { selectHistoryPublicationMonths, publishHistoryMonth } = live
+  ? await import("./lib/publish-history-v2-month.mjs") : {};
+const targetMonths = live && selectedMonth === undefined
+  ? await selectHistoryPublicationMonths(liveClient, runtimeContext, months)
+  : selectedMonth === undefined ? months : [selectedMonth];
+if (targetMonths.length === 0) {
+  console.log("Les bilans des mois clôturés sont à jour.");
+  process.exit(0);
+}
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const stable = (value) => Array.isArray(value)
@@ -165,9 +196,11 @@ const stable = (value) => Array.isArray(value)
 const stableJson = (value) => JSON.stringify(stable(value));
 const implementation = {
   status: "KNOWN",
-  gitSha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot, encoding: "utf8" }).trim(),
+  gitSha: (live && process.env.VERCEL_GIT_COMMIT_SHA) ||
+    execFileSync("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot, encoding: "utf8" }).trim(),
   digest: sha256(stableJson(implementationFiles.map((file) => ({ file, digest: sha256(fs.readFileSync(path.join(repositoryRoot, file), "utf8").replaceAll("\r\n", "\n")) })))),
 };
+assert.match(implementation.gitSha, /^[a-f0-9]{40}$/u);
 const sourceRef = (kind, id) => ({ kind, id: String(id) });
 const target = (resource, params) => ({ resource, params });
 const visibleKnown = (value) => ({ visibility: "VISIBLE", data: { status: "KNOWN", value } });
@@ -195,6 +228,17 @@ function capabilities(resource) {
     unavailable: [],
   };
 }
+if (live) {
+  const [taxonomy, merchants, places] = await Promise.all([
+    repository.loadCalendarEconomicTaxonomy(),
+    repository.loadEntityRows("merchants", "merchant_id"),
+    repository.loadEntityRows("places", "place_id"),
+  ]);
+  tables.set("categories", taxonomy.categories);
+  tables.set("subcategories", taxonomy.subcategories);
+  tables.set("merchants", merchants);
+  tables.set("referentiel_lieu", places);
+}
 const categoryLabels = new Map((tables.get("categories") ?? []).map((row) => [row.category_id, row.nom_canonique]));
 const subcategoryLabels = new Map((tables.get("subcategories") ?? []).map((row) => [row.subcategory_id, row.nom_canonique]));
 const merchantLabels = new Map((tables.get("merchants") ?? []).map((row) => [row.merchant_id, row.nom_canonique]));
@@ -206,17 +250,34 @@ const personDirectory = persons.map(({ personId, displayName }) => ({
   sourceRefs: [sourceRef("person", personId)],
 }));
 
-const artifactMonths = ["2025-07", ...months, "2026-08"];
+const nearbyMonths = (month) => [time.addMonths(month, -1), month, time.addMonths(month, 1)];
+const displayMonths = new Set(live ? targetMonths.flatMap(nearbyMonths) : ["2025-07", ...months, "2026-08"]);
+const artifactMonths = [...new Set([...months, ...displayMonths])].sort();
+if (live) {
+  await repository.preloadEconomicFactsClosure({
+    start: rangeFor(artifactMonths[0]).start,
+    endExclusive: rangeFor(artifactMonths.at(-1)).endExclusive,
+  });
+}
 const calendarArtifacts = [];
 const dailyArtifacts = [];
 for (const month of artifactMonths) {
   console.error(`history_v2_artifacts ${month}`);
   const ledger = await monthlyEngines.buildDailyEconomicLedgerMonthFromCanonical(repository, month);
   dailyArtifacts.push(ledger);
-  calendarArtifacts.push(await monthlyEngines.buildCalendarCentricMonthFromCanonical(repository, month, ledger));
+  if (displayMonths.has(month)) calendarArtifacts.push(await monthlyEngines.buildCalendarCentricMonthFromCanonical(repository, month, ledger));
 }
 const calendarByMonth = new Map(calendarArtifacts.map((artifact) => [artifact.month, artifact]));
 const dailyByMonth = new Map(dailyArtifacts.map((artifact) => [artifact.month, artifact]));
+
+function scopedMonthFacts(month, loadedFacts) {
+  const scope = { subject: { kind: "household" }, time: { kind: "month", month } };
+  const amountByComponent = new Map(dailyByMonth.get(month).allocationEntries.map(({ componentKey, amount }) => [componentKey, amount]));
+  return selectEconomicComponentsForScope(loadedFacts, scope).map(fact => ({
+    ...fact,
+    net: amountByComponent.get(String(fact.canonicalComponentKey)) ?? zero,
+  }));
+}
 
 function factValue(fact, key) {
   const value = fact[key];
@@ -323,7 +384,7 @@ function pivotMonthIds(typicalCategory) {
 }
 
 const monthData = new Map();
-for (const month of months) {
+for (const month of live ? [...displayMonths].filter(month => months.includes(month)).sort() : months) {
   console.error(`history_v2_sources ${month}`);
   const range = rangeFor(month);
   const [loadedFacts, operations, occurrences, visits, moments, classifications] = await Promise.all([
@@ -353,12 +414,7 @@ for (const month of months) {
       .filter((ref) => ref.startsWith("moment:")).map((ref) => ref.slice("moment:".length))))] : [];
   // Causal net is not a Daily allocation: retain before/after-period components.
   const momentRelations = historyAnalytics.projectCanonicalMomentRelations(await repository.loadEconomicFactsByMomentIds(momentIds));
-  const scope = { subject: { kind: "household" }, time: { kind: "month", month } };
-  const amountByComponent = new Map(dailyArtifact.allocationEntries.map(({ componentKey, amount }) => [componentKey, amount]));
-  const facts = selectEconomicComponentsForScope(loadedFacts, scope).map((fact) => ({
-    ...fact,
-    net: amountByComponent.get(String(fact.canonicalComponentKey)) ?? zero,
-  }));
+  const facts = scopedMonthFacts(month, loadedFacts);
   const analyticsAuthority = await historyAnalytics.resolveHistoryV2BalanceAnalyticsAuthority({
     resolver: factResolver,
     month,
@@ -385,6 +441,11 @@ for (const month of months) {
     dailyArtifact,
     expenseDescriptors: expenseDescriptorsFor(month, facts, dailyArtifact, operations, momentRelations, calendarArtifact),
   });
+}
+for (const month of months) {
+  if (!monthData.has(month)) {
+    monthData.set(month, { facts: scopedMonthFacts(month, await repository.loadEconomicFacts(rangeFor(month))), expenseDescriptors: [] });
+  }
 }
 
 const allExpenseDescriptors = [...new Map(
@@ -488,14 +549,14 @@ function categoryComposition(data, categoryId) {
   }
   const pivots = pivotMonthIds(typical);
   const rows = pivots.map((month) => {
-    const source = monthData.get(month);
+    const facts = monthData.get(month)?.facts;
     const amountsByStableId = Object.fromEntries(
       groupFactsAmount(
-        source?.facts.filter((fact) => categoryOf(fact) === categoryId) ?? [],
+        facts?.filter((fact) => categoryOf(fact) === categoryId) ?? [],
         subcategoryOf,
       ),
     );
-    return { month, complete: true, amountsByStableId };
+    return { month, complete: facts !== undefined, amountsByStableId };
   });
   return balance.computeTypicalCompositionBaseline({
     pivotMonthIds: pivots,
@@ -1370,7 +1431,7 @@ async function assertMonthInvariants(data, preflight, deterministic, expectedOra
 const monthResults = [];
 const publicationBundleMonths = [];
 let totalQueries = 0;
-for (const month of selectedMonth === undefined ? months : [selectedMonth]) {
+for (const month of targetMonths) {
   console.error(`history_v2_preflight ${month}`);
   const data = monthData.get(month);
   const artifacts = [
@@ -1393,6 +1454,10 @@ for (const month of selectedMonth === undefined ? months : [selectedMonth]) {
     };
   };
   const preflight = await materialization.buildHistoryV2Preflight({ context: runtimeContext, month, artifacts, buildQuery, implementation });
+  if (publishLive) {
+    await publishHistoryMonth({ client: liveClient, context: runtimeContext, preflight, materialization,
+      identity: require(path.join(repositoryRoot, "src/server/analytics/materialization/identity.ts")) });
+  }
   const deterministic = publicationOnly
     ? preflight
     : await materialization.buildHistoryV2Preflight({ context: runtimeContext, month, artifacts: [...artifacts].reverse(), buildQuery, implementation });
@@ -1436,7 +1501,7 @@ const result = {
   implementationSha: implementation.gitSha,
   generatedAt: runtimeContext.asOf,
   mode: publicationOnly ? "READ_ONLY_REPUBLICATION_PREFLIGHT" : "READ_ONLY",
-  stageFinalize: "NONE",
+  stageFinalize: publishLive ? "PUBLISHED" : "NONE",
   householdId,
   months: monthResults,
   sourceRevision: runtimeContext.dataRevision,
@@ -1448,8 +1513,8 @@ const result = {
     runtimeSchemas: totalQueries,
     invariantChecks: monthResults.reduce((sum, value) => sum + value.checks.length, 0),
     classifications: Object.fromEntries(Object.keys(classRank).map((classification) => [classification, monthResults.filter((value) => value.classification === classification).length])),
-    v1RuntimeSchemas: oracleReport.summary?.runtimeSchemas ?? 1536,
-    v1OracleMatches: oracleReport.summary?.total ?? 180,
+    v1RuntimeSchemas: oracleReport?.summary?.runtimeSchemas ?? (live ? 0 : 1536),
+    v1OracleMatches: oracleReport?.summary?.total ?? (live ? 0 : 180),
   },
   deterministicDigest: sha256(stableJson(monthResults.map(({ month, manifestHash, factsHash }) => ({ month, manifestHash, factsHash })))),
 };

@@ -10,6 +10,8 @@ export type MonthGoalKey = MonthGoalPost | "end";
 
 export const isMonthGoalKey = (key: string): key is MonthGoalKey => key === "end" || Object.hasOwn(monthGoalPosts, key);
 
+export type MonthGoalRange = Readonly<{ low: string; central: string; high: string }>;
+
 export type MonthGoalReading = {
   key: MonthGoalKey;
   target: string | null;
@@ -22,7 +24,8 @@ export type MonthGoalReading = {
   reserved?: string;
   estimated?: string;
   remainingAllowance?: string | null;
-  comparable?: { low: string; central: string; high: string };
+  comparable?: MonthGoalRange & { mean?: string; retrospective?: boolean };
+  estimatedRange?: MonthGoalRange;
   contributors?: readonly { label: string; amount: string }[];
   partial?: boolean;
   actual?: boolean;

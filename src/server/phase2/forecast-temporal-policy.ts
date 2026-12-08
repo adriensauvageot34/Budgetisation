@@ -15,8 +15,7 @@ export function activeForecastTemporalMode(): ForecastTemporalMode {
 export function forecastTemporalPolicy(mode: ForecastTemporalMode = activeForecastTemporalMode()) {
   const preserveMonthlyHabit = mode === "FULL_MONTH_SAFE";
   return Object.freeze({ mode, preserveMonthlyHabit, behavioralExpiration: !preserveMonthlyHabit,
-    // Preserve the existing temporal version and its checkpoints on reactivation.
-    modelVersion: preserveMonthlyHabit ? `${FORECAST_MODEL_VERSION}/full-month-safe@v1` : FORECAST_MODEL_VERSION,
+    modelVersion: preserveMonthlyHabit ? `${FORECAST_MODEL_VERSION}/full-month-safe@v2` : FORECAST_MODEL_VERSION,
     calibrationHorizon: (asOf: string, month: string) => preserveMonthlyHabit ? "FULL_MONTH" : forecastHorizon(asOf, month),
   });
 }

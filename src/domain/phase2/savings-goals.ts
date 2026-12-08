@@ -36,9 +36,17 @@ export type SavingsGoal = {
   seriesKey?: string;
   livretTransfers?: number;
 };
-export type SavingsMonthEntry = SavingsGoalAllocation & Pick<SavingsGoal, "goalId" | "label" | "project">;
+export type SavingsMonthEntry = SavingsGoalAllocation & Pick<SavingsGoal, "goalId" | "label" | "project"> & { recurring?: true };
 
 export const savingsGoalRef = "cagnotte:";
+export const monthlyTravelSavings = { templateKey: "travel-monthly-contribution", firstMonth: "2026-12", cents: 120_000 } as const;
+export function recurringTravelContribution(goal: Pick<SavingsGoal, "project" | "templateKey" | "abandoned" | "purchasedComplete">,
+  month: string, allocations: readonly SavingsGoalAllocation[]) {
+  if (goal.project !== "travel" || goal.templateKey !== monthlyTravelSavings.templateKey || goal.abandoned || goal.purchasedComplete
+    || month < monthlyTravelSavings.firstMonth) return null;
+  const recorded = allocations.filter(row => row.month === month && row.status !== "purchased").reduce((sum, row) => sum + row.cents, 0);
+  return { target: monthlyTravelSavings.cents, toReserve: Math.max(0, monthlyTravelSavings.cents - recorded) };
+}
 export const maxSavingsCents = 99_999_999;
 export const savingsEuros = (cents: number) => (cents / 100).toFixed(2);
 export const savingsMoney = (cents: number) => new Intl.NumberFormat("fr-FR", {

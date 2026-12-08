@@ -13,7 +13,6 @@ import type { GlobalReadModelPublicationMeta, GlobalReadModelResourceMeta } from
 export const GLOBAL_BACKGROUND_RHYTHMS_ANNUAL_PAYLOAD_BUDGET_BYTES = 48 * 1024;
 export const GLOBAL_BACKGROUND_RHYTHM_MONTH_DETAIL_PAYLOAD_BUDGET_BYTES = 24 * 1024;
 export const GLOBAL_BACKGROUND_RHYTHMS_FEATURE_PAYLOAD_BUDGET_BYTES = 150 * 1024;
-export const GLOBAL_BACKGROUND_RHYTHMS_MAX_FEATURE_SNAPSHOTS = 13;
 
 export const globalBackgroundRhythmsResourceDefinition = Object.freeze({
   resource: "analysis_global_background_rhythms",
@@ -698,7 +697,8 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
   readonly monthlyInstanceKey: (params: GlobalBackgroundRhythmMonthParams) => string;
   readonly scopeHash: string;
 }): GlobalBackgroundRhythmSnapshots {
-  if (input.food.months.length !== 12 || input.carMobility.months.length !== 12) throw new TypeError("GLOBAL_BACKGROUND_RHYTHM_REQUIRES_TWELVE_MONTHS");
+  const monthCount = input.food.months.length;
+  if (monthCount === 0 || input.carMobility.months.length !== monthCount) throw new TypeError("GLOBAL_BACKGROUND_RHYTHM_MONTH_COUNT_INVALID");
   const compactHighlight = (highlight: FoodHighlight): GlobalBackgroundFoodHighlightTuple => {
     const purchaseEventId = /^purchase-event:([^:]+):\d{4}-\d{2}$/u.exec(highlight.stableSourceId)?.[1];
     const presentation = purchaseEventId === undefined ? undefined : input.purchasePresentation?.[purchaseEventId];
@@ -748,7 +748,7 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
     qualityTuple(source),
   ]);
   const coverage = input.benefitFunding?.coverage ?? {
-    status: "NOT_OBSERVED" as const, startMonth: foodMonths[0]![0], endMonth: foodMonths[11]![0], exceptions: [],
+    status: "NOT_OBSERVED" as const, startMonth: foodMonths[0]![0], endMonth: foodMonths.at(-1)![0], exceptions: [],
   };
   const monthIndex = new Map(foodMonths.map(([value], index) => [value, index] as const));
   const monthlyBenefitFunding = (input.benefitFunding?.months ?? []).map(([value, amount]) => {
@@ -759,7 +759,6 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
   const { amountKnowledge: _annualAmountKnowledge, nonGroceryShareKnowledge: _annualShareKnowledge,
     financialKnowledge: _annualFinancialKnowledge, ...annualFoodCore } = input.food.annual;
   const carMonths = [...input.carMobility.months].sort((left, right) => left.month.localeCompare(right.month));
-  if (new Set(foodMonths.map(([value]) => value)).size !== 12 || new Set(carMonths.map(({ month: value }) => value)).size !== 12) throw new TypeError("GLOBAL_BACKGROUND_RHYTHM_MONTH_DUPLICATE");
   const detailMonths = carMonths.filter(({ detailAvailable, detail }) => detailAvailable && detail !== null);
   if (detailMonths.length !== carMonths.filter(({ detailAvailable }) => detailAvailable).length) throw new TypeError("GLOBAL_BACKGROUND_RHYTHM_DETAIL_AVAILABILITY_MISMATCH");
   const annualDestinations: GlobalBackgroundRhythmDestination[] = detailMonths.map(({ month: value }) => {
@@ -785,7 +784,7 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
     schemaVersion: "global-background-rhythms@v2",
     resource: globalBackgroundRhythmsResourceDefinition.resource,
     moduleKey: "RHYTHM",
-    period: { startMonth: foodMonths[0]![0], endMonth: foodMonths[11]![0] },
+    period: { startMonth: foodMonths[0]![0], endMonth: foodMonths.at(-1)![0] },
     food: {
       annual: { ...annualFoodCore, moneyQuality: qualityTuple(input.food.annual) },
       months: foodMonths,
@@ -816,7 +815,7 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
       methodVersion: input.carMobility.methodVersion,
       inputHash: input.carMobility.inputHash,
     },
-    quality: { food: { completeMonthCount: 12, reconciliationStatus: input.food.reconciliation.status }, carMobility: input.carMobility.annual.quality },
+    quality: { food: { completeMonthCount: monthCount, reconciliationStatus: input.food.reconciliation.status }, carMobility: input.carMobility.annual.quality },
     destinations: annualDestinations,
     publicationMeta: input.publicationMeta,
     resourceMeta: input.annualResourceMeta,
@@ -856,7 +855,8 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
   const monthlyBytes = monthlyDetails.map(({ payload }) => serializedBytes(payload));
   const maximumMonthlyDetailSerializedBytes = Math.max(0, ...monthlyBytes);
   const featureTotalSerializedBytes = annualSerializedBytes + monthlyBytes.reduce((sum, value) => sum + value, 0);
-  if (annualSerializedBytes > GLOBAL_BACKGROUND_RHYTHMS_ANNUAL_PAYLOAD_BUDGET_BYTES) {
+  const budgetScale = Math.max(1, monthCount / 12);
+  if (annualSerializedBytes > GLOBAL_BACKGROUND_RHYTHMS_ANNUAL_PAYLOAD_BUDGET_BYTES * budgetScale) {
     const highlights = input.food.months.map(({ month, compositionHighlights }) => ({ month, compositionHighlights }));
     const highlightEntries = input.food.months.flatMap(({ compositionHighlights }) => [
       ...compositionHighlights.courses,
@@ -878,8 +878,7 @@ export function buildGlobalBackgroundRhythmSnapshots(input: {
     })}`);
   }
   if (maximumMonthlyDetailSerializedBytes > GLOBAL_BACKGROUND_RHYTHM_MONTH_DETAIL_PAYLOAD_BUDGET_BYTES) throw new TypeError(`GLOBAL_BACKGROUND_RHYTHM_MONTH_BUDGET_EXCEEDED:${maximumMonthlyDetailSerializedBytes}`);
-  if (featureTotalSerializedBytes > GLOBAL_BACKGROUND_RHYTHMS_FEATURE_PAYLOAD_BUDGET_BYTES) throw new TypeError(`GLOBAL_BACKGROUND_RHYTHMS_FEATURE_BUDGET_EXCEEDED:${featureTotalSerializedBytes}`);
+  if (featureTotalSerializedBytes > GLOBAL_BACKGROUND_RHYTHMS_FEATURE_PAYLOAD_BUDGET_BYTES * budgetScale) throw new TypeError(`GLOBAL_BACKGROUND_RHYTHMS_FEATURE_BUDGET_EXCEEDED:${featureTotalSerializedBytes}`);
   const expectedFeatureSnapshotCount = 1 + monthlyDetails.length;
-  if (monthlyDetails.length > 12 || expectedFeatureSnapshotCount > GLOBAL_BACKGROUND_RHYTHMS_MAX_FEATURE_SNAPSHOTS) throw new TypeError("GLOBAL_BACKGROUND_RHYTHMS_SNAPSHOT_COUNT_INVALID");
   return { annual: parsedAnnual, monthlyDetails, annualSerializedBytes, maximumMonthlyDetailSerializedBytes, featureTotalSerializedBytes, detailAvailableMonths: detailMonths.map(({ month: value }) => value), expectedFeatureSnapshotCount };
 }

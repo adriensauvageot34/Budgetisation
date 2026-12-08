@@ -1,9 +1,9 @@
-import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { addDays, addMonths, parseLocalDate, parseYearMonth } from "@/core/time";
 import type { BootstrapAnalysisPeriod } from "@/server/bootstrap/types";
 
 const forecastStart = parseYearMonth("2026-08");
-const forecastEnd = parseYearMonth("2027-09");
+const forecastEnd = parseYearMonth("2027-12");
 export const forecastWindowMonths: readonly string[] = (() => {
   const months: string[] = [];
   for (let month = forecastStart; month <= forecastEnd; month = addMonths(month, 1)) months.push(month);
@@ -14,8 +14,6 @@ export function monthPlanningHref(month: string, view?: "bilan" | "previsions") 
   return `/mois-a-venir?month=${month}${view ? `&vue=${view}` : ""}`;
 }
 
-export const novemberForecastSimulationHref = monthPlanningHref("2026-11", "previsions") + "&simulation=juillet-2026";
-export const novemberForecastSimulationLabel = "Simuler novembre au 15 juillet";
 
 export function composerCalendarHref(month: string) {
   return `/mois-a-venir/composer/calendrier?month=${month}`;
@@ -39,19 +37,19 @@ export function globalAnalysisEntryHref(month = "") {
   return isWorkspaceMonth(month) ? `${globalAnalysisHref}?month=${month}` : globalAnalysisHref;
 }
 
-export function workspacePeriodHref(period: string, pathname: string) {
-  const realized = isArchivedRealizedMonth(period);
-  const pilot = period === JULY_COMPOSER_MONTH;
-  if (pathname === "/mois-a-venir/composer/bilan" && realized) return composerBalanceHref(period);
+export function workspacePeriodHref(period: string, pathname: string, currentMonth?: string) {
+  const realized = isArchivedRealizedMonth(period) || period === JULY_COMPOSER_MONTH;
+  if (pathname === "/mois-a-venir/composer/bilan" && (currentMonth === undefined
+    ? realized : isWorkspaceMonth(period) && period < currentMonth)) return composerBalanceHref(period);
   if (pathname === "/mois-a-venir/composer/calendrier" && isWorkspaceMonth(period)) {
     return composerCalendarHref(period);
   }
   if (realized || isImportedRealizedMonth(period)) return realizedComposerHref(period);
-  return pilot ? JULY_V2_HREF : monthPlanningHref(period);
+  return monthPlanningHref(period);
 }
 
 export function showsArchivedForecast(targetMonth: string, currentMonth: string, view: unknown): boolean {
-  return targetMonth < currentMonth && forecastWindowMonths.includes(targetMonth) && view !== "bilan";
+  return targetMonth < currentMonth && forecastWindowMonths.includes(targetMonth) && view === "previsions";
 }
 
 export function archivedForecastCutoff(month: string) {

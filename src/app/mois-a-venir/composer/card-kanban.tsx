@@ -5,11 +5,12 @@ import { cardLanes, type CardLane, type TrackedCard } from "@/server/phase2/card
 import { forecastMoney } from "../forecast-budget";
 import { monthGoalPosts, type MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 import { forecastFocusHref } from "../forecast-links";
-import { composerBalanceHref, composerCalendarHref, monthPlanningHref, novemberForecastSimulationHref } from "../month-entry";
-import { isArchivedRealizedMonth, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { composerBalanceHref, composerCalendarHref, monthPlanningHref } from "../month-entry";
+import { realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { monthLabel, plannedDayLabel } from "./display";
 import composer from "./composer.module.css";
 import styles from "./card-kanban.module.css";
+import { KanbanReceipt, KanbanTriage } from "./kanban-triage";
 
 const lanes = {
   incomplete: { label: "À compléter", icon: ClipboardPenLine, hint: "Date, lieu ou prix à préciser" },
@@ -20,16 +21,17 @@ const lanes = {
   lost: { label: "Perdues", icon: CalendarX2, hint: "Annulées ou non réalisées" },
 } satisfies Record<CardLane, { label: string; icon: typeof CalendarDays; hint: string }>;
 
-export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: { month: string; cutoff: string; cards: readonly TrackedCard[]; simulation?: boolean;
+export function CardKanban({ month, cutoff, cards, targets = {} }: { month: string; cutoff: string; cards: readonly TrackedCard[];
   targets?: Partial<Record<MonthGoalPost, string>>;
 }) {
   const grouped = Map.groupBy(cards, card => card.lane);
-  const forecast = month === JULY_COMPOSER_MONTH ? JULY_V2_HREF : simulation ? novemberForecastSimulationHref : monthPlanningHref(month, "previsions");
+  const past = month < cutoff.slice(0, 7);
+  const forecast = past ? monthPlanningHref(month, "bilan") : monthPlanningHref(month, "previsions");
   return <section className={styles.board} data-card-kanban aria-labelledby="card-kanban-title">
     <AppToolbarContent className={composer.compactToolbar}>
       <nav className={composer.reconstructionModes} aria-label="Vues de Composer">
         <Link className={composer.reconstructionLink} href={composerCalendarHref(month)}>Calendrier</Link>
-        {isArchivedRealizedMonth(month)
+        {past
           ? <Link className={composer.reconstructionLink} href={composerBalanceHref(month)}>Bilan du mois</Link>
           : <Link className={composer.reconstructionLink} href={forecast}>Prévisions</Link>}
         <Link className={composer.reconstructionLink} href={realizedComposerHref(month)}>Vue détaillée</Link>
@@ -40,6 +42,7 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
       <h1 id="card-kanban-title">Suivi des cartes <span>{monthLabel(month)}</span></h1>
       <p><CalendarDays size={15} aria-hidden /> Point au {plannedDayLabel(cutoff)}</p>
     </header>
+    <KanbanReceipt forecast={forecast}>
     <div className={styles.lanes}>
       {cardLanes.map(laneId => {
         const lane = lanes[laneId];
@@ -61,8 +64,9 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
               </>;
               const goal = card.goalPost;
               return <li key={card.id}>{card.href ? <Link href={card.href} prefetch={false}>{content}</Link> : <div>{content}</div>}
+                {card.triage && <KanbanTriage month={month} cutoff={cutoff} card={card} />}
                 {goal && targets[goal] != null && card.lane !== "lost" && <Link className={styles.goalLink} data-card-goal={goal}
-                  href={forecastFocusHref(month, { row: goal }, simulation)} prefetch={false}>
+                  href={forecastFocusHref(month, { row: goal })} prefetch={false}>
                   {monthGoalPosts[goal]} · objectif {forecastMoney(targets[goal])}
                 </Link>}
               </li>;
@@ -71,5 +75,6 @@ export function CardKanban({ month, cutoff, cards, simulation, targets = {} }: {
         </section>;
       })}
     </div>
+    </KanbanReceipt>
   </section>;
 }

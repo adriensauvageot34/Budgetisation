@@ -1,0 +1,46 @@
+.comparison {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #e8d8ee;
+  border-radius: 9px;
+  background: #fcf8fe;
+  color: var(--color-ink, #332248);
+  text-align: start;
+  font-size: .75rem;
+  line-height: 1.24;
+  font-variant-numeric: tabular-nums;
+}
+.heading, .context, .footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; }
+.heading, .footer { justify-content: space-between; }
+.heading strong, .heading b { font-size: .82rem; }
+.heading span, .context, .footer { color: #58466b; }
+.heading b, .context b, .footer b { color: #40275c; white-space: nowrap; }
+.context > span, .footer > span { display: inline-flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
+.scale { position: relative; display: block; height: 12px; }
+.scale::before {
+  content: "";
+  position: absolute;
+  inset: 5px 0 auto;
+  height: 3px;
+  border-radius: 3px;
+  background: #e9e0f0;
+}
+.scale > span { position: absolute; transform: translateX(-50%); }
+.scale .band { top: 4px; height: 5px; min-width: 3px; border-radius: 5px; background: #bea2d5; transform: none; }
+.mark { top: 2px; width: 9px; height: 9px; border: 1px solid white; border-radius: 50%; background: #583583; }
+.markKey { display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px; border-radius: 50%; vertical-align: 1px; background: #583583; }
+.target { top: 0; width: 2px; height: 12px; background: #a05230; }
+.reference { top: 2px; width: 2px; height: 9px; background: #6b5481; }
+.bandKey, .referenceKey, .targetKey { display: inline-block; flex: none; align-self: center; }
+.bandKey { width: 9px; height: 4px; border-radius: 4px; background: #bea2d5; }
+.referenceKey, .targetKey { width: 2px; height: 8px; background: #6b5481; }
+.targetKey { background: #a05230; }
+.status { padding: 1px 5px; border-radius: 4px; font-weight: 720; }
+.status[data-goal-state="under"] { color: #295442; background: #e6f0e9; }
+.status[data-goal-state="over"] { color: #804523; background: #faecdf; }
+.status[data-goal-state="neutral"] { background: #f0e8f6; }
+:global([data-density="1"]) .comparison { padding-block: 4px; gap: 2px; font-size: .69rem; }
+:global([data-density="1"]) :is(.scale, .position) { display: none; }

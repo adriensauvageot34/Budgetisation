@@ -16,6 +16,7 @@ import { PERSONA_EDITORIAL_SCHEMA_VERSION, type resolveGlobalPersonaEditorial } 
 import { getBootstrapContext } from "@/server/bootstrap/context";
 import { createAuthorizedRuntimeContext, type AuthorizedRuntimeContext } from "@/server/canonical/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
+import { readBankBalanceSeries } from "@/server/phase2/bank-statements";
 import { SupabaseGlobalManifestStore } from "@/server/analytics/materialization/global-manifest-store";
 import { GlobalGenerationPin } from "./global-generation";
 import { executeGlobalV2SnapshotQuery } from "./global-v2-runtime";
@@ -52,7 +53,8 @@ async function activeGeneration(input: { readonly client: SupabaseClient; readon
     .is("invalidated_at", null);
   if (countError !== null) throw countError;
   if (count !== manifest.requiredQueryKeys.length) throw new TypeError("GLOBAL_ACTIVE_MANIFEST_INCOMPLETE");
-  if (String(input.context.dataRevision) !== manifest.sourceRevision || Number(input.context.analyticsRevision) !== publicationMeta.revision) {
+  // Publishing a monthly balance advances the household revision independently of this active global publication.
+  if (String(input.context.dataRevision) !== manifest.sourceRevision || Number(input.context.analyticsRevision) < publicationMeta.revision) {
     throw new TypeError("GLOBAL_ACTIVE_GENERATION_REVISION_MISMATCH");
   }
   return {
@@ -99,10 +101,14 @@ export async function readGlobalV2ProductionSnapshot(input: {
 
 export async function loadGlobalV2ProductionBundle() {
   const runtime = await createGlobalV2ProductionRuntime();
-  const initial = await readGlobalV2ProductionSnapshot({ runtime, resource: "analysis_global_manifest", params: {} });
+  const certifiedThrough = runtime.generation.scope.time.certifiedThrough;
+  const [initial, bankBalances] = await Promise.all([
+    readGlobalV2ProductionSnapshot({ runtime, resource: "analysis_global_manifest", params: {} }),
+    readBankBalanceSeries(runtime.context, certifiedThrough).catch(() => []),
+  ]);
   return {
-    bundle: { initial: initial.data as GlobalInitialReadModel },
-    certifiedThrough: runtime.generation.scope.time.certifiedThrough,
+    bundle: { initial: initial.data as GlobalInitialReadModel, bankBalances },
+    certifiedThrough,
   };
 }
 

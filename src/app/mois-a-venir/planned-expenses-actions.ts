@@ -2,6 +2,7 @@
 
 import { projectGoogleDestination } from "@/domain/phase2/planned-project";
 import Big from "big.js";
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getAuthenticatedBootstrapClient } from "@/server/bootstrap/auth";
 import { getCurrentHousehold } from "@/server/bootstrap/queries";
@@ -13,6 +14,7 @@ import {
   createPlannedExpense, deletePlannedExpense,
   declarePlannedExpense, readPlannedExpenses, reportPlannedExpense,
   restorePlannedExpense, preparePlannedExpenseSimulation, updatePlannedExpense,
+  setPlannedExpenseCancelled,
   resolvePlannedExpenseDraft,assertPlannedExpenseCreationReplay,isPlannedExpenseDeclarationReplay,
 } from "@/server/phase2/planned-expenses";
 import { plannedMutationIssue, type PlannedResult, type PlannedWriteCommand } from "@/domain/phase2/planned-mutations";
@@ -26,6 +28,10 @@ import { plannedJourneyTiming, isTimedFamilyVisit } from "@/domain/phase2/planne
 import { projectPlannedExpenseImpact } from "@/server/phase2/planned-impact";
 
 import { planningDate } from "@/server/phase2/planning-date";
+import { getPlannedExpenseDateRange } from "@/domain/phase2/planned-dates";
+import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { readSavingsGoal } from "@/server/phase2/savings-goals";
+import { forecastExtraAmount } from "@/domain/phase2/forecast-extra";
 
 const euro = (value: Big) => value.toFixed(2);
 const scenarios = ["low", "central", "high"] as const;
@@ -64,10 +70,6 @@ async function result<T>(work: () => Promise<T>): Promise<PlannedResult<T>> {
     return { ok: false, issue: plannedMutationIssue(blockedReal?new TypeError("PLANNED_EFFECTIVE_REAL_RECONCILIATION_REQUIRED"):error) };
   }
 }
-function requireMonthlyResources(context: Awaited<ReturnType<typeof monthContext>>) {
-  if ((["benefit:swile", "benefit:edenred"] as const).some((key) => context.inputs.declaredResources[key] === undefined))
-    throw new TypeError("PLANNED_EXPENSE_MONTH_RESOURCES_REQUIRED");
-}
 type Context=Awaited<ReturnType<typeof monthContext>>;
 async function prepare(context:Context,raw:unknown,editedId?:string,purpose:"PREVIEW"|"WRITE"="WRITE",status?:"PLANNED"|"DECLARED_REALIZED",id?:string) {
   const effective=await context.effective();
@@ -92,7 +94,6 @@ function scopedExpense(context:Context,id:string) {
 }
 async function preview(targetMonth: string, rawDraft: unknown, editedId?: string, reality=false,id?:string) {
   const context = await monthContext(targetMonth);
-  requireMonthlyResources(context);
   const {draft,scenario,effective,economicKnown,preview:planPreview}=await prepare(context,rawDraft,editedId,"PREVIEW",reality?"DECLARED_REALIZED":undefined,id);
   let keepExisting=false;
   if(editedId)try{effective.assertIndependent(editedId);}catch(error){
@@ -169,7 +170,6 @@ export async function estimatePlannedRoute(targetMonth: string,
 export async function savePlannedExpense(targetMonth: string, rawDraft: unknown, command: PlannedWriteCommand) {
   return result(async () => {
     const context = await monthContext(targetMonth);
-    requireMonthlyResources(context);
     const editedId = command.expectedUpdatedAt ? command.id : undefined;
     const receipt=!editedId&&context.saved.find(row=>row.id===command.id);
     if(receipt){
@@ -201,7 +201,6 @@ export async function confirmPlannedExpenseReality(targetMonth: string, rawDraft
   command: PlannedWriteCommand, correction = false) {
   return result(async () => {
     const context = await monthContext(targetMonth);
-    requireMonthlyResources(context);
     const previous=scopedExpense(context,command.id);
     if(!correction&&previous.status==="DECLARED_REALIZED"){
       const resolved=await resolvePlannedExpenseDraft(context.supabase,context.household.householdId,targetMonth,rawDraft);
@@ -240,7 +239,6 @@ export async function reportPlannedExpenseAction(targetMonth: string, command: P
     const expense = await reportPlannedExpense(context.supabase, context.household.householdId, command.id,
       context.user.id, plannedDate, command.expectedUpdatedAt!, async (draft, destinationMonth) => {
         const destination = destinationMonth === targetMonth ? context : await monthContext(destinationMonth);
-        requireMonthlyResources(destination);
         const resolved=await prepare(destination,draft,destinationMonth===targetMonth?command.id:undefined,"WRITE",undefined,command.id);
         if(destinationMonth!==targetMonth)effective.evaluate(effective.inputs,effective.expenses.filter(row=>row.id!==command.id));
         await effective.assertCurrent();await resolved.effective.assertCurrent();
@@ -260,4 +258,114 @@ export async function removePlannedExpense(targetMonth: string, command: Planned
     revalidatePath("/mois-a-venir");
     return freshReadModel(targetMonth, command.id);
   });
+}
+
+export async function changeKanbanCard(targetMonth: string, id: string, version: string,
+  action: "cancel" | "restore" | "declare" | "match" | "move", value?: string) {
+    try {
+      const context = await monthContext(targetMonth);
+      if (targetMonth < context.today.slice(0, 7) || !["cancel", "restore", "declare", "match", "move"].includes(action))
+        throw new TypeError("KANBAN_ACTION_UNAVAILABLE");
+      const rows = action === "restore"
+        ? await readPlannedExpenses(context.supabase, context.household.householdId, targetMonth, { includeCancelled: true }) : context.saved;
+      const previous = rows.find(row => row.id === id);
+      if (!previous || previous.updatedAt !== version) throw new TypeError("PLANNED_EXPENSE_EDIT_STALE");
+      const effective = await context.effective();
+      effective.assertIndependent(id);
+      const initial = effective.evaluate();
+      if (initial.scenario.observationMatches.some(match => match.plannedExpenseId === id))
+        throw new TypeError("KANBAN_CARD_MATCHED");
+      const { central: before } = initial.scenario.economicPlan?.narrative.final ?? { central: null };
+      if (action === "cancel" || action === "restore") {
+        const expenses = action === "cancel" ? effective.expenses.filter(row => row.id !== id) : [...effective.expenses, previous];
+        effective.evaluate(effective.inputs, expenses);
+        await setPlannedExpenseCancelled(context.supabase, previous, context.user.id, version, action === "cancel", effective.assertCurrent);
+      } else if (action === "move") {
+        const destinationMonth = isForecastDate(value) ? value.slice(0, 7) : null;
+        if (!isForecastDate(value) || value < context.today || ![targetMonth, nextForecastMonth(targetMonth)].includes(destinationMonth!)
+          || previous.context.repair?.deposit && destinationMonth !== targetMonth)
+          throw new TypeError("KANBAN_ACTION_UNAVAILABLE");
+        const destination = destinationMonth === targetMonth ? context : await monthContext(destinationMonth!);
+        await reportPlannedExpense(context.supabase, context.household.householdId, id, context.user.id, value, version, async draft => {
+          const prepared = await prepare(destination, draft, destination === context ? id : undefined, "WRITE", undefined, id);
+          await effective.assertCurrent();
+          await prepared.effective.assertCurrent();
+        });
+      } else {
+        const end = getPlannedExpenseDateRange(previous).endDate ?? previous.plannedDate;
+        if (!end || end > context.today || previous.context.project?.unpricedComponents?.length)
+          throw new TypeError("KANBAN_ACTION_UNAVAILABLE");
+        const candidate = action === "match" ? initial.scenario.economicPlan?.observationCandidates[id]
+          ?.find(item => item.kind + ":" + item.id === value) : null;
+        if (action === "match" && !candidate) throw new TypeError("KANBAN_ACTION_UNAVAILABLE");
+        const draft = { familyKey: previous.familyKey, subtypeKey: previous.subtypeKey, title: previous.title,
+          plannedDate: previous.plannedDate, costItems: previous.costItems,
+          context: candidate ? { ...previous.context, realityLink: { kind: candidate.kind, id: candidate.id,
+            linkedAt: new Date().toISOString(), linkMode: "USER_CONFIRMED" } } : previous.context };
+        await declarePlannedExpense(context.supabase, context.household.householdId, id, context.user.id, draft, version,
+          async resolved => { await prepare(context, resolved, id, "WRITE", "DECLARED_REALIZED"); await effective.assertCurrent(); },
+          previous.status === "DECLARED_REALIZED");
+      }
+      revalidatePath("/mois-a-venir");
+      try {
+        const updated = await freshReadModel(targetMonth, id);
+        return { ok: true as const, after: updated.economicKnown ? updated.scenario.economicPlan?.narrative.final.central ?? null : null,
+          before: initial.economicKnown ? before : null };
+      } catch {
+        return { ok: true as const, after: null, before: null };
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return { ok: false as const, message: "La carte ou ses preuves ont changé. Actualisez le tableau ou ouvrez la carte pour vérifier ses détails." };
+    }
+}
+
+export async function registerForecastPurchase(fields: { id: string; month: string; label: string; amount: string; paymentDate: string;
+  repair?: { appointmentDate?: string; deposit?: string; depositDate?: string };
+  savings?: { goalId: string; useReservation: boolean } }) {
+  try {
+    const context = await monthContext(fields.month);
+    const amount = forecastExtraAmount(fields.amount);
+    const label = fields.label.trim();
+    const validPayment = (date: string | undefined) => isForecastDate(date) && date.startsWith(fields.month + "-") && date >= context.today;
+    if (!amount || !label || label.length > 120 || !validPayment(fields.paymentDate) || fields.repair && fields.savings)
+      throw new TypeError("FORECAST_PURCHASE_FIELDS");
+    const goal = fields.savings ? await readSavingsGoal(context.supabase, context.household.householdId, fields.savings.goalId) : null;
+    if (fields.savings && (!goal || goal.abandoned || goal.purchasedComplete)) throw new TypeError("FORECAST_PURCHASE_CLOSED_GOAL");
+    const repair = fields.repair;
+    const deposit = repair?.deposit ? forecastExtraAmount(repair.deposit) : undefined;
+    if (repair?.appointmentDate && (!isForecastDate(repair.appointmentDate) || repair.appointmentDate < context.today)
+      || repair?.deposit && (!deposit || !validPayment(repair.depositDate) || repair.depositDate! > fields.paymentDate || new Big(deposit).gte(amount)))
+      throw new TypeError("FORECAST_PURCHASE_FIELDS");
+    // Stable line identities allow a failed response to be retried under the same request ID.
+    const balanceLine = { id: fields.id, assetKey: null, baselineKey: null, quantity: "1",
+      label, unitAmount: deposit ? new Big(amount).minus(deposit).toFixed(2) : amount };
+    const existing = context.saved.find(row => row.id === fields.id);
+    const key = createHash("sha256").update(fields.id + ":deposit").digest("hex");
+    const depositId = deposit ? [key.slice(0, 8), key.slice(8, 12), "4" + key.slice(13, 16), "8" + key.slice(17, 20), key.slice(20, 32)].join("-") : null;
+    const draft: PlannedExpenseDraft = { familyKey: "purchase",
+      subtypeKey: repair ? "automotive" : goal?.project === "christmas" ? "gift" : "other_purchase",
+      title: label, plannedDate: fields.paymentDate,
+      costItems: deposit && depositId ? [balanceLine, { ...balanceLine, id: depositId, label: "Acompte", unitAmount: deposit }] : [balanceLine],
+      context: repair ? { repair: { ...(repair.appointmentDate ? { appointmentDate: repair.appointmentDate } : {}),
+        ...(depositId && repair.depositDate ? { deposit: { costItemId: depositId, date: repair.depositDate } } : {}) } }
+        : goal && fields.savings ? { savingsFunding: fields.savings,
+          ...(goal.project === "christmas" && goal.recipient ? { gift: { recipient: goal.recipient, occasion: "Noël" } } : {}) } : {} };
+    const effective = await context.effective();
+    const resolved = await resolvePlannedExpenseDraft(context.supabase, context.household.householdId, fields.month, draft);
+    if (existing) assertPlannedExpenseCreationReplay(existing, resolved, context.user.id, fields.month);
+    else {
+      const prepared = await preparePlannedExpenseSimulation(context.supabase, context.household.householdId,
+        effective.forecast, effective.inputs, effective.expenses, resolved, effective.asOf, undefined, "WRITE",
+        { id: fields.id, actorId: context.user.id, simulate: expenses => effective.evaluate(effective.inputs, expenses).scenario });
+      await createPlannedExpense(context.supabase, context.household.householdId, fields.month, context.user.id,
+        prepared.draft, fields.id, effective.assertCurrent);
+    }
+    revalidatePath("/mois-a-venir");
+    if (goal) revalidatePath("/cagnottes");
+    return { ok: true as const, id: fields.id };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { ok: false as const, message: "Vérifiez les dates et le montant. Pour un acompte, indiquez une date dans ce mois et un montant inférieur au devis." };
+  }
 }

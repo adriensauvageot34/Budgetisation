@@ -1,7 +1,7 @@
 import "server-only";
 import Big from "big.js";
 import { referenceQuantile, referenceMobilityDays, RESTAURANT_SUBCATEGORIES, TOBACCO_SUBCATEGORIES,
-  type EconomicReferenceEntry, type MonthReferenceEvidence, type MonthReferencePlan, type MobilityReferenceLeg } from "./month-reference";
+  type EconomicReferenceEntry, type MonthReferenceEvidence, type MonthReferencePlan, type MobilityReferenceLeg, type StatisticalComponent } from "./month-reference";
 import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import type { MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
@@ -10,6 +10,9 @@ import { forecastTemporalPolicy, type ForecastTemporalMode } from "./forecast-te
 import { makeAsOfContext, opportunityState, requiredForecastSources, safeToExpire, emptyCostRange, sumCostRanges,
   type AsOfContext, type EvidenceSource, type SourceCoverage, type ForecastOpportunity, type OpportunityState } from "./forecast-opportunities";
 import { economicObservations, reconcilePlannedObservations, type BankObservation, type PlannedObservationMatch } from "./planned-observation-reconciliation";
+import { cashFuelSubcategory, forecastHistorySlot, historicalMonthRange, isAdditionalLeisure, isForecastFuelUsage, isOtherConstraint, monthlyEssentialKey, monthlyFuelKey, monthlyHistoricalKeys,
+  monthlyLeisureKey, MONTHLY_FORECAST_FIRST_TARGET, type HistoricalMonthRange } from "./forecast-monthly-history";
+import { forecastFuelUse, type ForecastFuelUse } from "./forecast-fuel-use";
 
 export type CostRange = Readonly<{ low: string; central: string; high: string }>;
 export type FundingRange = Readonly<{ low: string | null; central: string | null; high: string | null }>;
@@ -30,6 +33,8 @@ export type RemainingCategory = Readonly<{ key: string; label: string; alreadyRe
   decisionCapabilities?: import("@/domain/phase2/month-choice-contract").CategoryDecisionCapabilities;
   method: "CUMULATIVE_CURVE" | "CADENCE" | "WORKDAYS" | "CONDITIONAL_OCCURRENCES" | "PUBLISHED_FALLBACK";
   evidenceMonths: number; usualAtThisPoint: string | null; pace: "BELOW" | "USUAL" | "SLIGHTLY_ABOVE" | "ABOVE" | null;
+  monthlyHistory?: HistoricalMonthRange;
+  minimumMonth?: string;
   shift: "UP" | "DOWN" | null; occurrenceDistribution: OccurrenceDistribution | null; jointSamples: Readonly<Record<string, string>>;
   remaining: CostRange; projectedMonth: CostRange; baselineProvision: CostRange;
   habitualProjectGross: string; habitualPlannedGross: string; habitualDeclaredGross: string; absorbedByHabit: CostRange;
@@ -37,7 +42,7 @@ export type RemainingCategory = Readonly<{ key: string; label: string; alreadyRe
   expectedOccurrences: Readonly<{ low: number; central: number; high: number }> | null;
   conditionalMedianAmount: string | null; plannedOccurrencesAbsorbingHabit: number; plannedOccurrencesExtra: number;
   confidence: "LOW" | "MEDIUM" | "HIGH"; observationCount: number; explanation: string;
-  observedEconomic: string; declaredRealizedEconomic: string; plannedEconomic: string;
+  observedEconomic: string; bankConfirmed?: string; declaredRealizedEconomic: string; plannedEconomic: string;
   pendingExpectedEconomic: CostRange; futureExpectedEconomic: CostRange; remainingForecastEconomic: CostRange;
   expiredExpectedEconomic: string; cancelledEconomic: string; plannedBankCash: string;
   remainingForecastBankCash: FundingRange; expectedFunding: Readonly<Record<"BANK" | "SWILE" | "EDENRED", FundingRange>> & Readonly<{ UNKNOWN?: FundingRange }>;
@@ -52,11 +57,14 @@ export type RemainingMonthPrediction = Readonly<{ essential: readonly RemainingC
   essentialProvision: CostRange; optionalProvision: CostRange; projectImpact: CostRange; absorbedByHabit: CostRange;
   essentialRemaining: CostRange; optionalRemaining: CostRange; importedEssential: string; importedOptional: string;
   remainingDays: number; remainingWorkdays: number; observedThrough: string | null; latestObservedBookingDate: string | null;
-  currentImportsMissing: boolean; trainingMonths: readonly string[]; limitationCodes: readonly string[] }>;
+  currentImportsMissing: boolean; trainingMonths: readonly string[]; limitationCodes: readonly string[];
+  fuelPurchaseHistory?: HistoricalMonthRange; fuelUse?: ForecastFuelUse; fuelUsageIncluded?: string;
+  monthlyHistoryPeriod?: { start: string; end: string } }>;
 export type ForecastCalibration = Readonly<Partial<Record<string, { bias: string; absoluteError: string; count: number; horizon: string }>>>;
 const keys = ["low", "central", "high"] as const;
 const money = (n: Big | number | string) => new Big(n).round(2).toFixed(2);
 const positive = (n: Big) => n.gt(0) ? n : new Big(0);
+const maximum = (a: Big, b: string) => a.gte(b) ? a : new Big(b);
 const range = (fn: (key: typeof keys[number]) => Big | number | string): CostRange => Object.fromEntries(keys.map(key => [key, money(fn(key))])) as CostRange;
 const quantiles = (values: readonly number[]): CostRange => range(key => values.length ? referenceQuantile(values, { low: .25, central: .5, high: .75 }[key]) : 0);
 const monthAt = (month: string, delta: number) => { const d = new Date(`${month}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + delta); return d.toISOString().slice(0, 7); };
@@ -67,16 +75,24 @@ export function remainingMonthDays(month: string, asOf: string) {
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
 const workday = (date: string) => ![0, 6].includes(weekday(date));
 export const matchesForecastCategory = (key: string, row: EconomicReferenceEntry): boolean => {
+  if (key === monthlyFuelKey) return row.subcategory === cashFuelSubcategory;
   const workMeal = row.need === "Repas du midi au travail" || row.preciseType === "Repas du midi au travail";
   if (key === "adrien-work-meals" || key === "manon-work-meals") return workMeal && row.person === (key === "adrien-work-meals" ? "Adrien" : "Manon");
   if (key === "adrien-work-coffee") return row.subcategory === "Café au travail" && (row.person === "Adrien" || row.person === null);
   if (key === "household-restaurants") return !workMeal && RESTAURANT_SUBCATEGORIES.some(s => s === row.subcategory);
   if (key === "groceries") return row.need === "Courses alimentaires du foyer" || row.subcategory === "Courses alimentaires";
   if (key === "tobacco-vape") return TOBACCO_SUBCATEGORIES.some(s => s === row.subcategory);
+  if (key === monthlyLeisureKey || key === monthlyEssentialKey) {
+    if (monthlyHistoricalKeys.slice(0, 3).some(other => matchesForecastCategory(other, row))
+      || workMeal || matchesForecastCategory("adrien-work-coffee", row)) return false;
+    return key === monthlyLeisureKey ? isAdditionalLeisure(row) : isOtherConstraint(row) && !isAdditionalLeisure(row);
+  }
   return false;
 };
 const labels: Record<string, string> = { groceries: "Courses", "tobacco-vape": "Tabac & vape", "manon-work-mobility": "Trajets travail · Manon",
-  "adrien-work-meals": "Repas travail · Adrien", "manon-work-meals": "Repas travail · Manon", "adrien-work-coffee": "Café travail · Adrien", "household-restaurants": "Restaurants du foyer" };
+  "adrien-work-meals": "Repas travail · Adrien", "manon-work-meals": "Repas travail · Manon", "adrien-work-coffee": "Café travail · Adrien", "household-restaurants": "Restaurants et livraisons",
+  [monthlyLeisureKey]: "Activités et achats facultatifs", [monthlyEssentialKey]: "Autres charges variables nécessaires",
+  [monthlyFuelKey]: "Pleins et achats de carburant" };
 const byDay = (rows: readonly EconomicReferenceEntry[]) => {
   const map = new Map<string, number>(); for (const row of rows) map.set(row.date, (map.get(row.date) ?? 0) + Number(row.amount)); return map;
 };
@@ -84,7 +100,8 @@ const fundingZero = (): FundingRange => emptyCostRange();
 /** Source-complete history can estimate funding. Missing eligible wallet history leaves Bank unknown. */
 function expectedFunding(key: string, remaining: CostRange, rows: readonly EconomicReferenceEntry[], months: readonly string[], evidence: MonthPredictionEvidence) {
   if (key === "manon-work-mobility") return { BANK: fundingZero(), SWILE: fundingZero(), EDENRED: fundingZero() };
-  if (key === "tobacco-vape") return { BANK: remaining, SWILE: fundingZero(), EDENRED: fundingZero() };
+  if (key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey || key === monthlyFuelKey)
+    return { BANK: remaining, SWILE: fundingZero(), EDENRED: fundingZero() };
   if (new Big(remaining.high).eq(0)) return { BANK: fundingZero(), SWILE: fundingZero(), EDENRED: fundingZero() };
   // Dated personal meal funding is resolved once in benefit-wallet-funding.ts.
   if (key === "adrien-work-meals" || key === "manon-work-meals") return {
@@ -110,6 +127,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
   mode?: ForecastTemporalMode): RemainingMonthPrediction {
   const policy = forecastTemporalPolicy(mode);
   const month = reference.targetMonth, context = makeAsOfContext(month, asOf, evidence.timezone, evidence.coverageBySource);
+  const useMonthlyHistory = policy.preserveMonthlyHabit && month >= MONTHLY_FORECAST_FIRST_TARGET;
   // Same owner and same historical models: evaluate an unconsumed full-month prior.
   // Only explicit facts consume this envelope in SAFE mode, never calendar silence.
   const monthlyPrior = policy.preserveMonthlyHabit ? forecastRemainingMonth(reference,
@@ -122,6 +140,20 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
   const start = monthAt(end, -4) < evidence.history.startMonth ? evidence.history.startMonth : monthAt(end, -4);
   const months: string[] = []; for (let cursor = start; cursor <= end; cursor = monthAt(cursor, 1)) months.push(cursor);
   const historical = evidence.history.economicEntries.filter(r => r.date.slice(0, 7) >= start && r.date.slice(0, 7) <= end && r.date < `${boundary}-01`);
+  const historyMonths: string[] = [];
+  for (let cursor = evidence.history.startMonth; useMonthlyHistory && cursor <= end; cursor = monthAt(cursor, 1)) {
+    if (evidence.history.closedMonths?.includes(cursor) ?? true) historyMonths.push(cursor);
+  }
+  const budgetHistory = new Map<string, HistoricalMonthRange>();
+  if (useMonthlyHistory) for (const key of monthlyHistoricalKeys) {
+    const bankOnly = key === "tobacco-vape" || key === monthlyLeisureKey || key === monthlyEssentialKey || key === monthlyFuelKey;
+    const entries = evidence.history.economicEntries.filter(row => matchesForecastCategory(key, row));
+    if (key === monthlyFuelKey && !entries.some(row => row.amountStatus !== "PARTIAL"
+      && historyMonths.includes(row.date.slice(0, 7)) && Number(row.amount) > 0)) continue;
+    const history = historicalMonthRange(entries,
+      historyMonths, bankOnly ? evidence.completeMonthsBySource?.BANK : []);
+    if (history) budgetHistory.set(key, history);
+  }
   const current = evidence.currentEconomicEntries.filter(r => r.date.startsWith(month) && r.date <= asOf);
   const reconciliation = reconcilePlannedObservations(expenses, current, matchesForecastCategory, evidence.personNamesById);
   const activeExpenses = reconciliation.unmatchedExpenses;
@@ -139,7 +171,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       const person = key === "adrien-work-meals" ? "Adrien" : key === "manon-work-meals" ? "Manon" : null;
       const refs = [...(expense.context?.participantPersonIds ?? []), ...(expense.context?.participantRefs ?? []).flatMap(r => r.kind === "HOUSEHOLD_PERSON" ? [r.personId] : [])];
       const samePersonMeal = module === "work_meal" && person !== null && refs.some(id => evidence.personNamesById[id] === person);
-      if (item.baselineKey === key) {
+      if ((useMonthlyHistory && budgetHistory.has(key) ? forecastHistorySlot(item, expense.context) : item.baselineKey) === key) {
         const previous = habitual.get(identity);
         habitual.set(identity, { id: expense.id, date: expense.plannedDate ?? null, status: expense.status,
           amount: (previous?.amount ?? new Big(0)).plus(plannedLineGross(item)), bank: (previous?.bank ?? new Big(0))
@@ -149,8 +181,18 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     }
     return { habitual: [...habitual.values()], extra: extra.size, occupied };
   };
-  const categories = [...reference.necessary, ...reference.flexible].map(part => {
-    const key = part.key, optional = reference.flexible.some(p => p.key === key), requiredSources = requiredForecastSources(key);
+  const supplemental = [monthlyEssentialKey, monthlyLeisureKey, monthlyFuelKey].flatMap<StatisticalComponent>(key => {
+    const history = budgetHistory.get(key);
+    return history ? [{ key, ...history, method: "MONTHLY_P25_MEDIAN_P75", observationCount: history.months.length,
+      provenance: ["financial_economic_cost_canonical"], note: null }] : [];
+  });
+  const fuelPurchaseHistory = budgetHistory.get(monthlyFuelKey);
+  const cardFuelUsage = fuelPurchaseHistory ? activeExpenses.flatMap(expense => expense.costItems).filter(isForecastFuelUsage)
+    .reduce((sum, item) => sum.plus(plannedLineGross(item)), new Big(0)) : new Big(0);
+  const necessary = fuelPurchaseHistory ? reference.necessary.filter(part => part.key !== "manon-work-mobility") : reference.necessary;
+  const categories = [...necessary, ...reference.flexible, ...supplemental].map(part => {
+    const key = part.key, optional = key === monthlyLeisureKey || reference.flexible.some(p => p.key === key), requiredSources = requiredForecastSources(key);
+    const monthlyHistory = budgetHistory.get(key);
     const rows = historical.filter(r => matchesForecastCategory(key, r)), actualRows = current.filter(r => matchesForecastCategory(key, r));
     const slot = slots(key), habitGross = slot.habitual.reduce((n, s) => n.plus(s.amount), new Big(0));
     let observed = actualRows.reduce((n, r) => n.plus(r.amount), new Big(0));
@@ -174,40 +216,56 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     };
     let basePending = emptyCostRange(), baseFuture = emptyCostRange(), baseline = emptyCostRange();
     const prior = monthlyPrior && [...monthlyPrior.essential, ...monthlyPrior.optional].find(c => c.key === key);
-    if (prior) {
-      method = prior.method; unit = prior.conditionalMedianAmount; probability = prior.probability;
-      confidence = prior.confidence; cadences.push(...(prior.cadences ?? []));
-      prior.limitationCodes.filter(code => code.includes("RARE_CADENCE") || code.includes("SPARSE") || code.includes("UNIDENTIFIED"))
-        .forEach(code => limitations.add(code));
+    if (prior || monthlyHistory) {
       limitations.add("FULL_MONTH_SAFE_NO_TIME_DECAY");
-      const mobility = key === "manon-work-mobility";
-      if (mobility) observed = actualMobility.reduce((n, r) => n.plus(r.commute).plus(r.detour ?? 0), new Big(0));
-      for (const opportunity of prior.opportunities) {
-        const suffix = opportunity.id.split(":").at(-1)!;
-        const actual = actualRows.filter(r => r.date === opportunity.date && (key !== "tobacco-vape" || r.subcategory === suffix));
-        const trip = mobility ? actualMobility.find(r => r.date === opportunity.date) : undefined;
-        const fact = actual[0];
-        const ref = trip ? { kind: "MOBILITY" as const, id: `commute:${trip.date}` }
-          : fact ? { kind: fact.purchaseEventId ? "PURCHASE_EVENT" as const : "OPERATION" as const, id: fact.purchaseEventId ?? fact.operationId } : undefined;
-        const amount = trip ? money(new Big(trip.commute).plus(trip.detour ?? 0)) : money(actual.reduce((n, r) => n.plus(r.amount), new Big(0)));
-        add(opportunity.date, opportunity.probability, opportunity.expectedEconomic, amount, ref, suffix, opportunity.state === "CANCELLED");
+      if (prior) {
+        method = prior.method; unit = prior.conditionalMedianAmount; probability = prior.probability;
+        confidence = prior.confidence; cadences.push(...(prior.cadences ?? []));
+        prior.limitationCodes.filter(code => code.includes("RARE_CADENCE") || code.includes("SPARSE") || code.includes("UNIDENTIFIED"))
+          .forEach(code => limitations.add(code));
+        const mobility = key === "manon-work-mobility";
+        if (mobility) observed = actualMobility.reduce((n, r) => n.plus(r.commute).plus(r.detour ?? 0), new Big(0));
+        for (const opportunity of prior.opportunities) {
+          const suffix = opportunity.id.split(":").at(-1)!;
+          const actual = actualRows.filter(r => r.date === opportunity.date && (key !== "tobacco-vape" || r.subcategory === suffix));
+          const trip = mobility ? actualMobility.find(r => r.date === opportunity.date) : undefined;
+          const fact = actual[0];
+          const ref = trip ? { kind: "MOBILITY" as const, id: `commute:${trip.date}` }
+            : fact ? { kind: fact.purchaseEventId ? "PURCHASE_EVENT" as const : "OPERATION" as const, id: fact.purchaseEventId ?? fact.operationId } : undefined;
+          const amount = trip ? money(new Big(trip.commute).plus(trip.detour ?? 0)) : money(actual.reduce((n, r) => n.plus(r.amount), new Big(0)));
+          add(opportunity.date, opportunity.probability, opportunity.expectedEconomic, amount, ref, suffix, opportunity.state === "CANCELLED");
+        }
       }
-      const publishedFallback = new Big(prior.remaining.high).eq(0) && new Big(part.high ?? 0).gt(0) && prior.observationCount < 3;
+      const publishedFallback = !monthlyHistory && prior && new Big(prior.remaining.high).eq(0) && new Big(part.high ?? 0).gt(0) && prior.observationCount < 3;
       if (publishedFallback) { limitations.add("SAFE_PUBLISHED_MONTHLY_PRIOR"); confidence = "LOW"; }
-      const envelope = publishedFallback ? range(k => part[k] ?? 0) : prior.remaining;
-      const unconsumed = range(k => positive(new Big(envelope[k]).minus(observed)));
+      const envelope = monthlyHistory && context.temporalMode === "FUTURE_MONTH"
+        ? { low: money(Math.min(Number(monthlyHistory.low), Number(monthlyHistory.mean))), central: monthlyHistory.mean,
+          high: money(Math.max(Number(monthlyHistory.high), Number(monthlyHistory.mean))) }
+        : monthlyHistory ?? (publishedFallback ? range(k => part[k] ?? 0) : prior!.remaining);
+      const unconsumed = range(k => positive((key === monthlyFuelKey ? maximum(cardFuelUsage, envelope[k]) : new Big(envelope[k])).minus(observed)));
       // Bucket placement can move with the civil date; their sum cannot decay.
       const pendingWeight = draftOpportunities.filter(o => ["PENDING_OBSERVATION", "UNRESOLVED"].includes(o.state))
         .reduce((n, o) => n + Number(o.expectedEconomic.central), 0);
       const futureWeight = draftOpportunities.filter(o => o.state === "FUTURE").reduce((n, o) => n + Number(o.expectedEconomic.central), 0);
-      const pendingShare = pendingWeight + futureWeight > 0 ? pendingWeight / (pendingWeight + futureWeight)
+      let pendingShare = pendingWeight + futureWeight > 0 ? pendingWeight / (pendingWeight + futureWeight)
         : context.daysElapsed > 0 ? 1 : 0;
+      if (monthlyHistory && context.temporalMode === "CURRENT_MONTH") {
+        const totals = new Map(monthlyHistory.months.map(month => [month, 0]));
+        for (const row of evidence.history.economicEntries) {
+          const sampleMonth = row.date.slice(0, 7);
+          if (totals.has(sampleMonth) && Number(row.date.slice(8)) < Number(asOf.slice(8)) && matchesForecastCategory(key, row))
+            totals.set(sampleMonth, totals.get(sampleMonth)! + Number(row.amount));
+        }
+        const typicalSoFar = referenceQuantile([...totals.values()], .5);
+        const observedSoFar = actualRows.filter(row => row.date < asOf).reduce((sum, row) => sum + Number(row.amount), 0);
+        pendingShare = Math.min(1, Math.max(0, typicalSoFar - observedSoFar) / (Number(unconsumed.central) || 1));
+      }
       basePending = range(k => new Big(unconsumed[k]).times(pendingShare));
       baseFuture = range(k => new Big(unconsumed[k]).minus(basePending[k]));
-      const observedCount = mobility ? actualMobility.length : economicObservations(actualRows).reduce((n, r) => n + (r.occurrenceCount ?? 1), 0);
-      expectedOccurrences = prior.expectedOccurrences ? Object.fromEntries(keys.map(k => [k,
+      const observedCount = key === "manon-work-mobility" ? actualMobility.length : economicObservations(actualRows).reduce((n, r) => n + (r.occurrenceCount ?? 1), 0);
+      expectedOccurrences = prior?.expectedOccurrences ? Object.fromEntries(keys.map(k => [k,
         Math.max(0, prior.expectedOccurrences![k] - observedCount - slot.habitual.length)])) as NonNullable<RemainingCategory["expectedOccurrences"]> : null;
-      opportunities = prior.remainingOpportunities === null ? null : Math.max(0, prior.remainingOpportunities - observedCount - slot.habitual.length);
+      opportunities = prior?.remainingOpportunities == null ? null : Math.max(0, prior.remainingOpportunities - observedCount - slot.habitual.length);
     } else if (key === "groceries") {
       method = "CUMULATIVE_CURVE";
       // Historical tails are the curve. No daily pro-rata and no arbitrary early nowcast.
@@ -366,7 +424,7 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     const datedWorkAbsorption = prior ? range(k => Math.min(Number(baseline[k]), Number(datedCapacity[k]))) : datedCapacity;
     const freeBaseline = prior ? range(k => positive(new Big(baseline[k]).minus(datedWorkAbsorption[k]))) : baseline;
     const baseBeforeSlots = sumCostRanges([freeBaseline, datedWorkAbsorption]);
-    const capacity = key === "household-restaurants" && unit !== null ? range(k => new Big(unit!).times(slot.habitual.length)) : habitGross.toFixed(2);
+    const capacity = !monthlyHistory && key === "household-restaurants" && unit !== null ? range(k => new Big(unit!).times(slot.habitual.length)) : habitGross.toFixed(2);
     const undatedHabit = slot.habitual.filter(s => !draftOpportunities.some(o => o.state === "PLANNED" && o.date === s.date));
     const availableAbsorption = typeof capacity === "string" ? undatedHabit.reduce((n, s) => n.plus(s.amount), new Big(0)).toFixed(2) : capacity;
     // big.js has no static min; keep the bound explicit and auditable.
@@ -374,17 +432,18 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       ? freeBaseline[k] : typeof availableAbsorption === "string" ? availableAbsorption : availableAbsorption[k]));
     let remaining = range(k => positive(new Big(baseBeforeSlots[k]).minus(absorption[k])));
     const assumption = assumptions[key];
-    if (assumption) remaining = range(k => assumption.mode === "CUSTOM" ? assumption.amount! : new Big(remaining[k]).times(assumption.mode === "LOWER" ? FORECAST_POLICY.lowerFactor : FORECAST_POLICY.higherFactor));
+    if (assumption && assumption.scope !== "FUTURE") remaining = range(k => assumption.mode === "CUSTOM" ? assumption.amount! : new Big(remaining[k]).times(assumption.mode === "LOWER" ? FORECAST_POLICY.lowerFactor : FORECAST_POLICY.higherFactor));
     const horizon = policy.calibrationHorizon(asOf, month);
     const correction = calibration[`${key}:${horizon}`] ?? calibration[key];
     if (!assumption && correction && correction.count >= FORECAST_POLICY.calibrationMonths && correction.horizon === horizon) {
       const central = positive(new Big(remaining.central).plus(correction.bias));
       remaining = { low: money(positive(central.minus(correction.absoluteError))), central: money(central), high: money(central.plus(correction.absoluteError)) };
     }
-    if (optional && !correction) remaining = { ...remaining, low: "0.00" };
+    if (optional && !correction && !monthlyHistory) remaining = { ...remaining, low: "0.00" };
     const pendingShare = new Big(baseline.central).gt(0) ? Number(basePending.central) / Number(baseline.central) : 0;
     const pending = range(k => new Big(remaining[k]).times(pendingShare));
-    const future = range(k => new Big(remaining[k]).minus(pending[k]));
+    const future = assumption?.scope === "FUTURE" ? range(() => assumption.amount!) : range(k => new Big(remaining[k]).minus(pending[k]));
+    if (assumption?.scope === "FUTURE") remaining = sumCostRanges([pending, future]);
     const declared = slot.habitual.filter(s => s.status === "DECLARED_REALIZED").reduce((n, s) => n.plus(s.amount), new Big(0));
     const planned = habitGross.minus(declared), funding = expectedFunding(key, remaining, rows, months, evidence);
     if (funding.BANK.central === null) limitations.add("EXPECTED_FUNDING_UNKNOWN");
@@ -395,14 +454,19 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     const usual = months.length ? referenceQuantile(months.map(m => rows.filter(r => r.date.startsWith(m) && Number(r.date.slice(8)) < (context.daysElapsed + 1)).reduce((n, r) => n + Number(r.amount), 0)), .5) : null;
     const safe = context.daysElapsed > 0 && requiredSources.every(s => context.coverageBySource[s].safeThrough !== null && context.coverageBySource[s].safeThrough! >= allDays[Math.max(0, context.daysElapsed - 1)]!);
     const ratio = usual && safe ? observed.toNumber() / usual : null;
+    const bankConfirmed = actualRows.reduce((sum, row) => sum.plus(row.bankConfirmedCash
+      ?? (row.amountStatus !== "PARTIAL" && (!row.purchaseEventId || row.bankPaymentObserved) ? row.funding?.BANK ?? 0 : 0)), new Big(0));
     return { key, label: part.decisionCapabilities?.label ?? labels[key] ?? key, ...(part.decisionCapabilities ? { decisionCapabilities: part.decisionCapabilities } : {}), method, alreadyRealized: money(observed), observedEconomic: money(observed),
+      bankConfirmed: money(bankConfirmed),
       declaredRealizedEconomic: money(declared), plannedEconomic: money(planned), pendingExpectedEconomic: pending,
       futureExpectedEconomic: future, remainingForecastEconomic: remaining, remaining,
       expiredExpectedEconomic: money(resolvedOpportunities.filter(o => o.state === "EXPIRED").reduce((n, o) => n.plus(o.expectedEconomic.central), new Big(0))), cancelledEconomic: "0.00",
       plannedBankCash: money(slot.habitual.reduce((n, s) => n.plus(s.bank), new Big(0))), remainingForecastBankCash: funding.BANK, expectedFunding: funding,
       projectedMonth: range(k => observed.plus(habitGross).plus(remaining[k])), baselineProvision: range(k => observed.plus(remaining[k]).plus(absorption[k])),
       habitualProjectGross: money(habitGross), habitualPlannedGross: money(planned), habitualDeclaredGross: money(declared), absorbedByHabit: absorption,
-      evidenceMonths: months.length, observationCount: key === "manon-work-mobility" ? historicalMobility.length : rows.length,
+      ...(monthlyHistory ? { monthlyHistory } : {}),
+      ...(useMonthlyHistory && !optional ? { minimumMonth: money(maximum(observed.plus(habitGross), monthlyHistory?.lean ?? part.low ?? "0.00")) } : {}),
+      evidenceMonths: monthlyHistory?.months.length ?? months.length, observationCount: key === "manon-work-mobility" ? historicalMobility.length : rows.length,
       usualAtThisPoint: usual === null ? null : money(usual), pace: ratio === null ? null : ratio < .85 ? "BELOW" : ratio <= 1.1 ? "USUAL" : ratio <= 1.3 ? "SLIGHTLY_ABOVE" : "ABOVE",
       shift: null, jointSamples: {}, occurrenceDistribution: key === "household-restaurants" ? occurrenceDistribution(months.map(m => economicObservations(rows.filter(r => r.date.startsWith(m))).length), months.map(() => 1), prior ? 1 : allDays.length ? days.length / allDays.length : 0,
         slot.habitual.length + (prior ? economicObservations(actualRows).reduce((n, r) => n + (r.occurrenceCount ?? 1), 0) : 0)) : null,
@@ -411,17 +475,23 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       opportunityCounts: draftOpportunities.length ? counts : null, opportunities: resolvedOpportunities,
       coverage: { requiredSources, sufficientForExpiration: safe, limitationCodes: [...limitations].sort() }, limitationCodes: [...limitations].sort(),
       ...(cadences.length ? { cadences } : {}),
-      explanation: prior ? "L’estimation conserve le budget habituel du mois entier. Seuls les achats observés et les projets explicites remplacent la partie correspondante ; le passage des jours ne crée aucune économie."
+      explanation: monthlyHistory ? "La prévision part des dépenses des mois passés. Les achats constatés et les cartes du poste consomment cette enveloppe avant toute estimation supplémentaire."
+        : prior ? "L’estimation conserve le budget habituel du mois entier. Seuls les achats observés et les projets explicites remplacent la partie correspondante ; le passage des jours ne crée aucune économie."
         : method === "CUMULATIVE_CURVE" ? "Le reste suit les achats historiques situés après cette date, avec les attentes non observées conservées selon la couverture."
         : method === "CADENCE" ? "Tabac, cannabis et vape suivent chacun leurs délais entre achats ; un achat observé relance sa cadence."
           : method === "WORKDAYS" ? "Chaque journée distingue observation, projet, attente et possibilité future. La présence dépend du jour de semaine observé."
             : "Les sorties restantes dépendent du nombre de sessions, de leur position dans le mois et des projets déjà prévus." } satisfies RemainingCategory;
   });
-  const essential = categories.filter(c => reference.necessary.some(p => p.key === c.key)), optional = categories.filter(c => reference.flexible.some(p => p.key === c.key));
-  const absorbedByHabit = sumCostRanges(categories.map(c => c.absorbedByHabit));
+  const essential = categories.filter(c => c.key === monthlyEssentialKey || c.key === monthlyFuelKey || necessary.some(p => p.key === c.key));
+  const optional = categories.filter(c => c.key === monthlyLeisureKey || reference.flexible.some(p => p.key === c.key));
+  // The trip cards carry usage, while the allowance already provides for the
+  // purchases. Only raise that allowance when the known usage exceeds it.
+  const absorbedByHabit = sumCostRanges([...categories.map(c => c.absorbedByHabit), range(() => cardFuelUsage)]);
   const gross = activeExpenses.reduce((n, e) => e.costItems.reduce((s, i) => s.plus(plannedLineGross(i)), n), new Big(0));
   const projectImpact = range(k => gross.minus(absorbedByHabit[k]));
   const essentialProvision = sumCostRanges(essential.map(c => c.baselineProvision)), optionalProvision = sumCostRanges(optional.map(c => c.baselineProvision));
+  const fuel = essential.find(category => category.key === monthlyFuelKey);
+  const fuelUse = fuel ? forecastFuelUse(evidence, allDays, asOf, fuel.projectedMonth) : undefined;
   return { essential, optional, modelVersion: policy.modelVersion, forecastTemporalMode: policy.mode, temporalMode: context.temporalMode, asOfContext: context,
     reconciliation: reconciliation.matches, trainingMonths: months, joint: { method: "CATEGORY_FALLBACK", comparableMonths: months.length,
       low: { essential: essentialProvision.low, optional: optionalProvision.low, impact: projectImpact.low },
@@ -430,6 +500,8 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
     importedEssential: money(essential.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))), importedOptional: money(optional.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))),
     remainingDays: days.length, remainingWorkdays: working.length, observedThrough: evidence.latestObservedBookingDate ?? evidence.observedThrough,
     latestObservedBookingDate: evidence.latestObservedBookingDate ?? evidence.observedThrough,
+    ...(fuelPurchaseHistory ? { fuelPurchaseHistory, fuelUse, fuelUsageIncluded: money(cardFuelUsage) } : {}),
+    ...(historyMonths.length ? { monthlyHistoryPeriod: { start: historyMonths[0]!, end: historyMonths.at(-1)! } } : {}),
     currentImportsMissing: context.temporalMode !== "FUTURE_MONTH" && categories.some(c => !c.coverage.sufficientForExpiration),
     limitationCodes: [...new Set([...(evidence.limitationCodes ?? []), ...categories.flatMap(c => c.limitationCodes)])].sort() };
 }

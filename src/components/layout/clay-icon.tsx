@@ -25,6 +25,9 @@ const clayIcons = {
   beach: `${composerPresets}/beach-day.webp`,
   celebration: `${composerCompact}/v22-art-extra-birthday-occasion.webp`,
   restaurant: `${composerCompact}/v22-art-extra-restaurant-intent.webp`,
+  bar: `${composerPresets}/bar-apero.webp`,
+  delivery: "/planned-visuals/commerce/categories/meal-delivery.webp",
+  clothing: `${composerPresets}/clothing-shopping.webp`,
   photo: `${composerCompact}/v22-art-extra-photo-activity.webp`,
   health: "/planned-visuals/commerce/categories/pharmacy.webp",
 } as const;

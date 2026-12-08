@@ -32,10 +32,14 @@ for (const reader of ["Initial", "Baseline", "Typical", "Breakdown", "Evolution"
 const route = read("src/app/historique/analyse/global/page.tsx");
 assert.match(route, /resolveDefaultGlobalAsOf/);
 assert.match(route, /isAllowedGlobalAsOf/);
-assert.match(route, /analysisGlobalInitial/);
-assert.doesNotMatch(route, /analysisGlobal(?:Baseline|Typical|Evolution|Habits|Profiles|Universe)/, "Le serveur Global ne doit charger que initial au premier rendu");
+assert.doesNotMatch(route, /executeAuthenticatedQuery/, "La route peut afficher sa structure avant les requêtes d’analyse");
 
 const page = read("src/features/analysis/global/analysis-global-page.tsx");
+assert.match(page, /queryResourceKeys\.analysisGlobalInitial/);
+for (const module of ["baseline", "typical", "evolution", "habits", "profiles", "universe"]) {
+  const request = page.split("\n").find(line => line.includes(`const ${module} = useQueryRuntime`));
+  assert.ok(request?.includes(`currentView === "${module}"`) && request.includes(": null"), `Chargement à la demande attendu pour ${module}`);
+}
 const headings = ["Notre vie en chiffres", "Notre socle de vie", "Notre vie habituelle", "Comment notre vie évolue", "Nos habitudes", "Nos profils", "Notre univers"];
 let previous = -1;
 for (const heading of headings) {

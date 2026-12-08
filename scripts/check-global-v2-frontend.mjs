@@ -259,12 +259,12 @@ check(() => assert.match(cssSource, /\.m2DetailMetrics[\s\S]*@media \(max-width:
 // P2: human narrative, module-aware composition and overlay-only details.
 check(() => assert.match(shellSource, /MonthPicker[\s\S]*globalShell/u));
 check(() => assert.match(pageSource, /<h1>Analyse globale<\/h1>/u));
-check(() => assert.match(pageSource, /12 mois analysés/u));
+check(() => assert.match(pageSource, /\$\{months\.length\} mois analysés/u));
 check(() => assert.match(pageSource, /> Méthode</u));
 check(() => assert.doesNotMatch(pageSource, /ANALYSE GLOBALE · NOUVELLE ARCHITECTURE|synthèse non importée|Non importée/u));
 check(() => assert.doesNotMatch(pageSource, /role="tablist"|role="tabpanel"|<OverlayFrame/u));
 check(() => assert.match(pageSource, /data-global-section[\s\S]*data-adaptive-region[\s\S]*data-adaptive-flow[\s\S]*name="heading"/u));
-check(() => assert.match(pageSource, /<AtomicSection slot="spending"[\s\S]*<AtomicSection slot="life"[\s\S]*<AtomicSection slot="profiles"[\s\S]*<AtomicSection slot="car"[\s\S]*<AtomicSection slot="food"[\s\S]*<AtomicSection slot="categories"/u));
+check(() => assert.match(pageSource, /<AtomicSection slot="balance"[\s\S]*<AtomicSection slot="spending"[\s\S]*<AtomicSection slot="life"[\s\S]*<AtomicSection slot="categories"[\s\S]*<AtomicSection slot="food"[\s\S]*<AtomicSection slot="car"[\s\S]*<AtomicSection slot="profiles"/u));
 check(() => assert.match(pageSource, /<AtomicDetailPages[\s\S]*<AtomicQueryDetail/u));
 const detailNavigationSource = fs.readFileSync(path.join(root, "src/features/global-v2/atomic-detail-pages.tsx"), "utf8");
 const profileNavigationSource = fs.readFileSync(path.join(root, "src/features/global-v2/persona/atomic-persona.tsx"), "utf8");
@@ -649,7 +649,7 @@ check(() => assert.match(foodRiverSource, /food\.months\.map[\s\S]*AnnualMonthIn
 check(() => assert.match(foodFocusSource, /passages courses[\s\S]*repas repérés[\s\S]*achats en livraison/u));
 check(() => assert.match(foodFocusSource, /Ce qui a composé le mois[\s\S]*Courses[\s\S]*Restaurants & repas à l’extérieur[\s\S]*Livraisons/u));
 check(() => assert.match(carRouteSource, /aroundWorkEstimatedFuelCost[\s\S]*outsideWorkEstimatedFuelCost[\s\S]*unresolvedEstimatedFuelCost/u));
-check(() => assert.match(carRouteSource, /Paiements à la pompe[\s\S]*distincts de l’usage estimé[\s\S]*payés sur l’année/u));
+check(() => assert.match(carRouteSource, /Paiements à la pompe[\s\S]*distincts de l’usage estimé[\s\S]*payés sur la période/u));
 check(() => assert.doesNotMatch(lifePrimarySource, /dépense mensuelle M2|displayValue|percentile|person-activity|EUR\/person/u));
 check(() => assert.doesNotMatch(pageSource, /function LifeNarrativeHero|function LifeNarrativeHabits|function LifeNarrativeMoments|function LifeNarrativeInsights|function LifeCompactCard|composeRhythmNarrative|rhythmHeroComparison/u));
 check(() => assert.doesNotMatch(cssSource, /\.lifeCompact|\.lifeNarrative|\.lifeHero/u));

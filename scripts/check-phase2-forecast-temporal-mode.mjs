@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { require } from "./lib/phase2-ts-loader.mjs";
 import { fixtureCase } from "./lib/phase2-temporal-fixture.mjs";
 const { forecastRemainingMonth } = require("@/server/phase2/remaining-month-forecast.ts");
+const { forecastBudgetReading } = require("@/server/phase2/forecast-budget-presentation.ts");
+const { monthlyTravelSavings, recurringTravelContribution } = require("@/domain/phase2/savings-goals.ts");
 const { activeForecastTemporalMode, DEFAULT_FORECAST_TEMPORAL_MODE, forecastTemporalPolicy } = require("@/server/phase2/forecast-temporal-policy.ts");
 const { sourceCoverage, makeAsOfContext, FORECAST_SOURCES } = require("@/server/phase2/forecast-opportunities.ts");
 const { reconcileFixedOccurrences } = require("@/server/phase2/planned-observation-reconciliation.ts");
@@ -65,6 +67,62 @@ await test("MODE-04-PLANNED-ABSORPTION", () => {
   assert.equal(result.projectImpact.central, "20.00");
   const tobacco = category(run(asOf, { ...evidence, currentEconomicEntries: [actual("tobacco-vape", "80.00")] }, [project("40.00", "tobacco-vape")]), "tobacco-vape");
   assert.equal(tobacco.remaining.central, "180.00"); assert.equal(tobacco.projectedMonth.central, "300.00");
+});
+await test("MONTHLY-BUDGET-HISTORY-AND-LEAN-FLOOR", () => {
+  const months = ["2025-08", "2025-09", "2025-10", "2026-09", "2026-10", "2026-11"];
+  const historical = months.flatMap((m, index) => [
+    actual("groceries", String(200 + 20 * index), { date: `${m}-05` }),
+    actual("tobacco-vape", "100.00", { date: `${m}-05` }),
+    actual("household-restaurants", "80.00", { date: `${m}-05` }),
+    actual("household-restaurants", "120.00", { date: `${m}-05`, subcategory: "Activité / loisir", nature: "Variable", importance: "Optionnelle" }),
+  ]);
+  const december = "2026-12", decemberReference = { ...reference, targetMonth: december };
+  const facts = { ...evidence, history: { ...evidence.history, startMonth: months[0], endMonth: months.at(-1), closedMonths: months,
+    economicEntries: [...historical, actual("groceries", "1.00", { date: "2026-08-03" })] },
+    currentEconomicEntries: [actual("groceries", "240.00", { date: "2026-12-01" })] };
+  const groceriesCard = project("30.00", "groceries", { targetMonth: december, plannedDate: "2026-12-20" });
+  const activityCard = { ...project("40.00", null, { targetMonth: december, plannedDate: "2026-12-21" }),
+    costItems: [{ id: randomUUID(), quantity: "1", unitAmount: "40.00", label: "Activité", assetKey: null, modulePath: ["activity"], baselineKey: null }] };
+  const result = forecastRemainingMonth(decemberReference, facts, "2026-12-03", [groceriesCard, activityCard]);
+  const g = category(result, "groceries");
+  assert.deepEqual(g.monthlyHistory.months, months);
+  assert.deepEqual([g.monthlyHistory.low, g.monthlyHistory.central, g.monthlyHistory.high], ["225.00", "250.00", "275.00"]);
+  assert.equal(g.monthlyHistory.minimumObserved, "200.00");
+  assert.equal(g.monthlyHistory.lean, "210.00");
+  assert.equal(g.minimumMonth, "270.00");
+  assert.deepEqual(g.projectedMonth, { low: "270.00", central: "270.00", high: "275.00" });
+  const activity = category(result, "other-leisure");
+  assert.equal(activity.plannedEconomic, "40.00");
+  assert.equal(activity.remaining.central, "80.00");
+  assert.equal(activity.futureExpectedEconomic.central, "80.00");
+  assert.equal(activity.pendingExpectedEconomic.central, "0.00");
+  assert.equal(result.projectImpact.central, "20.00");
+  const january = forecastRemainingMonth({ ...reference, targetMonth: "2027-01" }, facts, "2026-12-03", []);
+  assert.equal(category(january, "groceries").projectedMonth.central, "250.00");
+  assert.deepEqual(january.monthlyHistoryPeriod, { start: "2025-08", end: "2026-11" });
+});
+await test("FUTURE-BUDGET-RANGE-AND-RECURRING-SAVINGS", () => {
+  const amounts = { resources: "3400.00", fixed: "1150.00", savings: "1200.00", groceries: "500.00",
+    "tobacco-vape": "250.00", essential: "0.00", optional: "0.00", leisure: "75.00", projects: "25.00", margin: null };
+  const ranges = { resources: { low: "3200.00", central: "3400.00", high: "3600.00" },
+    groceries: { low: "400.00", central: "500.00", high: "600.00" },
+    leisure: { low: "50.00", central: "75.00", high: "100.00" } };
+  const rows = forecastBudgetReading(amounts, {}, ranges);
+  assert.deepEqual(rows.find(row => row.id === "savings").remainingRange, ["850.00", "1250.00"]);
+  assert.deepEqual(rows.find(row => row.id === "groceries").remainingRange, ["250.00", "850.00"]);
+  assert.equal(rows.at(-1).id, "leisure");
+  assert.equal(rows.at(-1).amount, "100.00");
+  assert(!rows.some(row => row.id === "projects"));
+  const adjusted = forecastBudgetReading(amounts, { purchase: "40.00", savings: "100.00" }, ranges).at(-1);
+  assert.equal(adjusted.amount, "140.00");
+  assert.deepEqual(adjusted.remainingRange, ["-265.00", "385.00"]);
+  const goal = { project: "travel", templateKey: monthlyTravelSavings.templateKey };
+  assert.equal(recurringTravelContribution(goal, "2026-07", []), null);
+  assert.deepEqual(recurringTravelContribution(goal, "2027-01", []), { target: 120000, toReserve: 120000 });
+  assert.deepEqual(recurringTravelContribution(goal, "2027-02", [
+    { month: "2027-02", status: "saved", cents: 80000 }, { month: "2027-02", status: "planned", cents: 40000 },
+    { month: "2027-01", status: "saved", cents: 50000 },
+  ]), { target: 120000, toReserve: 0 });
 });
 await test("MODE-05-DECLARED-STILL-ACTIVE", () => {
   const p = project("50.00"), planned = category(run(asOf, evidence, [p]), "household-restaurants");

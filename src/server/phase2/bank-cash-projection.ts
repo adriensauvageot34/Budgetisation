@@ -92,7 +92,10 @@ export function projectBankCashAsOf(input: { context: AsOfContext; balance: Mone
     if (expense.status === "DECLARED_REALIZED") pending = pending.plus(bank);
     else {
       planned = planned.plus(bank);
-      dateMovement(expense.plannedDate, bank.neg().toFixed(2), "Achat prévu", true);
+      const repair = expense.context?.repair;
+      const deposit = repair?.deposit?.costItemId === item.id ? repair.deposit : undefined;
+      dateMovement(deposit?.date ?? expense.plannedDate, bank.neg().toFixed(2),
+        deposit ? "Acompte garage" : repair ? "Paiement de la réparation" : "Achat prévu", true);
     }
   }
   const unbookedPurchases = economicObservations((input.observedPurchases ?? []).filter(r => r.date <= input.context.today

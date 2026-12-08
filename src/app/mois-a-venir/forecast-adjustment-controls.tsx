@@ -2,12 +2,16 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { saveForecastGroceryRemainder } from "./actions";
+import { registerForecastPurchase } from "./planned-expenses-actions";
 import { forecastExtraAmount } from "@/domain/phase2/forecast-extra";
 import { forecastDateLabel, useForecastTrial } from "./forecast-decision";
 import styles from "./forecast-dashboard.module.css";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 const money = (value: string) => euros.format(Number(value));
+const clearPurchaseDates = { purchaseDate: undefined, alternativeDate: undefined, purchaseKind: undefined, deposit: undefined, depositDate: undefined };
 
 export type ForecastAdjustablePost = { key: string; label: string; available: string | null };
 
@@ -15,7 +19,8 @@ export function ForecastAppliedEdits({ labels, activities }: { labels: Record<st
   const trial = useForecastTrial();
   if (!trial?.result) return null;
   const { reductions = [], purchase, savings } = trial.edits;
-  const removeAmount = (key: "purchase" | "savings") => trial.edit({ ...trial.edits, [key]: undefined });
+  const removeAmount = (key: "purchase" | "savings") => trial.edit({ ...trial.edits, [key]: undefined,
+    ...(key === "purchase" ? clearPurchaseDates : {}) });
   const cancel = (label: string, action: () => void) => <button type="button" aria-label={label} disabled={trial.busy} onClick={action}>×</button>;
   return <div className={styles.modulationReceipt} aria-label="Choix dans l’essai">
     <strong>Dans ton essai</strong>
@@ -27,6 +32,8 @@ export function ForecastAppliedEdits({ labels, activities }: { labels: Record<st
         {cancel("Retirer le report · " + (activities[row.id] ?? forecastDateLabel(row.date)),
           () => trial.submit(trial.moves.filter(item => item.id !== row.id)))}</li>)}
       {purchase && <li data-effect="add">Achat en plus <b>+{money(purchase)}</b>{cancel("Retirer l’achat en plus", () => removeAmount("purchase"))}</li>}
+      {trial.edits.groceriesRemaining !== undefined && <li data-effect="reduce">Courses encore à prévoir <b>{money(trial.edits.groceriesRemaining)}</b>
+        {cancel("Retirer le reste de courses à l’essai", () => trial.edit({ ...trial.edits, groceriesRemaining: undefined }))}</li>}
       {savings && <li data-effect="add">Cagnotte <b>+{money(savings)}</b>{cancel("Retirer la réservation de cagnotte", () => removeAmount("savings"))}</li>}
     </ul>
     {trial.error && <small role="alert">{trial.error}</small>}
@@ -75,26 +82,135 @@ export function ForecastReductionControl({ post }: { post: ForecastAdjustablePos
   </form>;
 }
 
-export function ForecastAdditionControl({ kind, composerHref }: { kind: "purchase" | "savings"; composerHref?: string }) {
+export function ForecastGroceryRemainder({ month, amount }: { month: string; amount: string }) {
   const trial = useForecastTrial();
-  const applied = trial?.edits[kind];
-  const [input, setInput] = useState(applied ?? "");
-  const amount = forecastExtraAmount(input);
+  const router = useRouter();
+  const [input, setInput] = useState(amount);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const normalized = /^0(?:[.,]0{1,2})?$/u.test(input.trim()) ? "0.00" : forecastExtraAmount(input);
+  const tested = normalized !== null && trial?.edits.groceriesRemaining === normalized && trial.result?.ok;
   if (!trial?.available) return null;
   return <form className={styles.modulationInput} onSubmit={event => {
     event.preventDefault();
-    if (amount && !trial.busy) trial.edit({ ...trial.edits, [kind]: amount });
+    if (normalized !== null && !trial.busy) { setMessage(""); trial.edit({ ...trial.edits, groceriesRemaining: normalized }); }
   }}>
-    <label>{kind === "purchase" ? "Montant de l’activité ou de l’achat" : "Montant à réserver ce mois"}
+    <label>Courses encore à prévoir, en plus des cartes
+      <span><input inputMode="decimal" value={input} maxLength={10} onChange={event => setInput(event.target.value)} /> €</span>
+    </label>
+    <small>Les dépenses constatées et les cartes déjà prévues restent dans le budget.</small>
+    <div><button type="submit" disabled={normalized === null || saving || trial.busy}>Tester ce reste</button>
+      {tested && <button type="button" disabled={saving || trial.busy} onClick={async () => {
+        setSaving(true);
+        try {
+          const result = await saveForecastGroceryRemainder(month, normalized);
+          setMessage(result.message);
+          if (result.ok) { trial.edit({ ...trial.edits, groceriesRemaining: undefined }); router.refresh(); }
+        } catch { setMessage("L’enregistrement a échoué. Le montant saisi est conservé."); }
+        finally { setSaving(false); }
+      }}>Enregistrer pour ce mois</button>}</div>
+    {message && <small role="status">{message}</small>}
+    {trial.error && <small role="alert">{trial.error}</small>}
+  </form>;
+}
+
+export function ForecastAdditionControl({ kind, composerHref, repair = false, month, earliest, savingsProtected }: {
+  kind: "purchase" | "savings"; composerHref?: string; repair?: boolean; month?: string; earliest?: string; savingsProtected?: string;
+}) {
+  const trial = useForecastTrial();
+  const applied = kind === "purchase" && (trial?.edits.purchaseKind === "repair") !== repair ? undefined : trial?.edits[kind];
+  const [input, setInput] = useState(applied ?? "");
+  const [deposit, setDeposit] = useState(applied && repair ? trial?.edits.deposit ?? "" : "");
+  const [requestId, setRequestId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [saved, setSaved] = useState<string>();
+  const router = useRouter();
+  const amount = forecastExtraAmount(input);
+  if (!trial?.available) return null;
+  const last = month ? new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate() : 0;
+  const min = month && (!earliest || earliest < month + "-01") ? month + "-01" : earliest;
+  const max = month ? month + "-" + last : undefined;
+  const tested = applied && trial.result?.ok ? trial.result : null;
+  return <form className={styles.modulationInput} onSubmit={event => {
+    event.preventDefault();
+    if (!amount || trial.busy) return;
+    const form = new FormData(event.currentTarget);
+    const date = (name: string) => String(form.get(name) ?? "") || undefined;
+    const dates = kind === "purchase" ? {
+      purchaseDate: date("paymentDate"), alternativeDate: repair ? date("alternativeDate") : undefined,
+      purchaseKind: repair ? "repair" as const : undefined, deposit: repair && deposit ? deposit : undefined,
+      depositDate: repair && deposit ? date("depositDate") : undefined,
+    } : {};
+    setSaved(undefined);
+    setRequestId("");
+    trial.edit({ ...trial.edits, [kind]: amount, ...dates });
+  }}>
+    <label>{repair ? "Montant du devis à payer" : kind === "purchase" ? "Montant de l’activité ou de l’achat" : "Montant à réserver ce mois"}
       <span><input data-forecast-extra-input inputMode="decimal" value={input} maxLength={10}
         onChange={event => setInput(event.target.value)} /> €</span>
     </label>
+    {kind === "purchase" && <label>Date du paiement
+      <input name="paymentDate" type="date" min={min} max={max} required={repair} defaultValue={applied ? trial.edits.purchaseDate : undefined} />
+    </label>}
+    {repair && <label>Autre date du paiement
+      <input name="alternativeDate" type="date" min={min} max={max} defaultValue={applied ? trial.edits.alternativeDate : undefined} />
+    </label>}
+    {repair && <>
+      <label>Rendez-vous au garage (facultatif)<input name="appointmentDate" type="date" min={earliest} /></label>
+      <label>Acompte compris dans le devis (facultatif)<span><input inputMode="decimal" value={deposit} maxLength={10} onChange={event => setDeposit(event.target.value)} /> €</span></label>
+      {!!deposit && <label>Date de l’acompte<input name="depositDate" type="date" required min={min} max={max}
+        defaultValue={applied ? trial.edits.depositDate : undefined} /></label>}
+    </>}
     <div>
       <button type="submit" disabled={!amount || trial.busy}>Voir l’effet sur le mois</button>
-      {applied && <button type="button" disabled={trial.busy} onClick={() => trial.edit({ ...trial.edits, [kind]: undefined })}>Retirer {money(applied)}</button>}
+      {applied && <button type="button" disabled={trial.busy} onClick={() => trial.edit({ ...trial.edits, [kind]: undefined,
+        ...(kind === "purchase" ? clearPurchaseDates : {}) })}>Retirer {money(applied)}</button>}
     </div>
-    <small>{applied ? money(applied) + " dans l’essai de fin de mois." : "Essai avant enregistrement."}</small>
-    {composerHref && applied && <Link href={composerHref + "&extra=outing&montant=" + encodeURIComponent(applied)} prefetch={false}>Reprendre dans Composer</Link>}
+    {tested && <div>
+      <small>Fin de mois · {tested.before === null ? "À confirmer" : money(tested.before)} → <strong>{tested.after === null ? "À confirmer" : money(tested.after)}</strong></small>
+      {tested.rangeAfter && <small>Mois coûteux · {money(tested.rangeAfter[0])}</small>}
+      {savingsProtected && Number(savingsProtected) > 0 && <small>Épargne protégée incluse · {money(savingsProtected)}</small>}
+      {tested.goals?.end?.target != null && <small>Objectif de fin de mois · {money(tested.goals.end.target)}</small>}
+      {trial.edits.purchaseDate && <small>{cashTrialLabel(tested.cashAfter, trial.edits.purchaseDate)}</small>}
+      {tested.alternativeCash && <small>{cashTrialLabel(tested.alternativeCash.path, tested.alternativeCash.date)}</small>}
+    </div>}
+    {composerHref && applied && !repair && <Link href={composerHref + "&" + new URLSearchParams({ extra: "outing", montant: applied,
+      ...(trial.edits.purchaseDate ? { date: trial.edits.purchaseDate } : {}) })} prefetch={false}>Reprendre dans Édition</Link>}
+    {repair && composerHref && month && applied && tested && trial.edits.purchaseDate && <>
+      {trial.edits.alternativeDate && trial.edits.alternativeDate !== trial.edits.purchaseDate && <label>Date de paiement retenue
+        <select key={trial.edits.purchaseDate + trial.edits.alternativeDate} name="selectedPaymentDate" defaultValue={trial.edits.purchaseDate}>
+        {[trial.edits.purchaseDate, trial.edits.alternativeDate].map(value => <option key={value} value={value}>{forecastDateLabel(value)}</option>)}
+      </select></label>}
+      {saved ? <Link href={composerHref + "&carte=" + encodeURIComponent(saved)}>Ouvrir la réparation dans Édition</Link>
+        : <button type="button" disabled={saving || trial.busy} onClick={async event => {
+          const form = event.currentTarget.form;
+          if (!form?.reportValidity()) return;
+          const fields = new FormData(form);
+          setSaving(true);
+          const id = requestId || crypto.randomUUID();
+          setRequestId(id);
+          try {
+            const result = await registerForecastPurchase({ id, month, label: "Réparation de la voiture", amount: applied,
+              paymentDate: String(fields.get("selectedPaymentDate") ?? trial.edits.purchaseDate),
+              repair: { appointmentDate: String(fields.get("appointmentDate") ?? "") || undefined,
+                deposit: trial.edits.deposit, depositDate: trial.edits.depositDate } });
+            if (result.ok) { setSaved(result.id); setNotice("Réparation enregistrée dans les dépenses contraintes."); trial.edit({ ...trial.edits, purchase: undefined, ...clearPurchaseDates }); router.refresh(); }
+            else setNotice(result.message);
+          } catch { setNotice("Enregistrement indisponible. Réessayez pour reprendre cette saisie."); }
+          finally { setSaving(false); }
+        }}>Enregistrer la réparation</button>}
+    </>}
+    {saved && composerHref && !applied && <Link href={composerHref + "&carte=" + encodeURIComponent(saved)}>Ouvrir la réparation dans Édition</Link>}
+    {notice && <small role="status">{notice}</small>}
     {trial.error && !trial.result && <small role="alert">{trial.error}</small>}
   </form>;
+}
+
+function cashTrialLabel(path: import("@/domain/phase2/forecast-trial").ForecastCashPath, date: string) {
+  const label = forecastDateLabel(date);
+  if (path.opening === null) return label + " · Solde bancaire de départ à renseigner.";
+  if (!path.lowest) return label + " · Point bas à confirmer.";
+  return label + " · Point bas " + money(path.lowest.amount) + " le " + forecastDateLabel(path.lowest.date)
+    + (path.missing.length ? " · Flux manquants" : path.estimatedDates ? " · Dates estimées" : "");
 }

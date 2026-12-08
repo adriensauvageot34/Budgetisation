@@ -13,9 +13,9 @@ import {
 } from "./realized-month";
 
 // Bump when the archived read models or their projector rules change.
-const projectionVersion = "composer-realized-v1";
+const projectionVersion = "composer-realized-v2";
 const projection = () => createHash("sha256").update(JSON.stringify([
-  projectionVersion, process.env.COMPOSER_WORK_PROFILES, process.env.COMPOSER_COUPLE_PORTRAIT,
+  projectionVersion, process.env.COMPOSER_WORK_PROFILES, process.env.COMPOSER_COUPLE_PORTRAIT, process.env.COMPOSER_GUEST_PORTRAITS,
 ])).digest("hex");
 
 type SnapshotStatus = "hit" | "published" | "live";

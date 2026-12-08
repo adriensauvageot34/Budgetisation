@@ -7,6 +7,7 @@ import { buildMonthReference, type MonthReferenceEvidence, type MonthReferencePl
 export type ForecastKnowledge = "PROBABLE" | "UNKNOWN" | "CONDITIONAL_UNKNOWN";
 export type ForecastRange = Readonly<{ low: string | null; central: string | null; high: string | null }>;
 export type ForecastComponent = ForecastRange & Readonly<{
+  mean?: string;
   key: string;
   label: string;
   nature: "CONTRACTUAL_EXPECTED" | "HABITUAL_RANGE" | "CONDITIONAL_UNKNOWN" | "EXPLANATORY";
@@ -46,6 +47,7 @@ export type ForecastRecurrence = Readonly<{
 export type ForecastOperation = Readonly<{
   operation_id: string; recurrence_series_id: string | null; date_bancaire: string;
   montant: string | number; flux: string | null; statut: string | null; marchand: string | null;
+  contexte_ressource?: string | null; source_system?: string | null;
 }>;
 export type ForecastAuthorities = Readonly<{
   publication: { publication_id: string; source_revision: number; published_analytics_revision: number };
@@ -81,6 +83,10 @@ const quantile = (values: readonly number[], q: number): number => {
   return ordered[lower]! + (ordered[Math.ceil(position)]! - ordered[lower]!) * (position - lower);
 };
 const median = (values: readonly number[]): number => quantile(values, 0.5);
+export const salarySources = [
+  ["Digital Learning Contest", "Salaire Adrien"],
+  ["Promotrans", "Salaire Manon"],
+] as const;
 const sum = (values: readonly string[]): string => values.reduce((total, value) => total.plus(value), new Big(0)).toFixed(2);
 const addRange = (parts: readonly ForecastRange[]): ForecastRange => {
   if (parts.length === 0 || parts.some((part) => part.low === null || part.central === null || part.high === null)) return { low: null, central: null, high: null };
@@ -112,9 +118,20 @@ function component(input: Omit<ForecastComponent, "parentEnvelope" | "replaces">
 
 function incomeComponents(input: ForecastAuthorities, latestMonth: string): ForecastComponent[] {
   const bySource = new Map<string, Map<string, ForecastOperation>>();
+  const salaryAnchors = new Map<string, number>();
+  for (const [source] of salarySources) {
+    const confirmed = input.incomeOperations.filter(row => row.marchand === source && row.flux === "Revenu"
+      && row.contexte_ressource === "Salaire mensuel" && amount(row.montant) > 0).map(row => amount(row.montant));
+    if (confirmed.length >= 3) salaryAnchors.set(source, median(confirmed));
+  }
   for (const operation of input.incomeOperations) {
-    if (operation.flux !== "Revenu" || operation.statut !== "Habituel" || !operation.marchand || amount(operation.montant) <= 0) continue;
+    if (operation.flux !== "Revenu" || !operation.marchand || amount(operation.montant) <= 0) continue;
     const source = operation.marchand;
+    const anchor = salaryAnchors.get(source);
+    const inferredSalary = operation.statut === null && operation.contexte_ressource === null && operation.source_system === "Banque"
+      && anchor !== undefined && amount(operation.montant) >= anchor * .65 && amount(operation.montant) <= anchor * 1.4;
+    if (operation.statut !== "Habituel" && !inferredSalary) continue;
+    if (anchor !== undefined && operation.contexte_ressource && operation.contexte_ressource !== "Salaire mensuel") continue;
     const month = operation.date_bancaire.slice(0, 7);
     if (month > latestMonth) continue;
     const monthly = bySource.get(source) ?? new Map<string, ForecastOperation>();
@@ -127,13 +144,16 @@ function incomeComponents(input: ForecastAuthorities, latestMonth: string): Fore
     const recent = months.slice(-6);
     if (recent.length < 4 || months.at(-1)! < latestMonth) return [];
     const values = recent.map((month) => amount(monthly.get(month)!.montant));
+    const usedInferred = recent.some(month => monthly.get(month)!.statut === null);
     return [component({
       key: `income:${source}`, label: source, nature: "HABITUAL_RANGE", ownerAuthority: "operations:regular-income",
       provenance: recent.map((month) => `operation:${monthly.get(month)!.operation_id}`), referenceMode: "RECENT_6M",
       low: euro(quantile(values, 0.25)), central: euro(median(values)), high: euro(quantile(values, 0.75)),
-      confidence: recent.length === 6 ? "MEDIUM" : "LOW", knowledgeState: "PROBABLE", additiveGroup: "income",
+      mean: euro(values.reduce((sum, value) => sum + value, 0) / values.length),
+      confidence: recent.length === 6 && !usedInferred ? "MEDIUM" : "LOW", knowledgeState: "PROBABLE", additiveGroup: "income",
       fundingPlan: "BANK_OR_OTHER", freshnessDate: `${months.at(-1)!}-01`,
-      limitations: ["FUTURE_INCOME_OCCURRENCE_NOT_CERTIFIED", ...(recent.length < 6 ? ["LESS_THAN_SIX_REGULAR_MONTHS"] : [])],
+      limitations: ["FUTURE_INCOME_OCCURRENCE_NOT_CERTIFIED", ...(recent.length < 6 ? ["LESS_THAN_SIX_REGULAR_MONTHS"] : []),
+        ...(usedInferred ? ["INCOME_ESTIMATED_FROM_RECURRING_EMPLOYER_CREDITS"] : [])],
     })];
   });
 }

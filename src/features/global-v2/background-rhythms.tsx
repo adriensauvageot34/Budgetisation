@@ -32,6 +32,6 @@ export function BackgroundRhythms({ runtime, result, view, selectedMonth, onMont
     {model === undefined
       ? result.state.status === "ERROR" ? <div className={styles.backgroundError} role="alert"><p>Ces données n’ont pas pu être chargées.</p><button type="button" onClick={result.retry}>Réessayer</button></div> : <BackgroundRhythmsSkeleton />
       : view === "car" ? <CarMobilityRoute car={model.carMobility} runtime={runtime} onTimelineDestination={focusTimelineDestination} selectedMonth={selectedMonth} onMonthChange={onMonthChange} />
-        : food && <FoodRhythmRiver food={food} selectedMonth={selectedMonth} onMonthChange={onMonthChange} />}
+        : food && <FoodRhythmRiver food={food} selectedMonth={selectedMonth} onMonthChange={onMonthChange} showAnnualAnnotations={false} />}
   </div>;
 }

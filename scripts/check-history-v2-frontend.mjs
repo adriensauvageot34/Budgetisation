@@ -372,8 +372,10 @@ const balanceData = read("src/app/history-balance-data.ts");
 for (const resource of ["historyMonthBalanceSummary", "historyMonthCategories", "historyMonthSpendingNature", "historyMonthLifeMoney"]) {
   assert.match(balanceData, new RegExp(`queryResourceKeys\\.${resource}\\b`), `${resource} doit être chargé par le Bilan partagé.`);
 }
-assert.match(canonicalRoute, /if \(view === "calendar"\)[\s\S]+historyMonthCalendar[\s\S]+historyWeek[\s\S]+historyMonthOverview[\s\S]+else \{\s*initialState = await readHistoryBalance\(month\)/,
+assert.match(canonicalRoute, /if \(view === "calendar"\)[\s\S]+historyMonthCalendar[\s\S]+historyWeek[\s\S]+historyMonthOverview[\s\S]+else \{\s*\[initialState, goals\] = await Promise\.all\(\[readHistoryBalance\(month\)/,
   "La route doit séparer strictement les chargements Calendar/Week et Bilan.");
+assert.match(canonicalRoute, /if \(rawView === "balance" && isWorkspaceMonth\(month\)\)[\s\S]+redirect\(composerBalanceHref\(month\)[\s\S]+let initialState/,
+  "Les liens Historique vers le bilan doivent ouvrir le Composer pour les mois de l’espace mensuel.");
 assert.match(canonicalRoute, /historyMonthOverview/);
 assert.match(routeState, /calendarFilterPresetRegistry/);
 assert.match(routeState, /parseHistoryCalendarFilters/);

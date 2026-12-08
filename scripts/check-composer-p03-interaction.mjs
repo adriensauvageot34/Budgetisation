@@ -54,12 +54,13 @@ try {
   check('P03-SERVER-PARITY',()=>{assert.equal(authoritative.ok,true,authoritative.code);assert.equal(read.ok,true,read.code);
     assert.equal(authoritative.model.board.draft.semanticStateDigest,semanticStateDigest(states[2]));
     assert.equal(read.model.proof.expectedPreviewDigest,authoritative.model.proof.expectedPreviewDigest);});
-  const trial = stageForecastPurchase(model, model.semanticState, uuid(9011), uuid(9012), 'Vêtements', '80.25');
+  const trial = stageForecastPurchase(model, model.semanticState, uuid(9011), uuid(9012), 'Vêtements', '80.25', '2026-11-15');
   check('FORECAST-EXTRA-DRAFT', () => {
     assert.ok(trial);
     assert.deepEqual(trial.contexts.slice(0, -1), model.semanticState.contexts);
     const basket = trial.contexts.at(-1);
     assert.equal(basket.fields.label, 'Vêtements');
+    assert.equal(basket.fields.plannedDate, '2026-11-15');
     assert.deepEqual(basket.slotSelections.item.items[0].cost, { kind: 'MANUAL', unitAmount: '80.25' });
   });
   const trialPreview = await handleComposerRequest(deps, householdId, {kind:'READ', sequence:5, targetMonth:'2026-11', draft:trial});

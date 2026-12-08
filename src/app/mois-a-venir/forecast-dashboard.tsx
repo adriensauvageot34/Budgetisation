@@ -10,6 +10,7 @@ import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-dens
 import { useLayoutMotion } from "@/components/layout/use-layout-motion";
 import { usePlannedExpenseInteractions } from "./planned-expense-interactions";
 import { ForecastOpenRow, ForecastTrials, ForecastDates, ForecastPreviewDate, useForecastTrialResult, type ForecastTrialAction } from "./forecast-decision";
+import { ForecastInitialDetailView } from "./forecast-detail-views";
 import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-connections";
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastFocus } from "./forecast-links";
@@ -18,6 +19,7 @@ import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
   id: string;
+  aliases?: readonly string[];
   label: string;
   value?: string;
   note?: string;
@@ -27,6 +29,8 @@ export type ForecastRow = {
   evidence?: ForecastEvidence;
   evidenceTotal?: string | null;
   budget?: ForecastBudgetStep;
+  budgetMode?: "future" | "current" | "legacy";
+  engaged?: ForecastEvidence | null;
   readout?: ReactNode;
   goal?: MonthGoalReading;
   goalAction?: boolean;
@@ -42,6 +46,7 @@ export type ForecastModule = {
   variant?: "plan" | "attention" | "timeline";
   icon: ClayIconName;
   value?: string;
+  readingMode?: ForecastRow["budgetMode"];
   note?: string;
   rows: readonly ForecastRow[];
   outlook?: ReactNode;
@@ -51,6 +56,12 @@ export type ForecastModule = {
 const motionType = "forecast-layout";
 export const ForecastLayoutMotion = createContext<(update: () => void) => void>(update => update());
 const desktop = "(min-width: 900px) and (min-height: 570px)";
+function forecastRowDestination(columns: readonly (readonly ForecastModule[])[], id: string) {
+  for (const column of columns) for (const module of column) {
+    const row = module.rows.find(row => row.detail && (row.id === id || row.aliases?.includes(id)));
+    if (row) return { module: module.id, row: row.id, view: id === row.id ? undefined : id };
+  }
+}
 const choiceGroups = {
   reduce: { title: "Réduire une estimation", hint: "Libère de la marge", icon: CircleMinus },
   move: { title: "Reporter une dépense", hint: "Vers une autre date", icon: CalendarArrowUp },
@@ -67,14 +78,14 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   datedEntries?: readonly ForecastDatedEntry[];
   fundingGoals?: readonly Pick<ForecastSavingsProject, "id" | "label">[];
 }) {
-  const [selection, setSelection] = useState<{ module: string; row: string; item?: string } | undefined>(() => {
-    const module = columns.flat().find(group => group.rows.some(row => row.id === initialFocus?.row && row.detail));
-    return module && initialFocus ? { module: module.id, ...initialFocus } : undefined;
+  const [selection, setSelection] = useState<{ module: string; row: string; item?: string; view?: string } | undefined>(() => {
+    const destination = initialFocus && forecastRowDestination(columns, initialFocus.row);
+    return destination ? { ...destination, item: initialFocus?.item } : undefined;
   });
   const [contextDate, setContextDate] = useState<{ date: string | null; proposed?: string }>();
   const { revision, changeLayout } = useLayoutMotion(motionType);
-  const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
-  const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop);
+  const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
+  const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
   const detailFocus = useRef<HTMLElement>(null);
   const returnTo = useRef<HTMLElement>(null);
   const detailId = useId();
@@ -82,11 +93,11 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
 
   useEffect(() => {
     if (!pendingExpense || !plannedRow) return;
-    const moduleId = columns.flat().find(module => module.rows.some(row => row.id === plannedRow && row.detail))?.id;
-    if (!moduleId || selection?.module === moduleId && selection.row === plannedRow) return;
+    const destination = forecastRowDestination(columns, plannedRow);
+    if (!destination || selection?.module === destination.module && selection.row === destination.row && selection.view === destination.view) return;
     const frame = requestAnimationFrame(() => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      changeLayout(() => setSelection({ module: moduleId, row: plannedRow }));
+      changeLayout(() => setSelection(destination));
     });
     return () => cancelAnimationFrame(frame);
   }, [pendingExpense, plannedRow, columns, selection, changeLayout]);
@@ -114,19 +125,24 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
   function renderDetail(row: ForecastRow, triggerId: string) {
     return <section className={styles.detail} id={detailId} aria-labelledby={triggerId}
       tabIndex={-1} ref={detailFocus} data-budget-reveal>
-      <div className={styles.detailBody} data-forecast-detail>
-        {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
-        {row.budget && <ForecastBudgetTrialNote step={row.budget} />}
-        <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
+      <div className={styles.detailBody} data-forecast-detail role="region" aria-label="Contenu du poste">
+        <p className={styles.detailContinuation}>La suite se lit vers la droite →</p>
+        <div className={styles.detailContent}>
+          {!row.choice && row.illustration && row.note && <p className={styles.note}>{row.note}</p>}
+          {row.budget && <ForecastBudgetTrialNote step={row.budget} />}
+          <ForecastInitialDetailView.Provider value={selection?.view} key={selection?.view}>
+            <ForecastPreviewDate.Provider value={selection?.item} key={selection?.item}>{row.detail}</ForecastPreviewDate.Provider>
+          </ForecastInitialDetailView.Provider>
+        </div>
       </div>
     </section>;
   }
 
   function openRow(id: string, item?: string) {
-    const module = columns.flat().find(item => item.rows.some(row => row.id === id && row.detail));
-    if (!module) return;
+    const destination = forecastRowDestination(columns, id);
+    if (!destination) return;
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    changeLayout(() => setSelection({ module: module.id, row: id, item }));
+    changeLayout(() => setSelection({ ...destination, item }));
   }
 
   const selectedRowDate = columns.flat().find(module => module.id === selection?.module)?.rows.find(row => row.id === selection?.row)?.date;
@@ -191,7 +207,10 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
                     {module.title}
                   </h2>
                   {module.value && <strong className={styles.total}>{module.value}</strong>}
-                  {module.id === "funding" && <><span>Au budget</span><span>Reste après ce poste</span></>}
+                  {module.id === "funding" && <>
+                    <span>{module.readingMode === "current" ? "Estimation du mois" : "Au budget"}</span>
+                    <span>{module.readingMode === "current" ? "Déjà engagé" : module.readingMode === "future" ? "Reste moyen et fourchette" : "Reste après ce poste"}</span>
+                  </>}
                 </div>
                 {module.note && <p className={styles.note}>{module.note}</p>}
               </DensityAtom>
@@ -226,6 +245,7 @@ function ForecastBudgetEntry({ row, step, open }: { row: ForecastRow; step: Fore
   const source = step.id === "resources";
   const trialGoal = row.goal && trial?.goals?.[row.goal.key];
   const goal = trialGoal && trialGoal.target === row.goal?.target ? trialGoal : row.goal;
+  const engagement = row.engaged && Object.values(row.engaged).some(value => Number(value) > 0) ? row.engaged : null;
   return <>
     <span className={styles.budgetPost}>
       {row.illustration && <ClayIcon className={styles.rowArt} name={row.illustration} size={32} />}
@@ -234,20 +254,26 @@ function ForecastBudgetEntry({ row, step, open }: { row: ForecastRow; step: Fore
         {row.note && <small>{row.note}</small>}
         {!open && goal && (goal.target !== null ? <MonthGoalBadge goal={goal} showProjected={!goal.actual && projected.amount !== goal.projected} />
           : row.goalAction && <small className={styles.setBudgetGoal}>Fixer un objectif</small>)}
-        {!open && row.evidence && projected.amount === step.amount &&
+        {!open && row.budgetMode !== "current" && row.evidence && projected.amount === step.amount &&
           <ForecastStatuses evidence={row.evidence} compact labelsOnly />}
       </span>
     </span>
-    <strong className={styles.budgetCost}>
-      {projected.amount === null ? "À confirmer" : budgetMoney.format(source ? Number(projected.amount) : -Number(projected.amount) || 0)}
-    </strong>
-    <span className={styles.budgetLeft} data-shortfall={Number(projected.remaining) < 0 || undefined}>
-      {source ? <span>Départ</span> : <>
-        <span className="sr-only">Reste après ce poste </span>
-        <strong>{projected.remaining === null ? "—" : statusMoney.format(Number(projected.remaining))}</strong>
-        {projected.remaining === null && <span className="sr-only">À confirmer</span>}
-      </>}
+    <span className={styles.budgetCost}>
+      <strong>{projected.amount === null ? "À confirmer" : budgetMoney.format(source ? Number(projected.amount) : -Number(projected.amount) || 0)}</strong>
+      {row.budgetMode === "current" && Number(row.evidence?.estimated) > 0 && projected.amount === step.amount &&
+        <ForecastStatuses evidence={{ estimated: row.evidence?.estimated }} compact />}
     </span>
+    {row.budgetMode === "current" ? <span className={styles.budgetCommitment}>
+      {source ? <small>Ressources du mois</small> : engagement ? <ForecastStatuses evidence={engagement} compact showBank /> : <small>Aucun engagé</small>}
+    </span> : <span className={styles.budgetLeft} data-shortfall={Number(projected.remaining) < 0 || undefined}>
+      {source && row.budgetMode !== "future" ? <span>Départ</span> : <>
+        <span className="sr-only">Reste après ce poste </span>
+        <strong>{projected.remaining === null ? (row.budgetMode === "future" ? "À confirmer" : "—") : statusMoney.format(Number(projected.remaining))}</strong>
+        {row.budgetMode === "future" && projected.remainingRange && projected.remainingRange[0] !== projected.remainingRange[1] &&
+          <small>{statusMoney.format(Number(projected.remainingRange[0]))} à {statusMoney.format(Number(projected.remainingRange[1]))}</small>}
+        {projected.remaining === null && row.budgetMode !== "future" && <span className="sr-only">À confirmer</span>}
+      </>}
+    </span>}
   </>;
 }
 
@@ -300,6 +326,7 @@ export function ForecastLines({ rows }: { rows: readonly { id: string; label: st
 }
 
 const forecastStatusLabels = {
+  bank: ["Confirmé en banque", "Banque"],
   paid: ["Déjà observé", "Observé"],
   laterPaid: ["Débité après le 15", "Débité après le 15"],
   planned: ["Sur des cartes prévues", "Prévu"],
@@ -310,12 +337,12 @@ const forecastStatusLabels = {
 const statusMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const budgetMoney = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2, signDisplay: "exceptZero" });
 
-export function ForecastStatuses({ evidence, compact = false, showZero = false, displayedTotal, labelsOnly = false }: {
-  evidence: ForecastEvidence; compact?: boolean; showZero?: boolean; displayedTotal?: string | null; labelsOnly?: boolean;
+export function ForecastStatuses({ evidence, compact = false, showZero = false, displayedTotal, labelsOnly = false, showBank = false }: {
+  evidence: ForecastEvidence; compact?: boolean; showZero?: boolean; displayedTotal?: string | null; labelsOnly?: boolean; showBank?: boolean;
 }) {
   const shown = (Object.keys(forecastStatusLabels) as (keyof ForecastEvidence)[]).filter(key => {
     const amount = evidence[key];
-    return amount != null && (showZero || Number(amount) !== 0);
+    return (key !== "bank" || showBank) && amount != null && (showZero || Number(amount) !== 0);
   });
   if (!shown.length) return null;
   return <span className={styles.statusSet} data-status-compact={compact || undefined}>

@@ -23,9 +23,9 @@ export function estimatedMonthSpending(scenario: MonthScenario, forecast: Pick<M
     high: total(plan.certainOutflows.total, plan.necessaryVariables.total.high, plan.flexibleVariables.total.high, plan.plannedExpenses.netImpact.high),
   };
   const { referencePlan, predictionEvidence } = forecast;
-  if (!referencePlan || !predictionEvidence)
+  if (!scenario.spendingPrediction && (!referencePlan || !predictionEvidence))
     return cards.length ? { low: null, central: null, high: null } : scenario.economicCost;
-  const prediction = forecastRemainingMonth(referencePlan, predictionEvidence, cutoff, cards, scenario.inputs.decision?.assumptions, forecast.calibration);
+  const prediction = scenario.spendingPrediction ?? forecastRemainingMonth(referencePlan!, predictionEvidence!, cutoff, cards, scenario.inputs.decision?.assumptions, forecast.calibration);
   const fixed = scenario.planningReference.certainOutflows.total;
   return {
     low: total(fixed, prediction.joint.low.essential, prediction.joint.low.optional, prediction.joint.low.impact),

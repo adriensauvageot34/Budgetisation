@@ -12,15 +12,14 @@ import { notFound, redirect } from "next/navigation";
 import { withProductAuthentication } from "@/app/product-query";
 import { MonthForecastView } from "./month-forecast-view";
 import { ArchivedMonthForecast } from "./archived-month-forecast";
-import { previewNovemberReplayMoves } from "./juillet-v2/trial";
 import { appliedPlanRevisionControls } from "@/server/phase2/planner/applied-plan-read";
 import { projectMonthControlCenter } from "@/server/phase2/month-control-center";
 import { monthControlSection, monthControlDestination, type MonthControlSectionInput } from "@/domain/phase2/month-control-contract";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createMonthSourceCache } from "@/server/phase2/month-source-cache";
 import { createCanonicalReadClient } from "@/server/canonical/client";
-import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, JULY_PILOT_DATE, JULY_V2_HREF, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
-import { archivedForecastCutoff, monthEntry, showsArchivedForecast } from "./month-entry";
+import { isArchivedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
+import { archivedForecastCutoff, composerBalanceHref, isWorkspaceMonth, monthEntry, monthPlanningHref, showsArchivedForecast } from "./month-entry";
 import { readPlanningMonthForecast } from "@/server/phase2/month-planning-read";
 import { readMonthInputs } from "@/server/phase2/month-inputs";
 import { retrospectiveForecast } from "@/server/phase2/retrospective-forecast";
@@ -55,10 +54,14 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const today = planningDate(context.household.timezone);
   const entry = monthEntry(today, params.month, context.periods);
   const { currentMonth, targetMonth } = entry;
-  if (targetMonth === JULY_COMPOSER_MONTH && targetMonth < currentMonth) {
-    redirect(JULY_V2_HREF);
+  if (params.simulation !== undefined) redirect(monthPlanningHref(targetMonth));
+  if (params.vue === "bilan" && targetMonth < currentMonth && isWorkspaceMonth(targetMonth)) {
+    redirect(composerBalanceHref(targetMonth));
   }
-  if (isArchivedRealizedMonth(targetMonth) || isImportedRealizedMonth(targetMonth) && params.vue === undefined) {
+  if (targetMonth === JULY_COMPOSER_MONTH && targetMonth < currentMonth) {
+    redirect(realizedComposerHref(targetMonth));
+  }
+  if (isArchivedRealizedMonth(targetMonth) || targetMonth < currentMonth && entry.financeStatus === "complete" && params.vue === undefined) {
     redirect(realizedComposerHref(targetMonth));
   }
   if (params.month !== targetMonth) {
@@ -73,10 +76,9 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   const { supabase } = session;
   const { householdId, timezone } = context.household;
   const initialFocus = readForecastFocus(params);
-  const trialScope = plannerDigest({ user: context.user.id, householdId, month: targetMonth, replay: params.simulation === "juillet-2026" });
+  const trialScope = plannerDigest({ user: context.user.id, householdId, month: targetMonth });
   const cache = createMonthSourceCache(supabase, context, targetMonth);
-  const julySimulation = targetMonth === "2026-11" && params.simulation === "juillet-2026" && params.vue === "previsions";
-  const archivedForecast = julySimulation || showsArchivedForecast(targetMonth, currentMonth, params.vue);
+  const archivedForecast = showsArchivedForecast(targetMonth, currentMonth, params.vue);
   async function readPastReview(referenceAvailable = true) {
     const [evidence, memory, goals] = await Promise.all([
       readMonthPredictionEvidence(client, householdId, targetMonth, true, { asOfDate: today, timezone, cache }),
@@ -88,7 +90,7 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
   if (targetMonth < currentMonth && !archivedForecast) return readPastReview();
 
   let forecast:Awaited<ReturnType<typeof readPlanningMonthForecast>>;
-  const cutoff = julySimulation ? JULY_PILOT_DATE : archivedForecast ? archivedForecastCutoff(targetMonth) : null;
+  const cutoff = archivedForecast ? archivedForecastCutoff(targetMonth) : null;
   const openingEvidence = readMonthPredictionEvidence(client, householdId, targetMonth, cutoff !== null,
     { asOfDate: cutoff ?? today, timezone, cache });
   void openingEvidence.catch(() => undefined);
@@ -104,13 +106,11 @@ export default async function MonthForecastPage({ searchParams }: { searchParams
       readMonthInputs(supabase, householdId, targetMonth, { through: cutoff }),
       readPlannedExpenses(supabase, householdId, targetMonth),
     ]);
-    const archived = retrospectiveForecast(forecast, stored, intentions, cutoff, julySimulation);
+    const archived = retrospectiveForecast(forecast, stored, intentions, cutoff, false);
     const scenario = archived.evaluate();
     const { linkedSavingsPurchases } = stored;
-    return <ArchivedMonthForecast entry={entry} forecast={archived.forecast} scenario={scenario} cutoff={cutoff} simulation={julySimulation}
+    return <ArchivedMonthForecast entry={entry} forecast={archived.forecast} scenario={scenario} cutoff={cutoff}
       goalsKnownAtCutoff={stored.updatedAt !== null && stored.updatedAt.slice(0, 10) <= cutoff}
-      trialAction={julySimulation ? previewNovemberReplayMoves : undefined}
-      composerHref={julySimulation && plannerComposerEnabled() ? `/mois-a-venir/composer?month=${targetMonth}` : undefined}
       linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={stored.savingsPayments} initialFocus={initialFocus} trialScope={trialScope} expenses={projectPlannedExpenseCards(archived.expenses, cutoff, scenario.observationMatches)} />;
   }
   const [storedRead, expensesRead, goals] = await Promise.all([

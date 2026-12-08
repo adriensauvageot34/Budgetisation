@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import {
-  isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_EDIT_HREF,
-  JULY_COMPOSER_HREF, JULY_COMPOSER_MONTH, JULY_V2_HREF, realizedComposerHref,
+  isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref,
 } from "@/domain/phase2/planner/realized-month-entry";
 import { composerBalanceHref, composerCalendarHref, isWorkspaceMonth, monthPlanningHref } from "./month-entry";
 import styles from "./composer/composer.module.css";
@@ -20,26 +19,13 @@ export function MonthLoadingNavigation({ view, pilot = false }: { view: MonthLoa
   const calendar = { label: "Calendrier", href: month ? composerCalendarHref(month) : "/mois-a-venir/composer/calendrier" };
   const cards = month ? { label: "Cartes", href: realizedComposerHref(month) } : undefined;
   const imported = isImportedRealizedMonth(month);
-  const archived = isArchivedRealizedMonth(month);
+  const archived = isArchivedRealizedMonth(month) || month === JULY_COMPOSER_MONTH;
+  const currentMonth = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", timeZone: "Europe/Paris" }).format(new Date());
   const forecast = { label: "Prévisions", href: month ? monthPlanningHref(month, imported ? "previsions" : undefined) : "/mois-a-venir" };
   const balance = { label: "Bilan du mois", href: composerBalanceHref(month) };
-  let active: Tab | undefined = { cards, calendar, forecast, balance }[view];
-  let tabs = [view !== "forecast" || imported ? cards : undefined, calendar, archived ? balance : forecast];
-
-  if (month === JULY_COMPOSER_MONTH) {
-    const read = { label: "Au 15 juillet", href: JULY_COMPOSER_HREF };
-    const edit = { label: "Édition", href: JULY_COMPOSER_EDIT_HREF };
-    const julyForecast = { label: "Prévisions", href: JULY_V2_HREF };
-    tabs = [calendar, read, edit, julyForecast];
-    if (view === "cards") {
-      active = search.get("view") === "edition" ? edit : read;
-      if (search.get("view") === "bilan" && cards) {
-        active = { ...cards, href: `${cards.href}&view=bilan` };
-        tabs = [read, active, calendar];
-      }
-    }
-    if (view === "forecast") active = julyForecast;
-  }
+  const active: Tab | undefined = { cards, calendar, forecast, balance }[view];
+  const tabs = [view !== "forecast" || imported ? cards : undefined, calendar,
+    view === "balance" || (view !== "forecast" && month !== "" && month < currentMonth) || archived ? balance : forecast];
 
   return <AppToolbarContent className={styles.compactToolbar}>
     <nav aria-label="Vues de Composer" className={styles.reconstructionModes}>

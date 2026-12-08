@@ -311,7 +311,8 @@ await test("WALLET-034-RESERVATION-AND-EARLY-LOADING", () => {
 });
 await test("WALLET-035-STOCK-WITHOUT-MONTHLY-FLOW", () => {
   const scenario = derive(live, monthlyWith(wallets([early])), null, "2026-10-01");
-  assert.equal(scenario.economicPlan, null);
+  assert.equal(scenario.economicPlan.economicResources, scenario.economicPlan.salaryCash);
+  assert(scenario.planningReference.resources.filter(resource => resource.pocket === "MEAL_BENEFIT").every(resource => resource.amount === null));
   assert.equal(scenario.benefitWallets.SWILE.currentBalanceKnowledge.amount, "34.00");
   assert.equal(scenario.benefitPotential, "34.00");
 });

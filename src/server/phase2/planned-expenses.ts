@@ -28,6 +28,7 @@ import { simulatePlannedExpenseScenario, type MonthInputs, type MonthScenario } 
 import { readMonthPredictionEvidence } from "./month-prediction-evidence";
 import { matchesForecastCategory } from "./remaining-month-forecast";
 import { coherentPlannedObservation, economicObservations } from "./planned-observation-reconciliation";
+import { readSavingsGoal } from "./savings-goals";
 
 export { PLANNED_EXPENSE_SUBTYPES };
 export type { PlannedExpenseFamily };
@@ -181,9 +182,35 @@ export function parsePlannedExpenseDraft(value: unknown, targetMonth: string,
   keysOnly(contextRaw, ["participantPersonIds", "travellingParticipantPersonIds", "additionalGuestCount", "personVisited", "participantRefs", "host", "hostParticipates", "visitedPersonParticipates", "transportMode",
     "place", "purchaseMode", "housePartyPlaceMode", "visitFormat", "socialOccasion", "occasionLabel",
     "deliveryProviderKey", "deliveryProvider", "seller", "gift", "childLocalPlaceRefs", "route", "visitTiming",
-    "companionMode", "groceriesNature", "workMealMode", "outingKind", "eventName", "endDate", "noExpense", "purchaseDescription", "restaurant", "project", "realityLink"],
+    "companionMode", "groceriesNature", "workMealMode", "outingKind", "eventName", "endDate", "noExpense", "purchaseDescription", "restaurant", "project", "realityLink", "cancelledAt", "savingsFunding", "repair"],
   "PLANNED_EXPENSE_CONTEXT_FIELDS_INVALID");
   const context: { -readonly [K in keyof PlannedExpenseContext]?: PlannedExpenseContext[K] } = {};
+  if (contextRaw.savingsFunding !== undefined) {
+    const funding = object(contextRaw.savingsFunding, "PLANNED_SAVINGS_FUNDING_INVALID");
+    keysOnly(funding, ["goalId", "useReservation"], "PLANNED_SAVINGS_FUNDING_INVALID");
+    if (familyKey !== "purchase" || typeof funding.useReservation !== "boolean") throw new TypeError("PLANNED_SAVINGS_FUNDING_INVALID");
+    context.savingsFunding = { goalId: uuid(funding.goalId, "PLANNED_SAVINGS_FUNDING_INVALID"), useReservation: funding.useReservation };
+  }
+  if (contextRaw.repair !== undefined) {
+    const repair = object(contextRaw.repair, "PLANNED_REPAIR_INVALID");
+    keysOnly(repair, ["appointmentDate", "deposit"], "PLANNED_REPAIR_INVALID");
+    if (familyKey !== "purchase" || raw.subtypeKey !== "automotive") throw new TypeError("PLANNED_REPAIR_INVALID");
+    const appointmentDate = repair.appointmentDate === undefined ? undefined : date(repair.appointmentDate, "PLANNED_REPAIR_INVALID");
+    const deposit = repair.deposit === undefined ? undefined : (() => {
+      const item = object(repair.deposit, "PLANNED_REPAIR_INVALID");
+      keysOnly(item, ["costItemId", "date"], "PLANNED_REPAIR_INVALID");
+      const paid = date(item.date, "PLANNED_REPAIR_INVALID");
+      if (!plannedDate || paid > plannedDate || !paid.startsWith(targetMonth + "-") || !costItems.some(line => line.id === item.costItemId))
+        throw new TypeError("PLANNED_REPAIR_INVALID");
+      return { costItemId: item.costItemId as string, date: paid };
+    })();
+    context.repair = { ...(appointmentDate ? { appointmentDate } : {}), ...(deposit ? { deposit } : {}) };
+  }
+  if (contextRaw.cancelledAt !== undefined) {
+    if (typeof contextRaw.cancelledAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/u.test(contextRaw.cancelledAt)
+      || !Number.isFinite(Date.parse(contextRaw.cancelledAt))) throw new TypeError("PLANNED_EXPENSE_CANCEL_DATE_INVALID");
+    context.cancelledAt = contextRaw.cancelledAt;
+  }
   if (contextRaw.realityLink !== undefined) {
     const link = object(contextRaw.realityLink, "PLANNED_REALITY_LINK_INVALID");
     keysOnly(link, ["kind", "id", "linkedAt", "linkMode"], "PLANNED_REALITY_LINK_INVALID");
@@ -574,6 +601,10 @@ const dateTime = (value: unknown): string => {
 };
 
 async function validateReferences(client: SupabaseClient, householdId: string, draft: PlannedExpenseDraft, targetMonth: string): Promise<void> {
+  if (draft.context.savingsFunding) {
+    const goal = await readSavingsGoal(client, householdId, draft.context.savingsFunding.goalId);
+    if (!goal || goal.abandoned) throw new TypeError("PLANNED_SAVINGS_FUNDING_INVALID");
+  }
   if (draft.context.realityLink) {
     const link = draft.context.realityLink;
     const evidence = await readMonthPredictionEvidence(createCanonicalReadClient(), householdId, targetMonth, true);
@@ -708,6 +739,7 @@ export async function resolvePlannedExpenseDraft(client: SupabaseClient, househo
   targetMonth: string, rawDraft: unknown, purpose: "WRITE" | "PREVIEW" = "WRITE"): Promise<PlannedExpenseDraft> {
   // Parse the incoming estimate first: inconsistent client arithmetic is never trusted.
   let draft = parsePlannedExpenseDraft(rawDraft, targetMonth, purpose);
+  if (draft.context.cancelledAt) throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   let personName: string | undefined;
   if (draft.context.workMealMode && draft.context.workMealMode !== "FROM_HOME") {
     const people = await client.from("persons").select("person_id,display_name").eq("household_id", householdId);
@@ -748,13 +780,13 @@ export async function resolvePlannedExpenseDraft(client: SupabaseClient, househo
   return draft;
 }
 
-export async function readPlannedExpenses(client: SupabaseClient, householdId: string, targetMonth: string): Promise<PlannedExpense[]> {
+export async function readPlannedExpenses(client: SupabaseClient, householdId: string, targetMonth: string, options?: { includeCancelled?: boolean }): Promise<PlannedExpense[]> {
   parseTargetMonth(targetMonth);
   const { data, error } = await client.from("phase2_planned_expenses").select(rowFields)
     .eq("household_id", uuid(householdId, "PLANNED_EXPENSE_HOUSEHOLD_INVALID"))
     .eq("target_month", `${targetMonth}-01`).order("created_at").order("planned_expense_id");
   if (error) throw error;
-  return (data ?? []).map(parseRow);
+  return (data ?? []).map(parseRow).filter(row => options?.includeCancelled || !row.context.cancelledAt);
 }
 
 /** Calendar-only continuations. Their costs remain in the root's original monthly scenario. */
@@ -766,7 +798,7 @@ export async function readPlannedCalendarCarryovers(client: SupabaseClient, hous
     .lt("planned_date", start).or(`context->>endDate.gte.${start},context->visitTiming->return->>date.gte.${start}`)
     .order("planned_date").order("planned_expense_id");
   if (error) throw error;
-  return (data ?? []).map(parseRow);
+  return (data ?? []).map(parseRow).filter(row => !row.context.cancelledAt);
 }
 
 /** A draft never writes to Supabase. Editing replaces the saved ID in the same financial path. */
@@ -835,7 +867,7 @@ async function requireExpense(client: SupabaseClient, householdId: string, id: s
 export async function updatePlannedExpense(client: SupabaseClient, householdId: string, id: string,
   userId: string, rawDraft: unknown, expectedUpdatedAt: string,beforeWrite?:()=>Promise<void>): Promise<PlannedExpense> {
   const previous = await requireExpense(client, householdId, id);
-  if (previous.status !== "PLANNED") throw new TypeError("PLANNED_EXPENSE_REALIZED_EDIT_FORBIDDEN");
+  if (previous.status !== "PLANNED" || previous.context.cancelledAt) throw new TypeError("PLANNED_EXPENSE_REALIZED_EDIT_FORBIDDEN");
   assertVersion(previous, expectedUpdatedAt);
   const draft = await resolvePlannedExpenseDraft(client, householdId, previous.targetMonth, rawDraft);
   if (draft.context.project?.linkedProjectId === id) throw new TypeError("PLANNED_PROJECT_LINK_INVALID");
@@ -908,6 +940,17 @@ async function compareAndSet(client: SupabaseClient, previous: PlannedExpense, u
   return parseRow(data);
 }
 
+export async function setPlannedExpenseCancelled(client: SupabaseClient, previous: PlannedExpense, userId: string,
+  expected: string, cancel: boolean, beforeWrite: () => Promise<void>) {
+  assertVersion(previous, expected);
+  if (previous.status !== "PLANNED" || !!previous.context.cancelledAt === cancel || previous.context.realityLink)
+    throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
+  const { cancelledAt: _cancelledAt, ...fields } = previous.context;
+  const context = cancel ? { ...fields, cancelledAt: new Date().toISOString() } : fields;
+  await beforeWrite();
+  return compareAndSet(client, previous, userId, { ...previous, context }, "PLANNED", expected);
+}
+
 /** Final content and lifecycle are one SQL UPDATE, arbitrated by the existing updated_at. */
 export async function declarePlannedExpense(client: SupabaseClient, householdId: string, id: string,
   userId: string, rawDraft: unknown, expected: string,
@@ -918,7 +961,7 @@ export async function declarePlannedExpense(client: SupabaseClient, householdId:
   if (!correction && previous.status === "DECLARED_REALIZED" && previous.updatedBy === userId && sameIntent(previous, draft))
     return previous; // identical confirmation replay; no second write or contribution
   assertVersion(previous, expected, true);
-  if (previous.status !== (correction ? "DECLARED_REALIZED" : "PLANNED"))
+  if (previous.context.cancelledAt || previous.status !== (correction ? "DECLARED_REALIZED" : "PLANNED"))
     throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   await preflight(draft, previous);
   try { return await compareAndSet(client, previous, userId, draft, "DECLARED_REALIZED", expected, previous.targetMonth, true); }
@@ -944,7 +987,7 @@ export async function reportPlannedExpense(client: SupabaseClient, householdId: 
   preflight: (draft: PlannedExpenseDraft, targetMonth: string) => Promise<void>) {
   const previous = await requireExpense(client, householdId, id);
   assertVersion(previous, expected);
-  if (previous.status !== "PLANNED") throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
+  if (previous.status !== "PLANNED" || previous.context.cancelledAt) throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   const targetMonth = date(plannedDate, "PLANNED_EXPENSE_DATE_INVALID").slice(0, 7);
   let raw: PlannedExpenseDraft = { familyKey: previous.familyKey, subtypeKey: previous.subtypeKey, title: previous.title,
     plannedDate, costItems: previous.costItems, context: previous.context };

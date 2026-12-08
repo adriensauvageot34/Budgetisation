@@ -355,3 +355,15 @@
   .projectDrawer { border-radius: 0; border: 0; }
   .drawerBody { padding-inline: 10px; }
 }
+.projectHorizon { display: grid; gap: .45rem; margin-block: .6rem; }
+.projectHorizon ul { display: grid; gap: .3rem; }
+.projectHorizon li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .12rem .5rem; border-bottom: 1px solid #e8dfec; padding-block: .25rem; }
+.projectHorizon li small { grid-column: 1 / -1; }
+.projectHorizon a { text-decoration: underline; }
+
+.statementDetails { margin: 8px 0; border-top: 1px solid var(--budget-edge); }
+.statementDetails summary { padding: .5rem 0; color: var(--budget-accent); font-weight: 700; cursor: pointer; }
+.statementDetails p, .statementDetails small { color: var(--budget-muted); font-size: .75rem; }
+.statementDetails section { margin-top: .5rem; padding: .5rem 0; border-top: 1px solid var(--budget-edge); }
+.statementLine { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; font-size: .8rem; }
+.statementLine + .statementLine { margin-top: .15rem; }

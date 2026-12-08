@@ -1314,6 +1314,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
     const url = new URL(window.location.href);
     url.searchParams.delete("extra");
     url.searchParams.delete("montant");
+    url.searchParams.delete("date");
     window.history.replaceState(null, "", url);
   }
 
@@ -1323,7 +1324,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
     const identity = crypto.randomUUID();
     try {
       const next = stageForecastPurchase(current.current, localDraft.current, identity, crypto.randomUUID(),
-        forecastExtraLabels[offeredExtra.kind], offeredExtra.amount);
+        forecastExtraLabels[offeredExtra.kind], offeredExtra.amount, offeredExtra.date);
       if (next && stage({ kind: "READ" }, "push", next)) {
         setFocusedContext(identity);
         setReveal(previous => ({ targetRef: identity, sequence: (previous?.sequence ?? 0) + 1 }));
@@ -1406,7 +1407,7 @@ export function ComposerShell({ initialModel, transport: suppliedTransport, init
           <button className={styles.textButton} type="button" onClick={dismissForecastReport}>Écarter la proposition</button>
         </div>}
         {offeredExtra && <div className={styles.forecastExtra} data-forecast-extra>
-          <span><strong>{forecastExtraLabels[offeredExtra.kind]}</strong> · {money(offeredExtra.amount)}</span>
+          <span><strong>{forecastExtraLabels[offeredExtra.kind]}</strong> · {money(offeredExtra.amount)}{offeredExtra.date && <> · <time dateTime={offeredExtra.date}>{offeredExtra.date.split("-").reverse().join("/")}</time></>}</span>
           <button className={styles.secondary} type="button" disabled={busy || !!comparison || !!pendingApply || relationSession}
             onClick={acceptForecastExtra}>Ajouter au brouillon</button>
           <button className={styles.textButton} type="button" onClick={dismissForecastExtra}>Ignorer</button>

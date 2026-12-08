@@ -23,7 +23,7 @@ import type { AppliedPlanControl } from "@/server/phase2/planner/applied-plan-re
 import { MonthDataStatus } from "./month-data-status";
 import { MonthNavigation } from "./month-navigation";
 import { isImportedRealizedMonth } from "@/domain/phase2/planner/realized-month-entry";
-import { novemberForecastSimulationHref, novemberForecastSimulationLabel, type MonthEntry } from "./month-entry";
+import { type MonthEntry } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
 import material from "./month-material.module.css";
 
@@ -62,7 +62,6 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
         observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} composerHref={composerHref} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
         header={<div className={styles.controls}>
           {entry && <MonthDataStatus entry={entry} compact />}
-          {targetMonth === "2026-11" && <a href={novemberForecastSimulationHref} className={styles.headerLink}>{novemberForecastSimulationLabel}</a>}
           {model.actionableCount > 0 && <MonthControlLink section="choices" className={styles.headerLink}>{model.actionableCount} choix à examiner</MonthControlLink>}
           <MonthSectionNav compact hasProjects={plannedExpenses.length > 0} actionableCount={model.actionableCount} appliedPlan={activePlan} builderAvailable={!!scenario.economicPlan} composerHref={composerHref} />
         </div>} />

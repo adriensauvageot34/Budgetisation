@@ -125,6 +125,30 @@ export const BalanceCollections = createContext<{
   readonly setOpen: (key: string | undefined) => void;
 }>({ setOpen: () => {} });
 
+export function PagedRows<T>({ items, size, label, children }: {
+  readonly items: readonly T[];
+  readonly size: number;
+  readonly label: string;
+  readonly children: (items: readonly T[]) => ReactNode;
+}) {
+  const [offset, setOffset] = useState(0);
+  const changeLayout = useContext(BalanceLayout);
+  const start = Math.min(offset, Math.max(0, Math.ceil(items.length / size) - 1) * size);
+  const visible = items.slice(start, start + size);
+  return <>
+    {children(visible)}
+    {items.length > size && <div className={styles.collectionNavigation} role="group" aria-label={label}>
+      <button type="button" disabled={start === 0} onClick={() => changeLayout(() => setOffset(start - size))}>
+        <ChevronLeft size={13} aria-hidden /> Précédents
+      </button>
+      <span aria-live="polite">{start + 1}–{start + visible.length} sur {items.length}</span>
+      <button type="button" disabled={start + size >= items.length} onClick={() => changeLayout(() => setOffset(start + size))}>
+        Suivants <ChevronRight size={13} aria-hidden />
+      </button>
+    </div>}
+  </>;
+}
+
 export function DetailRows<T>({ items, size = 4, label, listKey, cards = false, children }: {
   readonly items: readonly T[];
   readonly size?: number;

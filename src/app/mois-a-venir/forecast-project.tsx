@@ -10,13 +10,14 @@ import { ForecastReservationTrial } from "./forecast-connections";
 import { forecastWindowMonths } from "./month-entry";
 import styles from "./forecast-connections.module.css";
 
-export function ForecastProject({ project, payments, month, origin, canMove, cards = [] }: {
+export function ForecastProject({ project, payments, month, origin, canMove, cards = [], assignedToPurchases }: {
   project: ForecastSavingsProject;
   payments: readonly ForecastSavingsPayment[];
   month: string;
   origin: string;
   canMove: boolean;
   cards?: readonly { id: string; label: string }[];
+  assignedToPurchases?: string;
 }) {
   const destinations = forecastWindowMonths.filter(value => value > month
     && (!project.fundingDate || value <= project.fundingDate.slice(0, 7)));
@@ -25,13 +26,15 @@ export function ForecastProject({ project, payments, month, origin, canMove, car
     <header><PiggyBank size={16} aria-hidden /><strong>{project.label}</strong>
       <a href={forecastGoalHref(month, project.id, origin, reservation?.id)}>Ouvrir la cagnotte <ArrowUpRight size={12} aria-hidden /></a></header>
     <div className={styles.readouts}>
-      <div><span>Réservé ce mois</span><strong>{savingsMoney(project.reserved)}</strong></div>
+      <div><span>Réservé ce mois</span><strong>{savingsMoney(project.reserved + (project.recurring?.toReserve ?? 0))}</strong></div>
       <div><span>Encore sur le livret</span><strong>{savingsMoney(project.saved)}</strong></div>
       <div><span>{project.fundingDate ? "À financer d’ici le " + day(project.fundingDate) : "Reste à financer"}</span>
         <strong>{project.fundingDate ? project.gap === null ? "À confirmer" : savingsMoney(project.gap)
           : project.remaining === null ? "À chiffrer" : savingsMoney(project.remaining)}</strong></div>
     </div>
-    {payments.length > 0 && <ForecastProjectPayments month={month} projectId={project.id} payments={payments} origin={origin} cards={cards} />}
+    {project.recurring && <p>Versement Voyage de {savingsMoney(project.recurring.target)} par mois. La part encore à réserver est protégée dans le budget.</p>}
+    {assignedToPurchases && Number(assignedToPurchases) > 0 && <p>{savingsMoney(Math.round(Number(assignedToPurchases) * 100))} de cette réservation couvrent des achats prévus.</p>}
+    {(payments.length > 0 || cards.length > 0) && <ForecastProjectPayments month={month} projectId={project.id} payments={payments} origin={origin} cards={cards} />}
     {canMove && project.eligible && destinations.length > 0 && (reservation
       ? <ForecastReservationTrial project={project} month={month} origin={origin} reservationId={reservation.id}
         available={reservation.cents} destination={{ first: destinations[0]!, last: destinations.at(-1)! }} />

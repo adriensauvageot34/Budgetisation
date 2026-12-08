@@ -8,8 +8,14 @@ import { type MonthGoalReading, type MonthGoalTrial } from "@/domain/phase2/mont
 import { forecastExtraAmount } from "@/domain/phase2/forecast-extra";
 import { previewGoalOuting, saveTrackedMonthGoal, tryTrackedMonthGoal } from "./month-goal-actions";
 import { ForecastJump, useForecastTrialResult } from "./forecast-decision";
+import { MonthGoalComparison } from "@/components/layout/month-goal-comparison";
 import { goalMoney, goalGapLabel } from "./month-goal-display";
 import styles from "./month-goals.module.css";
+
+export function ForecastGoalComparison({ reading }: { reading: MonthGoalReading }) {
+  const trial = useForecastTrialResult()?.goals?.[reading.key];
+  return <MonthGoalComparison reading={trial?.target === reading.target ? trial : reading} />;
+}
 
 export function MonthGoalEditor({ month, label, reading, mode, actionRow, compact = false }: {
   month: string; label: string; reading: MonthGoalReading; mode: "edit" | "trial" | "read";
