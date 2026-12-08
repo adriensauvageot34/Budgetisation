@@ -12,8 +12,7 @@ import type { PlannedExpenseCard } from "./planned-expenses-projection";
 import type { PlannedPlaceOption } from "@/domain/phase2/planned-places";
 import type { PlannedVehicleEstimate } from "@/server/phase2/planned-context";
 import { PlannedExpenseInteractions, type PlannedExpenseInteraction } from "./planned-expense-interactions";
-import { MonthSectionNav } from "./month-section-nav";
-import { MonthControlCenter, MonthControlLink } from "./month-control-center";
+import { MonthControlCenter } from "./month-control-center";
 import { AppliedMonthView } from "./applied-month-view";
 import type { PlanProjectionV1 } from "@/domain/phase2/planner/projection-contract";
 import type { OfficialPlanComparisonV1 } from "@/domain/phase2/planner/official-comparison-contract";
@@ -49,7 +48,8 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
   const applied = appliedProjection && appliedSemanticState ? <AppliedMonthView embedded projection={appliedProjection} semanticState={appliedSemanticState} controls={appliedControls ?? []} mobility={appliedMobility} places={places} persons={persons} plan={scenario.economicPlan}
     comparison={appliedComparison} revision={activeRevisionNumber ?? 0} evidenceStatus={appliedEvidenceStatus} historicalRemainder={historicalRemainder} today={today} composerHref={composerHref}
     external={{ targetMonth, expectedPlanRevisionId: activeRevisionId, expenses: plannedExpenses, persons, places, vehicle, prices, wallets,
-      funding: scenario.economicPlan?.plannedFunding, observationCandidates: scenario.economicPlan?.observationCandidates }} /> : undefined;
+      funding: scenario.economicPlan?.plannedFunding, observationCandidates: scenario.economicPlan?.observationCandidates,
+      showAdd: !!scenario.economicPlan }} /> : undefined;
   return <PlannedExpenseInteractions key={initialInteraction?.action === "REPORT" ? initialInteraction.id + initialInteraction.plannedDate : targetMonth} initial={initialInteraction}><MonthControlCenter key={targetMonth} model={model} initialSection={initialSection} initialFocus={initialFocus} inputError={inputError}
     composerHref={composerHref} planOwnership={planOwnership}>
     <div data-planned-page data-effective-owner={activePlan ? "PLAN_V1" : "DIRECT_V2"} className={`${material.page} ${styles.workspace}`}>
@@ -60,11 +60,7 @@ export function MonthForecastView({ forecast, scenario, stored, entry, plannedEx
         controlledCategories={planOwnership?.categoryKeys} goalPlan={goalPlan}
         predictionEvidence={forecast.predictionEvidence} calibration={forecast.calibration}
         observedEntries={forecast.predictionEvidence?.currentEconomicEntries} applied={applied} composerHref={composerHref} draft={composerHref && draftRootCount !== undefined ? { composerHref, rootCount: draftRootCount } : undefined}
-        header={<div className={styles.controls}>
-          {entry && <MonthDataStatus entry={entry} compact />}
-          {model.actionableCount > 0 && <MonthControlLink section="choices" className={styles.headerLink}>{model.actionableCount} choix à examiner</MonthControlLink>}
-          <MonthSectionNav compact hasProjects={plannedExpenses.length > 0} actionableCount={model.actionableCount} appliedPlan={activePlan} builderAvailable={!!scenario.economicPlan} composerHref={composerHref} />
-        </div>} />
+        coverage={entry && <MonthDataStatus entry={entry} compact />} choicesToReview={model.actionableCount} />
     </div>
   </MonthControlCenter></PlannedExpenseInteractions>;
 }

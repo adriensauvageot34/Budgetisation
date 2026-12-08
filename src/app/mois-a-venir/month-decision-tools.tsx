@@ -62,11 +62,16 @@ export function MonthGoalEditor({ targetMonth, settings, goal }: { targetMonth: 
 
 export function PreserveForecastButton({ targetMonth }: { targetMonth: string }) {
   const router = useRouter(), [pending, startTransition] = useTransition(), [message, setMessage] = useState<string | null>(null);
-  return <div className="mt-5"><button className={button} disabled={pending} onClick={() => startTransition(async () => {
-    try { const result = await preserveMonthForecast(targetMonth); setMessage(result.message); if (result.ok) router.refresh(); }
-    catch { setMessage("L’estimation n’a pas été conservée. Réessayez."); }
-  })}>{pending ? "Enregistrement…" : "Conserver cette estimation"}</button>
-    <p className="mt-2 text-xs text-slate-600">Un repère immuable, créé uniquement sur votre action explicite. Une consultation n’enregistre rien.</p>
+  return <div className="mt-2 border-t border-violet-200 pt-2" data-forecast-preserve>
+    <button type="button" className={button} aria-disabled={pending} onClick={() => {
+      if (pending) return;
+      setMessage(null);
+      startTransition(async () => {
+        try { const result = await preserveMonthForecast(targetMonth); setMessage(result.message); if (result.ok) router.refresh(); }
+        catch { setMessage("L’estimation n’a pas été conservée. Réessayez."); }
+      });
+    }}>{pending ? "Enregistrement…" : "Conserver cette estimation"}</button>
+    <p className="mt-1 text-xs text-slate-600">Pour la comparer aux dépenses réelles dans le bilan du mois.</p>
     {message && <p role="status" className="mt-2 text-sm">{message}</p>}
   </div>;
 }

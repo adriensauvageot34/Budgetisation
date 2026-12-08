@@ -4,7 +4,8 @@ import { difference, forecastBudgetReading, forecastEngaged, forecastLeisureEvid
 import type { ClayIconName } from "@/components/layout/clay-icon";
 import { monthLabel, plannedDayLabel } from "./composer/display";
 import { type ForecastModule, type ForecastRow } from "./forecast-dashboard";
-import { ForecastDiagnosis, ForecastHeaderPopover } from "./forecast-decision";
+import { ForecastDiagnosis } from "./forecast-decision";
+import { PreserveForecastButton } from "./month-decision-tools";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import type { ForecastCashPath } from "@/domain/phase2/forecast-trial";
 import { ForecastRoom } from "./forecast-room";
@@ -86,15 +87,14 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   ];
 }
 
-export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, current, simulation, archived, warning, actions, bankMovement, lastBankBalance, goals }: {
+export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, resources = [], tracking, spending, bankSpending, laterSpending, simulation, archived, bankMovement, lastBankBalance, goals }: {
   month: string; cutoff: string; journey: BudgetJourney; decision: ForecastDecision; cash: ForecastCashPath;
   resources?: readonly string[]; tracking: CardTrackingSummary; spending: ForecastRange; bankSpending: string | null;
   laterSpending?: string | null;
-  current: boolean; simulation?: boolean; archived?: boolean;
+  simulation?: boolean; archived?: boolean;
   bankMovement?: { net: string; adjustment: string };
   lastBankBalance?: { amount: string; asOfDate: string } | null;
   goals?: GoalScope;
-  warning?: string; actions?: ReactNode;
 }) {
   const range = journey.range;
   return <AppToolbarContent className={styles.budgetHeader}>
@@ -107,6 +107,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
       goalEditable={goals?.mode === "edit"}
       goalEditor={goals?.report.end && (goals.mode !== "read" || goals.report.end.target !== null) && <MonthGoalEditor month={month}
         label="Objectif de fin de mois" reading={goals.report.end} mode={goals.mode} compact />}
+      preserveForecast={!archived && !simulation && <PreserveForecastButton targetMonth={month} />}
       restaurant={decision.restaurantEstimate} action={{ id: "margin", label: "Tester un montant" }}
       overview={<>
         <Link className={styles.snapshotCounters} data-forecast-card-counts href={composerKanbanHref(month, simulation && month === "2026-11", archived)} prefetch={false}>
@@ -121,13 +122,6 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
           <div><span>{bankMovement ? "Débitées au 15 juil." : "Confirmées en banque"}</span><strong>{forecastMoney(bankSpending)}</strong></div>
         </div>
       </>} />
-    {actions && <ForecastHeaderPopover label="Options du mois">
-      <div className={styles.headerOptions}>
-        <small>{bankMovement ? "Relecture au" : simulation ? "Point de simulation" : current ? "Point au" : "Référence au"} <time dateTime={cutoff}>{day(cutoff)}</time>
-          {warning && !simulation && <> · {warning}</>}</small>
-        {actions}
-      </div>
-    </ForecastHeaderPopover>}
     </section>
   </AppToolbarContent>;
 }

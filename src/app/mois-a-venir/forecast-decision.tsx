@@ -156,12 +156,13 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
     <summary data-forecast-outcome={outcome || undefined}><span>{label}</span>{value && <strong aria-live={outcome ? "polite" : undefined}>{value}</strong>}{caption && <small>{caption}</small>}<ChevronDown size={12} aria-hidden /></summary>
     <div className={styles.snapshotPopover} onClick={event => {
       const target = event.target as Element;
-      if (target.closest("a, button") && !target.closest("[data-month-goal-editor]")) event.currentTarget.parentElement?.removeAttribute("open");
+      if (target.closest("a, button") && !target.closest("[data-month-goal-editor], [data-forecast-preserve]"))
+        event.currentTarget.parentElement?.removeAttribute("open");
     }}>{children}</div>
   </details>;
 }
 
-export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, lastBankBalance, resourceNames, resourcesEditable, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable }: {
+export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview, margin, range, cash, remaining, bankEnd, bankMovement, lastBankBalance, resourceNames, resourcesEditable, unpriced, reserved, restaurant, action, goal, goalEditor, goalEditable, preserveForecast }: {
   month: string; cutoff: string; margin: string | null; range: ForecastBudgetRange | null; cash: ForecastCashPath;
   simulation?: boolean; compact?: boolean; overview?: ReactNode;
   remaining?: ForecastBudgetWindow; bankEnd: string | null; resourceNames: readonly string[];
@@ -169,6 +170,7 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
   bankMovement?: { net: string; adjustment: string };
   lastBankBalance?: { amount: string; asOfDate: string } | null;
   goal?: MonthGoalReading; goalEditor?: ReactNode; goalEditable?: boolean;
+  preserveForecast?: ReactNode;
   unpriced: number; reserved: string | null; restaurant: string | null; action: { id: string; label: string; item?: string };
 }) {
   const trial = useContext(TrialContext);
@@ -227,6 +229,7 @@ export function ForecastDiagnosis({ month, cutoff, simulation, compact, overview
           <button type="button" onClick={trial.reset}>Revenir au programme actuel</button>
         </>}
         {goalEditor}
+        {!result && preserveForecast}
       </ForecastHeaderPopover>
     </div>;
   }

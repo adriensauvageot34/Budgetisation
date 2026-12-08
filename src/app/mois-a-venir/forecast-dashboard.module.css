@@ -1,11 +1,10 @@
 
 .dashboard { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: clamp(7px, 1.2dvh, 14px); color: var(--budget-ink); }
 .workspace { min-width: 0; }
-.controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; }
+.resourceCoverage { display: grid; justify-items: start; gap: 4px; }
 .coverage { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
 .coverage p { display: inline; font-size: .73rem; margin: 0 7px 0 0; }
 .headerLink { color: var(--budget-accent); border: 1px solid var(--budget-edge); border-radius: 8px; background: #fcf7ff; padding: 3px 7px; font-size: .75rem; font-weight: 730; }
-.controls [data-month-actions] :is(a, button) { min-height: 32px; padding-block: 5px; }
 .headerLink:hover { background: var(--budget-tint); }
 .grid { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, .72fr); gap: 0 clamp(12px, 1.8vw, 30px); min-height: 0; min-width: 0; }
 .column { display: grid; align-content: start; grid-auto-rows: max-content; min-height: 0; min-width: 0; }
@@ -149,14 +148,12 @@ button.row[aria-expanded="true"] > svg { rotate: 180deg; }
   border: 1px solid #dfcde9; border-radius: 10px; background: #fdf8ff;
   box-shadow: 0 8px 26px #49306624; color: #322146; font-size: .78rem;
 }
-.snapshotItem:nth-last-child(-n + 2) > .snapshotPopover, .headerMetrics > .snapshotItem > .snapshotPopover { inset-inline: auto 0; }
+.snapshotItem:nth-last-child(-n + 2) > .snapshotPopover { inset-inline: auto 0; }
 .snapshotPopover > p + p { margin-block-start: 4px; }
 .snapshotPopover button { display: inline-flex; gap: 4px; align-items: center; margin-block-start: 4px; color: #613891; font-weight: 750; }
 .snapshotPopover .cashReadout { display: grid; gap: 3px; }
 .snapshotPopover .cashReadout > span { display: flex; align-items: center; gap: 5px; }
 .snapshotPopover .cashReadout > strong { font-size: 1rem; }
-.headerOptions { display: grid; gap: 6px; }
-.headerOptions .controls { justify-content: flex-start; }
 .periodCompact { display: none; position: relative; z-index: 22; }
 .periodCompact > summary { min-height: 32px; text-transform: capitalize; font-size: .82rem; font-weight: 760; }
 .periodPanel { inline-size: max-content; max-inline-size: 83vw; display: flex; align-items: center; gap: 4px; padding: 5px; }

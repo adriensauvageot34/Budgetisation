@@ -204,12 +204,21 @@ const router={refresh(){},push(){},replace(){},back(){},forward(){},prefetch(){}
 const storyProps={reference:live.referencePlan,targetMonth:"2026-10",plannedExpenses:[],persons:[],places:[],vehicle:null,prices:[],wallets:[],today:"2026-10-01",references:{}};
 const renderStory=props=>renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(MonthStory,{...storyProps,...props})));
 const html=renderStory({scenario:deriveMonthScenario(live,inputs,null,"2026-10-01")});
+assert.doesNotMatch(html, /Options du mois/u);
+const closingPopover = html.slice(html.indexOf('data-snapshot-outcome="true"')).split("</details>", 1)[0];
+assert.match(closingPopover, /Fin de mois.*data-forecast-preserve="true".*Conserver cette estimation/su);
+assert.doesNotMatch(renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"), readOnly: true }),
+  /Options du mois|Conserver cette estimation/u);
+assert.match(renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"),
+  initialFocus: { row: "modulation-estimates" }, choicesToReview: 4 }), /Autres estimations.*4 choix à examiner/su);
 assert.doesNotMatch(html, /data-forecast-module="benefit-wallets"|data-benefit-provider=/u);
 for (const row of ["resources", "benefit-ticket"]) {
-  const resourcesMarkup = renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"), initialFocus: { row } });
+  const resourcesMarkup = renderStory({ scenario: deriveMonthScenario(live, inputs, null, "2026-10-01"),
+    initialFocus: { row }, coverage: "Dernier mois financier complet" });
   const fundingModule = resourcesMarkup.slice(resourcesMarkup.indexOf('data-forecast-module="funding"'),
     resourcesMarkup.indexOf('data-forecast-module="essentials"'));
   assert.match(fundingModule, /data-budget-step="resources"[^>]*data-row-open="true".*data-benefit-provider="SWILE".*data-benefit-provider="EDENRED".*Voir les usages et les chargements/su);
+  assert.match(fundingModule, /Dernier mois financier complet/u);
   assert.doesNotMatch(resourcesMarkup, /data-forecast-module="benefit-wallets"/u);
 }
 const { projectForecastLeisureDetail } = require("../src/server/phase2/forecast-leisure-detail.ts");
@@ -569,7 +578,7 @@ for (const month of forecastWindowMonths) {
 }
 assert.ok(workMealEstimates.size>1,"Workday-dependent monthly estimates vary across the window");
 const archive=renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},React.createElement(ArchivedMonthForecast,{
-  entry:monthEntry("2026-11-23","2026-10",[]),forecast:live,scenario:partial,cutoff:"2026-09-30",
+  entry:monthEntry("2026-11-23","2026-10",[]),forecast:live,scenario:partial,cutoff:"2026-09-30",initialFocus:{row:"resources"},
 })));
 assert.match(archive,/Fin de mois/);
 assert.match(archive,/month=2026-10&amp;vue=bilan/);

@@ -6,9 +6,10 @@ import { ForecastJump } from "./forecast-decision";
 import { ForecastAdditionControl, ForecastAppliedEdits, ForecastReductionControl, type ForecastAdjustablePost } from "./forecast-adjustment-controls";
 import type { ForecastModule, ForecastRow } from "./forecast-dashboard";
 
-export function forecastModulation({ daily, optional, activities, groceryCard, groceryDestination = "projects", activityDestination = "projects", savingsHref, purchaseHref, optionalDetails, month, earliest, savingsProtected }: {
+export function forecastModulation({ daily, optional, activities, groceryCard, groceryDestination = "projects", activityDestination = "projects", savingsHref, purchaseHref, optionalDetails, reviewChoices, month, earliest, savingsProtected }: {
   daily: readonly ForecastAdjustablePost[]; optional: readonly ForecastAdjustablePost[]; activities: readonly ForecastRow[];
   groceryCard?: string; groceryDestination?: "groceries" | "projects"; savingsHref?: string; purchaseHref?: string; optionalDetails?: ReactNode;
+  reviewChoices?: ReactNode;
   activityDestination?: "leisure" | "projects";
   month?: string; earliest?: string; savingsProtected?: string;
 }): ForecastModule {
@@ -38,10 +39,11 @@ export function forecastModulation({ daily, optional, activities, groceryCard, g
       activities={Object.fromEntries(activities.map(card => [card.id, card.label]))} />,
     rows: [
       ...[...(groceries ? [groceries] : []), ...shown].map(postRow),
-      ...(other.length || optionalDetails ? [{
+      ...(other.length || optionalDetails || reviewChoices ? [{
         id: "modulation-estimates", label: "Autres estimations", choice: { group: "reduce", action: "Voir les postes" },
         detail: <><ForecastBreakdown rows={other.map(postRow)} />
           {optionalDetails && <ForecastBreakdown rows={[{ id: "optional-details", label: "Voir le détail des habitudes", detail: optionalDetails }]} />}
+          {reviewChoices}
         </>,
       } satisfies ForecastRow] : []),
       ...(nextActivity ? [{ ...nextActivity, id: "mod-" + nextActivity.id, illustration: "activity",

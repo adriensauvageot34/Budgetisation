@@ -46,12 +46,12 @@ import { forecastModulation } from "./forecast-modulation";
 import { forecastAdjustableRemainder } from "@/server/phase2/forecast-adjustments";
 import { readGroceryRhythm } from "@/server/phase2/grocery-rhythm";
 import { ForecastGroceryRemainder } from "./forecast-adjustment-controls";
-import { PreserveForecastButton } from "./month-decision-tools";
 import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-tracking";
 import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
 import { projectForecastLeisureDetail } from "@/server/phase2/forecast-leisure-detail";
 import { isAdditionalMonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 import { ForecastLeisureTiles } from "./forecast-leisure-detail";
+import styles from "./forecast-dashboard.module.css";
 
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const exactEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
@@ -97,7 +97,7 @@ function statisticalRow(part: StatisticalComponent): ForecastRow {
   };
 }
 
-export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, header, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], draftCards, observedEntries = [], controlledCategories = [], predictionEvidence, calibration, goalPlan }: {
+export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, persons, places, vehicle, prices, wallets, today, settings: rawSettings, memory = [], applied, draft, composerHref, readOnly = false, replayTrial, simulation, coverage, choicesToReview = 0, linkedSavingsPurchases = [], savingsPayments = [], savingsProjects = [], initialFocus, trialScope, planCards = [], draftCards, observedEntries = [], controlledCategories = [], predictionEvidence, calibration, goalPlan }: {
   goalPlan?: PlanGoalFacts;
   controlledCategories?: readonly string[];
   planCards?: readonly ForecastPlanContext[];
@@ -109,7 +109,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   settings?: MonthDecisionSettings; memory?: readonly ForecastCheckpoint[]; applied?: ReactNode;
   draft?: { composerHref: string; rootCount: number };
   composerHref?: string;
-  readOnly?: boolean; replayTrial?: ForecastTrialAction; simulation?: boolean; header?: ReactNode; linkedSavingsPurchases?: LinkedSavingsPurchases; observedEntries?: readonly EconomicReferenceEntry[];
+  readOnly?: boolean; replayTrial?: ForecastTrialAction; simulation?: boolean; coverage?: ReactNode; choicesToReview?: number;
+  linkedSavingsPurchases?: LinkedSavingsPurchases; observedEntries?: readonly EconomicReferenceEntry[];
   plannedExpenses: readonly PlannedExpenseCard[]; persons: readonly { personId: string; displayName: string }[];
   places: readonly PlannedPlaceOption[]; vehicle: PlannedVehicleEstimate | null;
   prices: readonly import("@/domain/phase2/planned-contract").PlannedPriceSuggestion[]; today: string;
@@ -319,7 +320,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const showEmptyCardActions = !readOnly && !applied && cardRows.length === 0;
   const plannedControl = <PlannedExpensesControl targetMonth={targetMonth} expenses={plannedExpenses} persons={persons}
     places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
-    observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
+    observationCandidates={plan?.observationCandidates} showAdd={!readOnly && !!plan} />;
   const purchaseRows = cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair));
   const left = budgetModules(journey, {
     resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires estimés · " + forecastMoney(salaries),
@@ -343,6 +344,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
         La marge utilise les ressources chiffrées. Renseignez les chargements du mois pour compléter le calcul des titres-restaurant.
       </p>}
       <BankStockCard balance={balance} readOnly={readOnly} />
+      {coverage && <div className={styles.resourceCoverage}>
+        <small>{simulation ? "Point de simulation au" : current ? "Point au" : "Référence au"} <time dateTime={today}>{day(today)}</time></small>
+        {coverage}
+      </div>}
     </>,
     fixed: <ForecastPost amount={journey.amounts.fixed} evidence={fixed} focus={["Charges encore à payer", fixed.due ?? null]}
       context={Number(fixed.pending) > 0 ? "Les débits à vérifier sont déjà réservés." : undefined}>
@@ -456,6 +461,8 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     daily: daily.some(row => row.key === "groceries") ? daily : [{ key: "groceries", label: "Courses alimentaires", available: null }, ...daily],
     optional: adjustable(false), activities: cardRows.filter(card => adjustableCards.has(card.id)), groceryCard: groceryCard?.id,
     optionalDetails: <ForecastBreakdown rows={optionalRows} />,
+    reviewChoices: choicesToReview > 0
+      ? <MonthControlLink section="choices">{choicesToReview} choix à examiner</MonthControlLink> : undefined,
     savingsHref: !readOnly ? returnToForecast("/cagnottes?month=" + targetMonth, originFor("modulation-savings")) : undefined,
     purchaseHref: !readOnly && composerHref ? returnToForecast(composerHref, originFor("margin")) : undefined,
     month: targetMonth, earliest: today, savingsProtected: plan?.savingsAllocations.protectedTotal,
@@ -536,8 +543,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       estimated: item.note === "Date estimée" }] : [])}
     fundingGoals={activeGoals.map(goal => ({ id: goal.id, label: goal.label }))} trialAction={readOnly ? replayTrial : previewForecastMoves.bind(null, targetMonth)}
     plannedRow={readOnly ? undefined : applied ? "plan" : showEmptyCardActions ? "projects" : "planned"}
-    header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} current={current} simulation={simulation} archived={readOnly}
+    header={<ForecastBudgetSummary month={targetMonth} cutoff={today} journey={journey} decision={forecastDecision} simulation={simulation} archived={readOnly}
       cash={monthCashPath(scenario)} lastBankBalance={predictionEvidence?.manualBankBalanceObservation} resources={missing} tracking={tracking} spending={spending} bankSpending={bankExpenseTotal(predictionEvidence, targetMonth, today)}
-      warning={!plan ? "Ressources à confirmer" : current && prediction?.currentImportsMissing ? "Imports partiels" : undefined}
-      actions={<>{header}{!readOnly && <PreserveForecastButton targetMonth={targetMonth} />}</>} goals={monthGoals} />} />;
+      goals={monthGoals} />} />;
 }

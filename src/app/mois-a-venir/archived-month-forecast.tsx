@@ -23,11 +23,11 @@ export function ArchivedMonthForecast({ entry, forecast, scenario, cutoff, simul
     <MonthStory readOnly replayTrial={trialAction} simulation={simulation} composerHref={composerHref} scenario={scenario} reference={forecast.referencePlan} targetMonth={entry.targetMonth}
       linkedSavingsPurchases={linkedSavingsPurchases} savingsPayments={savingsPayments} initialFocus={initialFocus} trialScope={trialScope} plannedExpenses={expenses} persons={[]} places={[]} vehicle={null} prices={[]} wallets={[]} today={cutoff}
       predictionEvidence={forecast.predictionEvidence} calibration={forecast.calibration} observedEntries={forecast.predictionEvidence?.currentEconomicEntries}
-      settings={goalsKnownAtCutoff ? scenario.inputs.decision : defaultMonthDecisionSettings()} header={<div className={styles.controls}>
-        {simulation ? <small>Historique arrêté au 15 juillet · engagements et réglages disponibles aujourd’hui</small>
+      settings={goalsKnownAtCutoff ? scenario.inputs.decision : defaultMonthDecisionSettings()} coverage={<>
+        {simulation ? <small>Engagements et réglages disponibles aujourd’hui</small>
           : <MonthDataStatus entry={entry} compact />}
 
         <a href={monthPlanningHref(entry.targetMonth, "bilan")} className={styles.headerLink}>Voir le bilan du mois</a>
-      </div>} />
+      </>} />
   </div>;
 }
