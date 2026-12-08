@@ -293,7 +293,7 @@ export async function previewForecastMoves(targetMonth: string, raw: unknown, ra
     const after = afterForecastAddition(margin(variant), edits);
     const goals = projectGoalTrialFromScenario(targetMonth, variant.scenario, official.inputs.decision, official.forecast.referencePlan,
       expenses, ctx.asOf, official.forecast.predictionEvidence?.currentEconomicEntries ?? [], official.ownership.categoryKeys, after,
-      variant.preview ? planGoalFacts(variant.preview) : undefined);
+      variant.preview ? planGoalFacts(variant.preview) : undefined, true, official.forecast.predictionEvidence);
     return { ok: true, before: margin(initial), after, goals,
       budgetAfter: forecastBudgetReading(variant.economicKnown ? budget.amounts : { ...budget.amounts, resources: null }, edits, budget.postRanges),
       rangeAfter: final && budget.range ? [afterForecastAddition(budget.range.expensive, edits)!, afterForecastAddition(budget.range.quiet, edits)!] : undefined,

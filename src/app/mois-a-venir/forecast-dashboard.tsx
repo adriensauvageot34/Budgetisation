@@ -15,6 +15,7 @@ import { ForecastConnectionData, type ForecastDatedEntry } from "./forecast-conn
 import type { ForecastSavingsProject } from "@/server/phase2/forecast-savings";
 import type { ForecastFocus } from "./forecast-links";
 import { MonthGoalBadge } from "./month-goal-display";
+import { MonthGoalGroups, type MonthGoalGroup } from "@/components/layout/month-goal-comparison";
 import styles from "./forecast-dashboard.module.css";
 
 export type ForecastRow = {
@@ -34,6 +35,7 @@ export type ForecastRow = {
   readout?: ReactNode;
   goal?: MonthGoalReading;
   goalAction?: boolean;
+  goalGroup?: MonthGoalGroup;
   illustration?: ClayIconName;
   choice?: { group: keyof typeof choiceGroups; action: string; state?: "estimated" | "protected" | "unknown" | "available" };
   detail?: ReactNode;
@@ -83,6 +85,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
     return destination ? { ...destination, item: initialFocus?.item } : undefined;
   });
   const [contextDate, setContextDate] = useState<{ date: string | null; proposed?: string }>();
+  const [goalGroup, setGoalGroup] = useState<MonthGoalGroup>(() =>
+    columns[1].find(module => module.id === selection?.module)?.rows.find(row => row.id === selection?.row)?.goalGroup ?? "main");
   const { revision, changeLayout } = useLayoutMotion(motionType);
   const left = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
   const right = useAdaptiveColumn(revision, "[data-forecast-detail]", motionType, desktop, "pages");
@@ -197,6 +201,8 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
       {columns.map((modules, index) => <div key={index} ref={index === 0 ? left : right} className={styles.column} data-forecast-column data-budget-reading={index === 0 || undefined}>
         {modules.map(module => {
           const active = selection?.module === module.id;
+          const grouped = module.rows.some(row => row.goalGroup === "main") && module.rows.some(row => row.goalGroup === "additional");
+          const visibleGroup = (active && module.rows.find(row => row.id === selection?.row)?.goalGroup) || goalGroup;
           return <section key={module.id} className={styles.module} data-forecast-variant={module.variant} style={{ "--forecast-transition": "forecast-" + module.id } as CSSProperties} data-forecast-module={module.id} data-adaptive-region
             id={module.anchor} data-adaptive-active={active || undefined} aria-labelledby={detailId + "-" + module.id}>
             <div className={styles.flow} data-adaptive-flow>
@@ -214,10 +220,22 @@ export function ForecastDashboard({ columns, header, plannedRow, trialAction, in
                 </div>
                 {module.note && <p className={styles.note}>{module.note}</p>}
               </DensityAtom>
+              {grouped && <DensityAtom name="goal-groups" minimum={1} priority={115} className={styles.atom} motionClassName={styles.atomBody}>
+                <MonthGoalGroups selected={visibleGroup} onSelect={group => {
+                  if (group === visibleGroup) return;
+                  changeLayout(() => {
+                    if (active) {
+                      returnTo.current = null;
+                      setSelection(undefined);
+                    }
+                    setGoalGroup(group);
+                  });
+                }} />
+              </DensityAtom>}
               {module.calendar && <DensityAtom key="timeline" name="timeline" minimum={0} priority={115} className={styles.atom} motionClassName={styles.atomBody}>
                 <ForecastTimeline calendar={module.calendar} selectedDate={contextDate?.date ?? selectedRowDate} proposedDate={contextDate?.proposed} />
               </DensityAtom>}
-              {module.rows.map((row, rowIndex) => !row.choice && renderRow(module, row, rowIndex))}
+              {module.rows.map((row, rowIndex) => !row.choice && (!grouped || row.goalGroup === visibleGroup) && renderRow(module, row, rowIndex))}
               {module.outlook && <DensityAtom key="outlook" name="outlook" minimum={1} priority={120} className={styles.atom} motionClassName={styles.atomBody}>
                 {module.outlook}
               </DensityAtom>}

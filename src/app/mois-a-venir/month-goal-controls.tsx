@@ -71,6 +71,9 @@ export function MonthGoalEditor({ month, label, reading, mode, actionRow, compac
         : <>{goalMoney(current.remainingAllowance)} restent dans l’objectif après les montants observés et engagés.</>}
     </small>}
     {current.partial && current.target !== null && <small>Comparaison provisoire · montants ou imports à compléter.</small>}
+    {current.commuteFuel && <small>
+      Trajets domicile-travail de Manon · {goalMoney(current.commuteFuel.low)} à {goalMoney(current.commuteFuel.high)} de carburant estimé, compris dans Voiture.
+    </small>}
     {reading.comparable && mode !== "read" && <div className={styles.reference}>
       <small>Repère habituel {goalMoney(reading.comparable.low)} à {goalMoney(reading.comparable.high)}</small>
       <button type="button" onClick={() => setAmount(reading.comparable!.central)}>Choisir {goalMoney(reading.comparable.central)}</button>

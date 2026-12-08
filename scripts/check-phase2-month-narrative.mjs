@@ -280,7 +280,7 @@ assert.deepEqual(fuelJourney.postRanges.vehicle, fuel.projectedMonth);
 const fuelMarkup = renderStory({ scenario: fuelScenario, reference: fuelReference, targetMonth: "2026-12", today: "2026-12-03",
   initialFocus: { row: "vehicle" }, predictionEvidence: fuelFacts });
 assert.match(fuelMarkup, /Manon · Domicile–travail.*Autres trajets · part estimée.*Pleins et historique bancaire/su);
-const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts } = require("../src/server/phase2/month-goals.ts");
+const { goalReading, goalReadingForTrial, projectForecastGoals, projectRealizedGoalPosts, withRealizedBudgetGoalAmounts } = require("../src/server/phase2/month-goals.ts");
 const monthlyGoals = { version: "month-decision@v2", assumptions: {}, goal: "150.00",
   categoryTargets: { groceries: "420.00", leisure: "200.00" } };
 const groceriesGoal = goalReading("groceries", "420.00", "455.00", { observed: "240.00", planned: "90.00", estimated: "125.00" });
@@ -324,8 +324,50 @@ assert.deepEqual(withBenchmark.groceries.comparable, { low: "250.00", central: "
 assert.equal(projectRealizedGoalPosts(withoutTarget, [], true, null, true, benchmark).groceries.projected, null);
 assert.equal(projectRealizedGoalPosts(monthlyGoals, [benchmarkRows[0]], false, null, true,
   { ...benchmark, month: "2026-06" }).groceries.comparable.retrospective, true);
+const extraTargets = { ...withoutTarget, categoryTargets: {
+  vehicle: "100.00", "work-adrien": "30.00", "work-manon": "20.00", activities: "85.00",
+}};
+const { parseMonthDecisionSettings, assertMonthDecisionReferences } = require("../src/domain/phase2/month-decision-contract.ts");
+assert.deepEqual(parseMonthDecisionSettings(extraTargets), extraTargets);
+assert.doesNotThrow(() => assertMonthDecisionReferences(extraTargets, []));
+assert.throws(() => parseMonthDecisionSettings({ ...extraTargets, assumptions: { vehicle: { mode: "CUSTOM", amount: "20" } } }),
+  /MONTH_ASSUMPTION_INVALID/);
+const activityHistory = benchmarkRows.slice(0, 3).map((row, index) => ({
+  ...row, subcategory: index === 1 ? "Billet / entrée événement" : "Activité / loisir", amount: ["40.00", "80.00", "120.00"][index],
+}));
+const extraActuals = projectRealizedGoalPosts(extraTargets, [
+  actualGoalRow, actualGoalRow,
+  { ...actualGoalRow, operationId: "fuel", subcategory: "Carburant", person: "Manon", amount: "75.00" },
+  { ...actualGoalRow, operationId: "coffee", subcategory: "Café au travail", person: "Adrien", amount: "5.00" },
+  { ...actualGoalRow, operationId: "meal", subcategory: "Café au travail", person: "Manon", amount: "2.00" },
+  { ...actualGoalRow, operationId: "clothing", subcategory: "Vêtements", amount: "45.00" },
+], false, null, true, { ...benchmark, entries: activityHistory });
+assert.equal(extraActuals.activities.projected, "70.00");
+assert.equal(extraActuals.activities.comparable.mean, "80.00");
+assert.equal(extraActuals.vehicle.projected, "75.00");
+assert.equal(extraActuals["work-adrien"].projected, "5.00");
+assert.equal(extraActuals["work-manon"].projected, "2.00");
+assert.equal(withRealizedBudgetGoalAmounts(extraActuals, [{ key: "activities", amount: { status: "KNOWN", value: "105.00" } }])
+  .activities.headroom, "-20.00");
+const extraForecast = projectForecastGoals({ month: "2026-10", settings: extraTargets, observed: [actualGoalRow], cards: [],
+  controlled: [], partial: false, margin: null, history: activityHistory,
+  journey: { amounts: { vehicle: "80.00", "work-adrien": "36.00", "work-manon": "6.00" }, postRanges: {
+    vehicle: { low: "65.00", central: "80.00", high: "145.00" },
+  } },
+  prediction: { fuelUse: { commute: { low: "4.00", central: "6.00", high: "8.00" } } },
+  activityReference: { closedMonths: benchmark.closedMonths, leisure: [{ type: "night", planned: "20.00", reserved: null, unpriced: 0 }] },
+});
+assert.deepEqual(extraForecast.activities.estimatedRange, { low: "90.00", central: "90.00", high: "100.00" });
+assert.equal(extraForecast.activities.remainingAllowance, "-5.00");
+assert.equal(extraForecast.vehicle.estimatedRange.high, "145.00");
+assert.equal(extraForecast["work-adrien"].headroom, "-6.00");
+assert.equal(extraForecast["work-manon"].projected, "6.00");
+assert.equal(extraForecast["work-manon"].commuteFuel.high, "8.00");
 assert.match(html, /data-forecast-module="month-goals".*Objectifs du mois.*data-goal-comparison="groceries"/u);
+assert.match(html, /Voiture, travail et activités<\/button>/u);
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
+assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-work-manon" } }),
+  /data-goal-comparison="work-manon".*data-month-goal-editor="work-manon"/u);
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);
 const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },
   initialFocus: { row: "planned" } });

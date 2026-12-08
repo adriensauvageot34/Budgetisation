@@ -14,6 +14,7 @@ import { composerCalendarHref, forecastWindowMonths, isWorkspaceMonth } from "..
 import styles from "../composer.module.css";
 import balanceStyles from "@/features/history-v2/balance-dashboard.module.css";
 import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
+import { withRealizedBudgetGoalAmounts } from "@/server/phase2/month-goals";
 import { readForecastReview } from "@/server/phase2/forecast-review";
 import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
 import { forecastFocusHref } from "../../forecast-links";
@@ -65,7 +66,7 @@ export default async function ComposerBalancePage({
   );
 
   return <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading} savings={savings}
-    livret={livret} goals={goals}
+    livret={livret} goals={withRealizedBudgetGoalAmounts(goals, budgetReading.rows)}
     goalsAction={followingMonth >= currentMonth && forecastWindowMonths.includes(followingMonth) && <Link
       href={forecastFocusHref(followingMonth, { row: "goal-groceries" })} prefetch={false}>
       Ouvrir les objectifs de {monthLabel(followingMonth).toLocaleLowerCase("fr-FR")} <span aria-hidden>→</span>

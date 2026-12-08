@@ -29,8 +29,8 @@ import type { BalanceDailySeries, HistoryOverlayTarget, HistoryV2InitialState } 
 import { useHistoryPageState } from "./use-history-page-state";
 import type { RealizedBudgetPart, RealizedBudgetReading } from "./realized-budget-reading";
 import { RealizedPostCards } from "./realized-post-cards";
-import { MonthGoalComparison } from "@/components/layout/month-goal-comparison";
-import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
+import { MonthGoalComparison, MonthGoalGroups, type MonthGoalGroup } from "@/components/layout/month-goal-comparison";
+import { isAdditionalMonthGoalPost, type MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import styles from "./balance-dashboard.module.css";
 
 type PanelKind = "budget" | "account" | "summary" | "categories" | "life" | "review" | "goals";
@@ -112,6 +112,7 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   const left = useAdaptiveColumn(revision, "[data-fit-detail], .inline-balance-data", "balance-layout", undefined, "pages");
   const right = useAdaptiveColumn(revision, ".inline-balance-data", "balance-layout", undefined, "pages");
   const [explorer, setExplorer] = useState<Explorer | undefined>("goals");
+  const [goalGroup, setGoalGroup] = useState<MonthGoalGroup>("main");
   const [narrowView, setNarrowView] = useState<"budget" | "explanations">(initialDetail ? "explanations" : "budget");
   const [stack, setStack] = useState<readonly DetailSelection[]>(() =>
     initialDetail ? [{ target: initialDetail, label: linkedDetailLabels[initialDetail.kind] }] : []);
@@ -133,6 +134,8 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
   const activeExplorer = origin === "summary" || origin === "categories" || origin === "life" ? origin
     : origin === "account" ? undefined : explorer;
   const goalRows = Object.values(goals ?? {}).filter(row => row && (row.key !== "end" || row.target !== null));
+  const groupedGoals = goalRows.some(row => isAdditionalMonthGoalPost(row.key))
+    && goalRows.some(row => !isAdditionalMonthGoalPost(row.key));
   const linkedMoments = root?.target.kind === "journal" && root.target.date === journalLinks?.date ? journalLinks.momentIds : emptyLinks;
   const onJournalLinks = useCallback((date: LocalDate, momentIds: readonly string[]) => setJournalLinks({ date, momentIds: new Set(momentIds) }), []);
   const onDetailReady = useCallback(() => {
@@ -316,7 +319,11 @@ export function ComposerBalanceDashboard({ month, initialState, initialDetail, s
         <div ref={right} className={styles.column} data-side="right">
           {goalRows.length > 0 && <BalanceRegion kind="goals" headingId={id + "-goals-heading"} title="Objectifs du mois" icon="overview"
             expanded={activeExplorer === "goals"} onToggle={() => toggleExplorer("goals")}>
-            {goalRows.map(row => <BalanceAtom key={row.key} name={"goal-" + row.key} priority={105} minimum={1}>
+            {groupedGoals && <BalanceAtom name="goal-groups" priority={115} minimum={1}>
+              <MonthGoalGroups selected={goalGroup} onSelect={group => changeLayout(() => setGoalGroup(group))} />
+            </BalanceAtom>}
+            {goalRows.filter(row => !groupedGoals || isAdditionalMonthGoalPost(row.key) === (goalGroup === "additional"))
+              .map(row => <BalanceAtom key={row.key} name={"goal-" + row.key} priority={105} minimum={1}>
               <MonthGoalComparison reading={row} />
             </BalanceAtom>)}
             {goalsAction && <BalanceAtom name="goal-next-month" priority={90}>

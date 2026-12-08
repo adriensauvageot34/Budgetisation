@@ -1,6 +1,10 @@
 import "server-only";
 
 import type { RealizedVariablePost } from "@/domain/phase2/realized-budget-posts";
+import { classifyLeisureObservation } from "./forecast-leisure-detail";
+import { monthlyFuelKey } from "./forecast-monthly-history";
+import type { EconomicReferenceEntry } from "./month-reference";
+import { matchesForecastCategory } from "./remaining-month-forecast";
 import { realizedPlaceKey } from "./planner/realized-places";
 
 type Hint = {
@@ -32,6 +36,25 @@ const postByCategory: readonly [RegExp, RealizedVariablePost][] = [
 export function realizedPostForKnownCategory(category: string) {
   const key = realizedPlaceKey(category);
   return postByCategory.find(([pattern]) => pattern.test(key))?.[1];
+}
+
+export function realizedPostForObservation(observation: EconomicReferenceEntry): RealizedVariablePost | undefined {
+  const { subcategory, preciseType } = observation;
+  if (matchesForecastCategory("groceries", observation)) return "groceries";
+  if (matchesForecastCategory("tobacco-vape", observation)) return "tobacco-vape";
+  if (matchesForecastCategory(monthlyFuelKey, observation) || /réparation.*(?:auto|voiture|véhicule)|(?:entretien|pièces).*auto/iu.test(subcategory)) return "vehicle";
+  if (/permis|ornikar|code de la route|leçons? de conduite/iu.test(subcategory)) return "license";
+  if (matchesForecastCategory("adrien-work-meals", observation) || matchesForecastCategory("adrien-work-coffee", observation)) return "work-adrien";
+  if (matchesForecastCategory("manon-work-meals", observation) || subcategory === "Café au travail" && observation.person === "Manon") return "work-manon";
+  if (preciseType === "Repas du midi au travail" || subcategory === "Café au travail") return "work-other";
+  const knownPost = realizedPostForKnownCategory(subcategory || preciseType || "");
+  if (knownPost) return knownPost;
+  const leisure = classifyLeisureObservation(observation);
+  if (leisure === "clothing" || subcategory === "Vêtements") return "clothing";
+  if (leisure === "restaurant" || leisure === "takeaway") return "restaurants";
+  if (leisure === "activity" || leisure === "bar" || leisure === "night") return "activities";
+  if (!subcategory) return "uncategorized";
+  if (leisure) return "other";
 }
 
 /** Match explicit merchant names or the merchant suffix provided by the bank import. */

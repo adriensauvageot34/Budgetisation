@@ -50,6 +50,7 @@ import { PreserveForecastButton } from "./month-decision-tools";
 import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-tracking";
 import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
 import { projectForecastLeisureDetail } from "@/server/phase2/forecast-leisure-detail";
+import { isAdditionalMonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 import { ForecastLeisureTiles } from "./forecast-leisure-detail";
 
 const wholeEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
@@ -129,13 +130,16 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
   const minimum = presentMinimumMonth(scenario, plannedExpenses);
   const forecastDecision = presentForecastDecision(scenario, reference, plannedExpenses);
   const tracking = summarizeCardTracking(trackPlannedCards(targetMonth, today, plannedExpenses, draftCards ?? planCards));
+  const leisureDetail = projectForecastLeisureDetail(predictionEvidence, targetMonth, today, observedEntries, plannedExpenses, planCards);
   const monthGoals = { month: targetMonth, report: projectForecastGoals({
     month: targetMonth, settings: rawSettings, prediction, reference, cards: plannedExpenses,
     observed: observedEntries.filter(row => row.date.startsWith(targetMonth) && row.date <= today),
     margin: journey.amounts.margin, partial: !!prediction?.currentImportsMissing || tracking.unpriced > 0,
     controlled: controlledCategories, history: predictionEvidence?.history.economicEntries,
     completeMonths: predictionEvidence?.completeMonths,
-    goalPlan,
+    goalPlan, journey,
+    activityReference: { leisure: leisureDetail,
+      closedMonths: predictionEvidence?.history.closedMonths ?? predictionEvidence?.completeMonths ?? [] },
   }), mode: !readOnly ? "edit" as const : simulation ? "trial" as const : "read" as const, composerHref };
   const spending = estimatedMonthSpending(scenario, { referencePlan: reference, predictionEvidence, calibration }, plannedExpenses, today);
   const references = new Map([...(reference?.necessary ?? []), ...(reference?.flexible ?? [])].map(part => [part.key, part]));
@@ -317,7 +321,6 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     places={places} vehicle={vehicle} prices={prices} wallets={wallets} funding={plan?.plannedFunding}
     observationCandidates={plan?.observationCandidates} showAdd={showEmptyCardActions && !!plan} />;
   const purchaseRows = cardRows.filter(row => !plannedExpenses.some(card => card.id === row.id && card.context.repair));
-  const leisureDetail = projectForecastLeisureDetail(predictionEvidence, targetMonth, today, observedEntries, plannedExpenses, planCards);
   const left = budgetModules(journey, {
     resources: salaries === null ? "Revenus et titres-restaurant" : "Salaires estimés · " + forecastMoney(salaries),
     fixed: current ? "Débits observés et échéances à venir" : "Loyer, abonnements et autres échéances",
@@ -428,6 +431,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     id: "month-goals", title: "Objectifs du mois", icon: "overview", variant: "attention",
     rows: spendingGoals.map(goal => ({
       id: "goal-" + goal.key, label: goal.key,
+      goalGroup: isAdditionalMonthGoalPost(goal.key) ? "additional" : "main",
       readout: <ForecastGoalComparison key={goal.key} reading={goal} />,
       detail: readOnly && !simulation ? undefined : <MonthGoalEditor key={goal.key} month={targetMonth} label="Objectif du poste" reading={goal} mode={monthGoals.mode} />,
     })),

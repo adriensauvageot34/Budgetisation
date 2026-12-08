@@ -4,6 +4,17 @@ import styles from "./month-goal-comparison.module.css";
 const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 export const goalMoney = (value: string | null) => value === null ? "À confirmer" : money.format(Number(value));
 
+export type MonthGoalGroup = "main" | "additional";
+
+export function MonthGoalGroups({ selected, onSelect }: {
+  selected: MonthGoalGroup; onSelect: (group: MonthGoalGroup) => void;
+}) {
+  return <div className={styles.groups} role="group" aria-label="Postes suivis">
+    <button type="button" aria-pressed={selected === "main"} onClick={() => onSelect("main")}>Courses, tabac et loisirs</button>
+    <button type="button" aria-pressed={selected === "additional"} onClick={() => onSelect("additional")}>Voiture, travail et activités</button>
+  </div>;
+}
+
 export function goalGapLabel(reading: MonthGoalReading) {
   if (reading.headroom === null) return "Écart à confirmer";
   const gap = Number(reading.headroom);
@@ -23,6 +34,8 @@ export function MonthGoalComparison({ reading }: { readonly reading: MonthGoalRe
   const amountLabel = actual ? partial ? "Observé partiel" : "Dépensé" : "Estimation centrale";
   const tone = headroom === null || partial ? "neutral" : Number(headroom) < 0 ? "over" : "under";
   const goalLabel = key === "end" ? "Minimum à garder" : "Objectif";
+  const scope = key === "work-manon" ? "Carburant des trajets compté dans Voiture" :
+    key === "activities" ? "Compris dans le budget loisirs" : undefined;
   const rangeLabel = actual ? reading.comparable?.retrospective ? "Fourchette rétrospective" : "Fourchette habituelle" : "Fourchette estimée";
   const targetPosition = !actual && target !== null && range && range.low !== range.high
     ? Number(target) < Number(range.low) ? "Sous la fourchette" : Number(target) > Number(range.high) ? "Au-dessus de la fourchette" : "Dans la fourchette"
@@ -44,6 +57,7 @@ export function MonthGoalComparison({ reading }: { readonly reading: MonthGoalRe
         {reference != null && <span><i className={styles.referenceKey} aria-hidden="true" />{reading.comparable?.mean ? "Moyenne" : "Médiane"} <b>{goalMoney(reference)}</b></span>}
       </> : <span>{actual ? "Historique insuffisant pour un repère" : "Fourchette à confirmer"}</span>}
     </span>}
+    {scope && <span className={styles.context}>{scope}</span>}
     <span className={styles.footer}>
       {target === null ? <span>{actual ? "Aucun objectif fixé" : "Fixer un objectif"}</span> : <>
         <span><i className={styles.targetKey} aria-hidden="true" />{goalLabel} <b>{goalMoney(target)}</b></span>

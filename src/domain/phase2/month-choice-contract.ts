@@ -1,3 +1,5 @@
+import { additionalMonthGoalPosts } from "./month-goal-tracking";
+
 /** Capabilities describe permitted decisions, not a second category taxonomy. */
 export const CATEGORY_CHOICE_STRATEGIES = ["REDUCE_PERCENT", "REDUCE_AMOUNT", "REDUCE_ONE_OCCURRENCE", "TEST_AMOUNT"] as const;
 export type CategoryChoiceStrategy = typeof CATEGORY_CHOICE_STRATEGIES[number];
@@ -14,6 +16,9 @@ export const MONTH_CATEGORY_CAPABILITIES: Readonly<Record<string, CategoryDecisi
   "adrien-work-meals": behavioral("Repas travail · Adrien"), "manon-work-meals": behavioral("Repas travail · Manon"),
   "adrien-work-coffee": behavioral("Café travail · Adrien"),
   "manon-work-mobility": { label: "Trajets travail · Manon", role: "CONSTRAINED", targetAllowed: true, adjustability: "FIXED", strategies: [] },
+  ...Object.fromEntries(Object.entries(additionalMonthGoalPosts).map(([key, label]) => [key, {
+    label, role: key === "vehicle" ? "CONSTRAINED" : "BEHAVIORAL", targetAllowed: true, adjustability: "FIXED", strategies: [],
+  } satisfies CategoryDecisionCapabilities])),
 };
 export const isDecisionCategoryKey = (key: string) => key.length <= 80 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(key)
   && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(key);

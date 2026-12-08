@@ -149,7 +149,7 @@ export function composerFromDraftRead(read: Awaited<ReturnType<typeof readPlanne
     ? projectGoalTrialFromScenario(targetMonth, preview.scenario, settings, prepared.forecast.referencePlan, prepared.externalIntents,
       prepared.asOfDate, prepared.forecast.predictionEvidence?.currentEconomicEntries ?? [],
       [...new Set(preview.compiled.planSlots.filter(slot => slot.owned).flatMap(slotReferenceKeys))],
-      preview.projection.plan.economicMonthEndRemainder, planGoalFacts(preview), false) : undefined;
+      preview.projection.plan.economicMonthEndRemainder, planGoalFacts(preview), false, prepared.forecast.predictionEvidence) : undefined;
   return { version: COMPOSER_READ_MODEL, semanticState: state, cardKnowledge: projectCardKnowledge(prepared, assets), ...(goals ? { goals } : {}),
     library: { sections: [{ sectionKey: "contexts", assetKeys: assets.filter(a => a.kind === "CONTEXT_ASSET").map(a => a.assetKey) },
       { sectionKey: "options", assetKeys: assets.filter(a => a.kind === "SLOT_OPTION_ASSET").map(a => a.assetKey) },

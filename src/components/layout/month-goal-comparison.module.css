@@ -1,3 +1,17 @@
+.groups { display: flex; flex-wrap: wrap; gap: 4px; padding-block: 2px; }
+.groups button {
+  padding: 4px 8px;
+  border: 1px solid #e1d0ec;
+  border-radius: 6px;
+  background: #fcf8fe;
+  color: #543478;
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 680;
+  cursor: pointer;
+}
+.groups button:hover, .groups button[aria-pressed="true"] { background: #ebdcf6; border-color: #d3b9e8; }
+.groups button:focus-visible { outline: 2px solid #68488e; outline-offset: 2px; }
 .comparison {
   display: grid;
   gap: 4px;

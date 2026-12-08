@@ -1,19 +1,11 @@
 import Big from "big.js";
-import type { PlannedExpense } from "@/server/phase2/planned-expenses";
 import { plannedLineGross, costItemCashTreatment } from "@/domain/phase2/planned-money";
-import { needsRealityConfirmation } from "@/domain/phase2/planned-mutations";
 import { calendarMetadata, type CalendarMetadata } from "./calendar-metadata";
 import { getPlannedExpenseDateRange, getPlannedExpenseCalendarLabel } from "@/domain/phase2/planned-dates";
-import type { PlannedObservationMatch } from "@/server/phase2/planned-observation-reconciliation";
+import type { PlannedExpenseCard } from "@/server/phase2/planned-expense-cards";
 import type { MonthGoalPost } from "@/domain/phase2/month-goal-tracking";
 
-export type PlannedExpenseCard = Pick<PlannedExpense, "id" | "familyKey" | "subtypeKey" | "title" | "plannedDate" | "status" | "costItems" | "context" | "updatedAt" | "targetMonth"> & {
-  grossCost: string; needsRealityConfirmation: boolean;
-  observedMatch?: PlannedObservationMatch;
-  detail?: { additionalImpact: string; includedBaseline: string; fuelUsage: string;
-    funding: readonly { source: "BANK" | "SWILE" | "EDENRED"; amount: string }[];
-    placeLabel?: string; childPlaceLabels: readonly string[]; participantLabels?: readonly string[] };
-};
+export { projectPlannedExpenseCards, type PlannedExpenseCard } from "@/server/phase2/planned-expense-cards";
 export type PlanCalendarMoment = Readonly<{ id: string; label: string; date: string | null }>;
 export type CalendarItem = Readonly<{ key: string; label: string; amount: string | null; date: string | null;
   nature: "CERTAIN_OUTFLOW" | "PLANNED_EXPENSE" | "DECLARED_REALIZED" | "PLAN_MOMENT";
@@ -30,18 +22,6 @@ export type CalendarEntry = CalendarItem & { readonly date: string };
 export type CalendarOutflow = Readonly<{ key: string; label: string; amount: string; date: string | null;
   state?: import("@/server/phase2/planned-observation-reconciliation").FixedOccurrence["state"];
   dateCertainty: "DECLARED" | "HISTORICAL_ESTIMATE" | "UNKNOWN" }> & CalendarMetadata;
-
-export const projectPlannedExpenseCards = (expenses: readonly PlannedExpense[], today = new Date().toISOString().slice(0, 10),
-  matches: readonly PlannedObservationMatch[] = []): PlannedExpenseCard[] =>
-  expenses.map((expense) => {
-    const observedMatch = matches.find(match => match.plannedExpenseId === expense.id);
-    return { id: expense.id, familyKey: expense.familyKey, subtypeKey: expense.subtypeKey,
-    title: expense.title, plannedDate: expense.plannedDate, status: expense.status,
-    costItems: expense.costItems, context: expense.context, updatedAt: expense.updatedAt, targetMonth: expense.targetMonth,
-    needsRealityConfirmation: !observedMatch && needsRealityConfirmation(expense, today),
-    ...(observedMatch ? { observedMatch } : {}),
-    grossCost: observedMatch?.observedEconomic ?? expense.costItems.reduce((sum, item) => sum.plus(plannedLineGross(item)), new Big(0)).toFixed(2) };
-  });
 
 export function projectFixedCalendarItem(item: CalendarOutflow): CalendarItem {
   return { ...calendarMetadata(item.label, item), ...item, fixedState: item.state, nature: "CERTAIN_OUTFLOW" };
