@@ -215,7 +215,8 @@ check(() => assert.equal(core.canonicalSerializeGlobal(productionSizedRepeat), c
 
 // Baseline already has Forecast in World: the compact path must read only the
 // matching published FOOD background, preserving the owner's parser and gates.
-const { loadPlanningBaselineGlobalContext } = await import("../src/server/phase2/live-month-forecast.ts");
+const { loadPlanningBaselineGlobalContext, readForecastReferenceHistory } = await import("../src/server/phase2/live-month-forecast.ts");
+const { REFERENCE_SUBCATEGORIES } = await import("../src/server/phase2/month-reference.ts");
 const compactPayload = { ...snapshots.annual, food: { ...snapshots.annual.food, methodVersion: "global_food_rhythm@v2-purchase-aware" } };
 const publishedRow = {
   resource: "analysis_global_background_rhythms",
@@ -254,6 +255,37 @@ check(() => assert.equal(core.canonicalSerializeGlobal(compactRead.background),
 await assert.rejects(loadPlanningBaselineGlobalContext(compactClient([]), compactPublication.household_id), /FORECAST_AUTHORITY_CARDINALITY/u); checks += 1;
 await assert.rejects(loadPlanningBaselineGlobalContext(compactClient([{ ...publishedRow, method_signature: "invalid" }]), compactPublication.household_id), /FORECAST_QUERY_REGISTRY_MISMATCH/u); checks += 1;
 await assert.rejects(loadPlanningBaselineGlobalContext(compactClient([{ ...publishedRow, payload: { ...compactPayload, publicationMeta: { ...compactPayload.publicationMeta, publicationId: "other" } } }]), compactPublication.household_id), /FORECAST_SNAPSHOT_PUBLICATION_MISMATCH/u); checks += 1;
+
+const referenceCosts = Array.from({ length: 1004 }, (_, index) => ({
+  operation_id: "operation-" + index, subcategory_id: "category-0", canonical_economic_net: "10.00",
+}));
+const referenceTables = {
+  subcategories: REFERENCE_SUBCATEGORIES.map((nom_canonique, index) => ({ subcategory_id: "category-" + index, nom_canonique })),
+  financial_economic_cost_canonical: referenceCosts,
+  operations: referenceCosts.map(({ operation_id }) => ({ operation_id, date_bancaire: "2026-01-03" })),
+  mobility_legs: Array.from({ length: 1000 }, () => ({ travel_date: "2026-01-03", estimated_fuel_cost: "2.00" })),
+};
+const pageReads = [];
+const pagedClient = { from(table) {
+  let orderedBy;
+  return {
+    select() { return this; }, in() { return this; }, eq() { return this; }, gte() { return this; }, lt() { return this; },
+    order(key) { orderedBy = key; return this; },
+    range(from, to) {
+      pageReads.push([table, orderedBy, from, to]);
+      return Promise.resolve({ data: referenceTables[table].slice(from, to + 1), error: null });
+    },
+    then(resolve) { return Promise.resolve({ data: referenceTables[table], error: null }).then(resolve); },
+  };
+} };
+const reference = await readForecastReferenceHistory(pagedClient, "household:fixture", "2026-01-01", "2027-01-01");
+check(() => assert.equal(reference.economicEntries.length, 1004));
+check(() => assert.equal(new Set(reference.economicEntries.map(row => row.operationId)).size, 1004));
+check(() => assert.equal(reference.mobilityLegs.length, 1000));
+check(() => assert.deepEqual(pageReads.filter(([table]) => table === "financial_economic_cost_canonical"), [
+  ["financial_economic_cost_canonical", "canonical_component_key", 0, 999],
+  ["financial_economic_cost_canonical", "canonical_component_key", 1000, 1999],
+]));
 
 console.log(JSON.stringify({
   checks,

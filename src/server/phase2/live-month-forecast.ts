@@ -18,6 +18,20 @@ const RESOURCES = [
   "analysis_global_category_need_detail", "analysis_global_routine_detail", "analysis_global_transformations",
 ] as const;
 
+function readPages<T>(label: string, query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const pageSize = 1000;
+  return snapshotWork(label, async () => {
+    const rows: T[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await query(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = data ?? [];
+      rows.push(...page);
+      if (page.length < pageSize) return rows;
+    }
+  });
+}
+
 async function activeGlobalPublication(client: SupabaseClient, householdId: string): Promise<ForecastAuthorities["publication"]> {
   const { data: publication, error: publicationError } = await snapshotWork("Global_PublicationIdentity", () => client.from("analytics_publications")
     .select("publication_id,household_id,source_revision,published_analytics_revision")
@@ -94,21 +108,22 @@ export async function loadMonthForecastAuthorities(client: SupabaseClient, house
   end.setUTCMonth(end.getUTCMonth() + 1);
   const endExclusive = end.toISOString().slice(0, 10);
   endValidation();
-  const [seriesResult, recurrenceOperationsResult, incomeOperationsResult, categoriesResult, needsResult] = await snapshotWork("Global_RecurrenceReads", () => Promise.all([
+  const [seriesResult, recurrenceOperations, incomeOperations, categoriesResult, needsResult] = await snapshotWork("Global_RecurrenceReads", () => Promise.all([
     client.from("recurrence_series").select("recurrence_series_id,name,cadence_estimee,mode_prevision,actif_prevision")
       .in("recurrence_series_id", recurrenceIds),
-    client.from("operations").select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
-      .in("recurrence_series_id", recurrenceIds).gte("date_bancaire", start).lt("date_bancaire", endExclusive).range(0, 999),
-    client.from("operations").select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
-      .eq("flux", "Revenu").eq("statut", "Habituel").gte("date_bancaire", start).lt("date_bancaire", endExclusive).range(0, 999),
+    readPages("Global_RecurringOperations", (from, to) => client.from("operations")
+      .select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
+      .in("recurrence_series_id", recurrenceIds).gte("date_bancaire", start).lt("date_bancaire", endExclusive)
+      .order("operation_id").range(from, to)),
+    readPages("Global_IncomeOperations", (from, to) => client.from("operations")
+      .select("operation_id,recurrence_series_id,date_bancaire,montant,flux,statut,marchand")
+      .eq("flux", "Revenu").eq("statut", "Habituel").gte("date_bancaire", start).lt("date_bancaire", endExclusive)
+      .order("operation_id").range(from, to)),
     client.from("categories").select("category_id,nom_canonique"),
     client.from("needs").select("need_id,name"),
   ]));
-  for (const result of [seriesResult, recurrenceOperationsResult, incomeOperationsResult, categoriesResult, needsResult]) {
+  for (const result of [seriesResult, categoriesResult, needsResult]) {
     if (result.error) throw result.error;
-  }
-  if ((recurrenceOperationsResult.data?.length ?? 0) === 1000 || (incomeOperationsResult.data?.length ?? 0) === 1000) {
-    throw new TypeError("FORECAST_OPERATION_PAGE_LIMIT_REACHED");
   }
   const readReference = () => readForecastReferenceHistory(client, householdId, start, endExclusive);
   const history = cache ? await cache.read(`forecast-reference:${publication.publication_id}:${start}:${endExclusive}`, readReference)
@@ -119,38 +134,33 @@ export async function loadMonthForecastAuthorities(client: SupabaseClient, house
     publication, background, recurrenceDetails, categoryNeedDetails, routineDetails,
     transformation: { visibility: (one("analysis_global_transformations") as { visibility: string }).visibility },
     recurrences: (seriesResult.data ?? []) as ForecastRecurrence[],
-    recurrenceOperations: (recurrenceOperationsResult.data ?? []) as ForecastOperation[],
-    incomeOperations: (incomeOperationsResult.data ?? []) as ForecastOperation[],
+    recurrenceOperations: recurrenceOperations as ForecastOperation[],
+    incomeOperations: incomeOperations as ForecastOperation[],
     categories: categoriesResult.data ?? [], needs: needsResult.data ?? [],
     referenceEvidence: { startMonth: referenceStart.toISOString().slice(0, 7), endMonth: background.period.endMonth, ...history },
   };
 }
 
-async function readForecastReferenceHistory(client: SupabaseClient, householdId: string, start: string, endExclusive: string) {
+export async function readForecastReferenceHistory(client: SupabaseClient, householdId: string, start: string, endExclusive: string) {
   const subcategoryResult = await snapshotWork("Global_ReferenceSubcategories", () => client.from("subcategories").select("subcategory_id,nom_canonique")
     .in("nom_canonique", [...REFERENCE_SUBCATEGORIES]));
   if (subcategoryResult.error) throw subcategoryResult.error;
   const names = new Map((subcategoryResult.data ?? []).map((row) => [row.subcategory_id, row.nom_canonique]));
   if (new Set(names.values()).size !== REFERENCE_SUBCATEGORIES.length) throw new TypeError("FORECAST_REFERENCE_SUBCATEGORY_MISSING");
-  const costResult = await snapshotWork("Global_ReferenceCosts", () => client.from("financial_economic_cost_canonical")
-    .select("operation_id,subcategory_id,canonical_economic_net").in("subcategory_id", [...names.keys()]).range(0, 999));
-  if (costResult.error) throw costResult.error;
-  if ((costResult.data?.length ?? 0) === 1000) throw new TypeError("FORECAST_REFERENCE_COST_PAGE_LIMIT_REACHED");
-  const operationRows: { operation_id: string; date_bancaire: string; personne_concernee: string | null;
-    type_precis: string | null; marchand: string | null }[] = [];
-  await snapshotWork("Global_ReferenceOperations", async () => {
-  for (let offset = 0; ; offset += 1000) {
-    const result = await client.from("operations")
+  const [costRows, operationRows, mobilityRows] = await Promise.all([
+    readPages("Global_ReferenceCosts", (from, to) => client.from("financial_economic_cost_canonical")
+      .select("operation_id,subcategory_id,canonical_economic_net").in("subcategory_id", [...names.keys()])
+      .order("canonical_component_key").range(from, to)),
+    readPages("Global_ReferenceOperations", (from, to) => client.from("operations")
       .select("operation_id,date_bancaire,personne_concernee,type_precis,marchand")
-      .gte("date_bancaire", start).lt("date_bancaire", endExclusive)
-      .order("operation_id").range(offset, offset + 999);
-    if (result.error) throw result.error;
-    operationRows.push(...(result.data ?? []));
-    if ((result.data?.length ?? 0) < 1000) break;
-  }
-  });
+      .gte("date_bancaire", start).lt("date_bancaire", endExclusive).order("operation_id").range(from, to)),
+    readPages("Global_ReferenceMobility", (from, to) => client.from("mobility_legs")
+      .select("travel_date,origin_source_label,destination_source_label,estimated_fuel_cost")
+      .eq("household_id", householdId).gte("travel_date", start).lt("travel_date", endExclusive)
+      .eq("status", "CERTIFIED_SOURCE").order("mobility_leg_id").range(from, to)),
+  ]);
   const operationsById = new Map(operationRows.map((row) => [row.operation_id, row]));
-  const economicEntries: EconomicReferenceEntry[] = (costResult.data ?? []).flatMap((row) => {
+  const economicEntries: EconomicReferenceEntry[] = costRows.flatMap((row) => {
     const operation = operationsById.get(row.operation_id);
     const subcategory = names.get(row.subcategory_id);
     return operation && subcategory ? [{ operationId: row.operation_id, date: operation.date_bancaire,
@@ -158,13 +168,7 @@ async function readForecastReferenceHistory(client: SupabaseClient, householdId:
       preciseType: operation.type_precis, merchant: operation.marchand }] : [];
   });
   if (economicEntries.length < 500) throw new TypeError("FORECAST_REFERENCE_ECONOMIC_COVERAGE_INSUFFICIENT");
-  const mobilityResult = await snapshotWork("Global_ReferenceMobility", () => client.from("mobility_legs")
-    .select("travel_date,origin_source_label,destination_source_label,estimated_fuel_cost")
-    .eq("household_id", householdId).gte("travel_date", start).lt("travel_date", endExclusive)
-    .eq("status", "CERTIFIED_SOURCE").range(0, 999));
-  if (mobilityResult.error) throw mobilityResult.error;
-  if ((mobilityResult.data?.length ?? 0) === 1000) throw new TypeError("FORECAST_REFERENCE_MOBILITY_PAGE_LIMIT_REACHED");
-  const mobilityLegs: MobilityReferenceLeg[] = (mobilityResult.data ?? []).filter((row) => row.estimated_fuel_cost !== null)
+  const mobilityLegs: MobilityReferenceLeg[] = mobilityRows.filter((row) => row.estimated_fuel_cost !== null)
     .map((row) => ({ date: row.travel_date, origin: row.origin_source_label, destination: row.destination_source_label,
       fuelCost: String(row.estimated_fuel_cost) }));
   return { economicEntries, mobilityLegs };
