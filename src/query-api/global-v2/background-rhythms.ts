@@ -150,7 +150,7 @@ export type GlobalBackgroundRhythmsReadModel = Readonly<{
     inputHash: string;
   }>;
   quality: Readonly<{
-    food: { readonly completeMonthCount: 12; readonly reconciliationStatus: "PASS" };
+    food: { readonly completeMonthCount: number; readonly reconciliationStatus: "PASS" };
     carMobility: GlobalCarMobilityRhythmProjection["annual"]["quality"];
   }>;
   destinations: readonly GlobalBackgroundRhythmDestination[];
@@ -457,7 +457,7 @@ function validateAnnual(value: unknown): GlobalBackgroundRhythmsReadModel {
   const food = exact(requireProperty(record, "food", "GlobalBackgroundRhythmsReadModel"), ["annual", "months", "benefitCoverage", "monthlyBenefitFunding", "constants", "annotations", "methodVersion", "inputHash"], "GlobalBackgroundFood");
   validateFoodAnnual(requireProperty(food, "annual", "GlobalBackgroundFood"));
   const foodMonths = array(requireProperty(food, "months", "GlobalBackgroundFood"), "food.months");
-  if (foodMonths.length !== 12) throw new TypeError("GLOBAL_BACKGROUND_FOOD_MONTH_COUNT_INVALID");
+  if (foodMonths.length === 0) throw new TypeError("GLOBAL_BACKGROUND_FOOD_MONTH_COUNT_INVALID");
   foodMonths.forEach((entry, index) => validateFoodMonth(entry, `food.months[${index}]`));
   const highlightIds = new Set<string>();
   for (const row of foodMonths as readonly GlobalBackgroundFoodMonth[]) for (const bucket of row[10]) for (const entry of bucket) {
@@ -467,7 +467,7 @@ function validateAnnual(value: unknown): GlobalBackgroundRhythmsReadModel {
   const orderedMonths = foodMonths.map((entry) => (entry as GlobalBackgroundFoodMonth)[0]);
   const coverage = validateBenefitCoverage(requireProperty(food, "benefitCoverage", "GlobalBackgroundFood"), orderedMonths);
   const exceptions = new Map(coverage.exceptions);
-  const funding = array(requireProperty(food, "monthlyBenefitFunding", "GlobalBackgroundFood"), "food.monthlyBenefitFunding", 12);
+  const funding = array(requireProperty(food, "monthlyBenefitFunding", "GlobalBackgroundFood"), "food.monthlyBenefitFunding", orderedMonths.length);
   const fundingIndexes = new Set<number>();
   for (const entry of funding) {
     if (!Array.isArray(entry) || entry.length !== 2) throw new TypeError("GLOBAL_BACKGROUND_FUNDING_ENTRY_INVALID");
@@ -500,7 +500,7 @@ function validateAnnual(value: unknown): GlobalBackgroundRhythmsReadModel {
   validateCarQuality(requireProperty(carAnnual, "quality", "GlobalBackgroundCarAnnual"), "car.annual.quality");
   validateUsageComposition(requireProperty(car, "usageComposition", "GlobalBackgroundCar"), "car.usageComposition");
   const carMonths = array(requireProperty(car, "months", "GlobalBackgroundCar"), "car.months");
-  if (carMonths.length !== 12) throw new TypeError("GLOBAL_BACKGROUND_CAR_MONTH_COUNT_INVALID");
+  if (carMonths.length !== orderedMonths.length) throw new TypeError("GLOBAL_BACKGROUND_CAR_MONTH_COUNT_INVALID");
   carMonths.forEach((entry, index) => validateCarMonth(entry, `car.months[${index}]`));
   for (const [key, keys] of [["annotations", ["code", "text"]], ["metadata", ["key", "value"]]] as const) array(requireProperty(car, key, "GlobalBackgroundCar"), `car.${key}`, 5).forEach((entry, index) => {
     const item = exact(entry, keys, `car.${key}[${index}]`);
@@ -508,14 +508,15 @@ function validateAnnual(value: unknown): GlobalBackgroundRhythmsReadModel {
   });
   text(requireProperty(car, "methodVersion", "GlobalBackgroundCar"), "car.methodVersion");
   if (!HASH.test(text(requireProperty(car, "inputHash", "GlobalBackgroundCar"), "car.inputHash"))) throw new TypeError("GLOBAL_BACKGROUND_CAR_HASH_INVALID");
-  const uniqueFoodMonths = new Set(foodMonths.map((entry) => (entry as GlobalBackgroundFoodMonth)[0]));
-  const uniqueCarMonths = new Set(carMonths.map((entry) => (entry as { month: string }).month));
-  if (uniqueFoodMonths.size !== 12 || uniqueCarMonths.size !== 12) throw new TypeError("GLOBAL_BACKGROUND_MONTH_UNIQUENESS_INVALID");
+  if (orderedMonths[0] !== period.startMonth || orderedMonths.at(-1) !== period.endMonth
+    || carMonths.some((entry, index) => (entry as { month: string }).month !== orderedMonths[index])) {
+    throw new TypeError("GLOBAL_BACKGROUND_PERIOD_MONTH_MISMATCH");
+  }
   const quality = exact(requireProperty(record, "quality", "GlobalBackgroundRhythmsReadModel"), ["food", "carMobility"], "GlobalBackgroundQuality");
   const foodQuality = exact(requireProperty(quality, "food", "GlobalBackgroundQuality"), ["completeMonthCount", "reconciliationStatus"], "GlobalBackgroundFoodQuality");
-  if (foodQuality.completeMonthCount !== 12 || foodQuality.reconciliationStatus !== "PASS") throw new TypeError("GLOBAL_BACKGROUND_FOOD_QUALITY_INVALID");
+  if (foodQuality.completeMonthCount !== orderedMonths.length || foodQuality.reconciliationStatus !== "PASS") throw new TypeError("GLOBAL_BACKGROUND_FOOD_QUALITY_INVALID");
   validateCarQuality(requireProperty(quality, "carMobility", "GlobalBackgroundQuality"), "quality.carMobility");
-  array(requireProperty(record, "destinations", "GlobalBackgroundRhythmsReadModel"), "destinations", 12).forEach(parseDestination);
+  array(requireProperty(record, "destinations", "GlobalBackgroundRhythmsReadModel"), "destinations", orderedMonths.length).forEach(parseDestination);
   parsePublicationMeta(requireProperty(record, "publicationMeta", "GlobalBackgroundRhythmsReadModel"));
   parseResourceMeta(requireProperty(record, "resourceMeta", "GlobalBackgroundRhythmsReadModel"));
   return value as GlobalBackgroundRhythmsReadModel;

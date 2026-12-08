@@ -122,6 +122,25 @@ check(() => assert.ok(snapshots.annualSerializedBytes <= query.GLOBAL_BACKGROUND
 check(() => assert.ok(snapshots.maximumMonthlyDetailSerializedBytes <= query.GLOBAL_BACKGROUND_RHYTHM_MONTH_DETAIL_PAYLOAD_BUDGET_BYTES));
 check(() => assert.ok(snapshots.featureTotalSerializedBytes <= query.GLOBAL_BACKGROUND_RHYTHMS_FEATURE_PAYLOAD_BUDGET_BYTES));
 check(() => assert.equal(core.canonicalSerializeGlobal(query.parseGlobalBackgroundRhythmsReadModel(snapshots.annual)), core.canonicalSerializeGlobal(snapshots.annual)));
+const extended = structuredClone(snapshots.annual);
+for (const month of ["2027-01", "2027-02", "2027-03", "2027-04"]) {
+  const foodMonth = structuredClone(extended.food.months.at(-1));
+  foodMonth[0] = month;
+  foodMonth[10] = [[], [], []];
+  extended.food.months.push(foodMonth);
+  extended.carMobility.months.push({ ...extended.carMobility.months.at(-1), month });
+}
+extended.period.endMonth = "2027-04";
+extended.food.benefitCoverage.endMonth = extended.period.endMonth;
+extended.quality.food.completeMonthCount = 16;
+check(() => assert.equal(query.parseGlobalBackgroundRhythmsReadModel(extended).food.months.length, 16));
+const outOfOrder = structuredClone(extended);
+[outOfOrder.carMobility.months[13], outOfOrder.carMobility.months[14]] =
+  [outOfOrder.carMobility.months[14], outOfOrder.carMobility.months[13]];
+rejects(() => query.parseGlobalBackgroundRhythmsReadModel(outOfOrder), /GLOBAL_BACKGROUND_PERIOD_MONTH_MISMATCH/u);
+rejects(() => query.parseGlobalBackgroundRhythmsReadModel({
+  ...extended, quality: { ...extended.quality, food: { ...extended.quality.food, completeMonthCount: 12 } },
+}), /GLOBAL_BACKGROUND_FOOD_QUALITY_INVALID/u);
 check(() => assert.equal(/rawLegs|raw context|contextLinks/u.test(core.canonicalSerializeGlobal(snapshots.annual)), false));
 check(() => assert.ok(snapshots.monthlyDetails.every(({ payload }) => payload.routineGroups.length <= 3 && payload.tripSummaries.length <= 12 && payload.contextOnly.length <= 4)));
 check(() => assert.ok(snapshots.monthlyDetails.every(({ payload }) => payload.destinations.some(({ resource }) => resource === "global_moment") && payload.destinations.some(({ resource }) => resource === "global_life_event"))));
