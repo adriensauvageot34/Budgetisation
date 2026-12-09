@@ -118,7 +118,7 @@
 .projectRail button { white-space: nowrap; }
 .projectComparison { display: grid; gap: 4px; }
 .projectForm { grid-template-columns: minmax(0, .87fr) minmax(0, 1.13fr); }
-.projectForm > :not(.projectName, .projectBudget, .projectChoice) { grid-column: 1 / -1; }
+.projectForm > :not(.projectName, .projectChoice) { grid-column: 1 / -1; }
 .projectForm > .projectName { align-self: center; }
 .projectForm :is(.projectName, .projectBudget, .projectChoice, .projectChoice select) { min-width: 0; }
 .draftChanges small { color: var(--muted); }
@@ -298,6 +298,19 @@
 .insightRail li { display: grid; align-content: start; padding: 3px 5px; border-radius: 5px; background: #f0e5f7; }
 .insightRail small { display: block; color: var(--muted); }
 .insightPeriods { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 4px; }
+.envelopeEvidence { display: grid; align-items: start; gap: 6px; }
+.periodShort { display: none; }
+.briefAtom[data-density="1"] .envelopeEvidence[data-has-weeks] {
+  grid-template-columns: minmax(0, .87fr) minmax(0, 1.13fr);
+}
+.briefAtom[data-density="1"] .envelopeEvidence .insightPeriods {
+  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(47px, 1fr);
+  gap: 2px; overflow-x: auto;
+}
+.briefAtom[data-density="1"] .insightPeriods > div { padding: 2px 3px; }
+.briefAtom[data-density="1"] .insightPeriods b { white-space: nowrap; font-size: .68rem; }
+.briefAtom[data-density="1"] .periodLong { position: absolute; clip-path: inset(50%); }
+.briefAtom[data-density="1"] .periodShort { display: inline; }
 .closed table { width: min(660px, 100%); text-align: start; background: #fbf5ff; }
 .closed :is(td, th) { padding: 5px 9px; border-block-end: 1px solid var(--edge); text-align: start; }
 @media (max-height: 830px) {

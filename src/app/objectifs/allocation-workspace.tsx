@@ -302,12 +302,12 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
     if (complete && !pending && (project || draft.projects.length < maximumProjects))
       onCommit({ ...value, id: value.id || crypto.randomUUID(), label: value.label.trim() }, from);
   }}>
-    <label className={styles.projectName} htmlFor={labelId}>Nom du projet<input id={labelId} maxLength={70} value={value.label} required
+    <label className={styles.projectName} htmlFor={labelId} hidden={comparing}>Nom du projet<input id={labelId} maxLength={70} value={value.label} required
       placeholder="Week-end à Fontès" onChange={event => setValue({ ...value, label: event.currentTarget.value })} /></label>
-    <div className={styles.projectBudget} data-locked={value.locked || undefined}>
-      <label>Type<select value={value.kind} disabled={value.locked} onChange={event => setValue({ ...value, kind: event.currentTarget.value as AllocationProject["kind"], links: [] })}>
+    <label className={styles.projectChoice} hidden={comparing}>Type<select value={value.kind} disabled={value.locked} onChange={event => setValue({ ...value, kind: event.currentTarget.value as AllocationProject["kind"], links: [] })}>
         <option value="outing">Sortie ou achat</option><option value="savings">Cagnotte</option>
       </select></label>
+    <div className={styles.projectBudget} hidden={comparing} data-locked={value.locked || undefined}>
       <div className={styles.inline}>Budget <AmountButton cents={value.cents} name="Budget du projet" disabled={value.locked || pending}
         onCommit={cents => setValue(current => ({ ...current, cents }))} /></div>
       <LockButton locked={value.locked} label={value.label || "le projet"} onToggle={() => setValue({ ...value, locked: !value.locked })} />
@@ -335,7 +335,8 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
         {value.links.map(id => <option key={id} value={id}>{sources.find(source => source.id === id)?.label ?? "Rattachement devenu indisponible"}</option>)}
       </select>}
     </div>}
-    <small>À financer <b>{eur(coverage.additional)}</b>{missing.length > 0 && " · Rattachement à vérifier"}
+    <small>{comparing && <><strong>{value.label.trim() || "Projet"}</strong> · </>}
+      À financer <b>{eur(coverage.additional)}</b>{missing.length > 0 && " · Rattachement à vérifier"}
       {preview && preview.free !== null && <> · {preview.free < 0 ? "Reste à libérer " : "Marge après arbitrage "}<b>{eur(Math.abs(preview.free))}</b></>}
     </small>
     {comparing && <AllocationProjectComparison month={month} today={today} facts={facts} draft={draft} project={value} cash={cash} />}

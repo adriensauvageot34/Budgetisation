@@ -16,6 +16,7 @@ import { BriefSection, type BriefFocus } from "./allocation-brief";
 import styles from "./allocation.module.css";
 
 const amountOrUnknown = (c: number | null) => c === null ? "À confirmer" : eur(c);
+const shortMonth = new Intl.DateTimeFormat("fr-FR", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 export function AllocationContextCards({ month, facts, draft, saved, cash, pending, focus, onFocus, onChoose, onUseBasis, onSelect }: {
   month: string; facts: AllocationFacts; draft: AllocationDraft; saved: SavedAllocation | null; cash?: AllocationCashReading;
@@ -50,7 +51,7 @@ export function AllocationContextCards({ month, facts, draft, saved, cash, pendi
             aria-label={label + " · " + outcome + " · essayer dans le brouillon"}>
             <strong>{label}</strong><b>{outcome} <span aria-hidden>↗</span></b>
             <small data-brief-level="3">{changes.slice(0, 3).map(row => row.label + " " + signed(row.delta)).join(" · ")}
-              {changes.length > 3 && " · +" + (changes.length - 3) + " autres"}</small>
+              {changes.length > 3 && " · +" + (changes.length - 3) + (changes.length === 4 ? " autre" : " autres")}</small>
           </button>;
         })}
       </div> : <small className={styles.note} data-brief-level="2">
@@ -109,28 +110,30 @@ export function AllocationEnvelopeInsights({ month, selected, facts, draft, insi
   const history = insights.history[selected] ?? [];
   const fit = allocationHistoryFit(history, row.cents);
   const weeks = allocationWeeklyPace(month, insights.today, row.cents, fact.engaged);
-  return <>
+  return <div className={styles.envelopeEvidence} data-has-weeks={weeks !== null || undefined}>
     <section className={styles.insight} aria-label="Cible réaliste">
       <h3>Cible réaliste</h3>
       {history.length ? <>
         <div className={styles.insightPeriods}>{history.map(sample => <div key={sample.month}>
-          <small>{monthLabel(sample.month)}</small><b>{eur(sample.cents)}</b>
+          <small><span className={styles.periodLong}>{monthLabel(sample.month)}</span>
+            <span className={styles.periodShort} aria-hidden>{shortMonth.format(new Date(sample.month + "-01T12:00:00Z"))}</span></small><b>{eur(sample.cents)}</b>
         </div>)}</div>
-        <small className={styles.note}>Cible de {eur(row.cents)} · {fit} mois sur {history.length} dans l’enveloppe</small>
+        <small className={styles.note}>{fit} mois sur {history.length} dans l’enveloppe</small>
       </> : <small className={styles.note}>Historique comparable à compléter pour cette enveloppe.</small>}
     </section>
     {weeks && <section className={styles.insight} aria-label="Rythme de dépenses">
       <h3>Rythme de dépenses</h3>
       {weeks.over > 0 ? <p className={styles.warning}>{eur(weeks.over)} engagés au-delà de l’objectif.</p> : <>
-        <small className={styles.note}>{eur(weeks.remaining)} encore disponibles après {eur(fact.engaged)} d’engagements connus.</small>
+        <small className={styles.note}><b>{eur(weeks.remaining)}</b> encore disponibles</small>
         {weeks.remaining > 0 && <div className={styles.insightPeriods}>{weeks.weeks.map(week => <div key={week.start}>
           <small>{week.start === week.end ? plannedDayLabel(week.start)
             : Number(week.start.slice(-2)) + "–" + Number(week.end.slice(-2))}</small><b>{eur(week.cents)}</b>
         </div>)}</div>}
-        {weeks.remaining > 0 && <small className={styles.note}>Répartition d’après les jours restants{facts.partial && " · données partielles"}.</small>}
+        {weeks.remaining > 0 && <small className={styles.note} data-brief-level="2">
+          Après {eur(fact.engaged)} d’engagements connus{facts.partial && " · données partielles"}.</small>}
       </>}
     </section>}
-  </>;
+  </div>;
 }
 
 export function AllocationProjectComparison({ month, today, facts, draft, project, cash }: {
