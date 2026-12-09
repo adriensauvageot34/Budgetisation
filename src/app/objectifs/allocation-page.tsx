@@ -17,6 +17,7 @@ import { AllocationWorkspace, ClosedAllocation } from "./allocation-workspace";
 import { ConsumablesWorkspace } from "./consumables-workspace";
 import styles from "./allocation.module.css";
 import inventory from "./consumables.module.css";
+const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 
 export async function MonthAllocationPage({ searchParams, consumables = false }: { searchParams: Promise<{ month?: string | string[] }>; consumables?: boolean }) {
   const [params, auth] = await Promise.all([searchParams, withProductAuthentication(getBootstrapSession)]);
@@ -44,7 +45,7 @@ export async function MonthAllocationPage({ searchParams, consumables = false }:
       adrien: countedWorkMeals(entries, "adrien"), manon: countedWorkMeals(entries, "manon"), partial: !!evidence?.limitationCodes?.length,
     }} />;
   } else if (available) {
-    const data = await allocationContext(auth, month);
+    const data = await allocationContext(auth, month, consumables);
     content = consumables
       ? <ConsumablesWorkspace key={month + data.revision} month={month} facts={data.facts} initial={data.draft}
         revision={data.revision} initialStock={data.stock} today={data.today} />
@@ -71,7 +72,8 @@ function ClosedConsumables({ plan = emptyActivityPlan(), stock = {} }: { plan?: 
   return keys.size ? <ul className={styles.changes}>{[...keys].map(key => {
     const row = plan.products[key], observed = stock[key];
     return <li key={key}><span>{productReading(key, plan)?.label ?? observed?.custom?.label}</span>
-      <b>{row?.state === "buy" ? "Réachat prévu" + (row.quantity && row.quantity > 1 ? " ×" + row.quantity : "")
+      <b>{row?.receipts?.length ? "Acheté · " + euros.format(row.receipts.reduce((sum, receipt) => sum + receipt.total, 0) / 100)
+        : row?.state === "buy" ? "Réachat prévu" + (row.quantity && row.quantity > 1 ? " ×" + row.quantity : "")
         : stockStates[observed?.state ?? row?.state ?? "unknown"]}</b></li>;
   })}</ul>
     : <p>Aucun suivi de consommable enregistré pour ce mois.</p>;

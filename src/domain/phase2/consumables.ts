@@ -1,4 +1,5 @@
 import type { AllocationPost } from "./month-allocation";
+import type { ConsumableObservation } from "./consumable-tracking";
 
 export const consumableGroups = {
   makeup: "Maquillage et soins",
@@ -22,7 +23,8 @@ export type Consumable = {
   person?: Person;
   declared?: boolean;
 };
-export type ConsumableReference = { names: string[]; date?: string; price?: number; uncertain?: boolean };
+export type ConsumableReference = { names: string[]; date?: string; price?: number; uncertain?: boolean;
+  merchant?: string; history?: ConsumableObservation[] };
 
 const clay = "/planned-visuals/builder/clay/";
 const cutouts = "/planned-visuals/consumables/";

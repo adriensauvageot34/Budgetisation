@@ -9,6 +9,8 @@ import { maximumCustomProducts, productCost, productReading, stockStates,
   type StockObservation,
 } from "@/domain/phase2/month-activity-plan";
 import { allocationLabels } from "@/domain/phase2/month-allocation";
+import type { ConsumableReceipt } from "@/domain/phase2/consumable-tracking";
+import { ProductTracking } from "./consumables-tracking";
 import { Price } from "./allocation-planning";
 import { eur } from "./allocation-gauges";
 import shared from "./allocation.module.css";
@@ -22,11 +24,12 @@ const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}
 const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
 const dateLabel = (iso: string) => date.format(new Date(iso + "T12:00:00Z"));
 
-export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump, onSelect, onChange, onObserve }: {
+export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump, onSelect, onChange, onObserve, month, today, onPurchase }: {
   plan: ActivityPlan; facts: ActivityPlanFacts; stock: ConsumableStock; pending: boolean;
   selected?: InventoryKey; jump: number; onSelect: (key?: InventoryKey) => void;
   onChange: (plan: ActivityPlan, observation?: { key: InventoryKey; row: StockObservation }) => void;
   onObserve: (key: InventoryKey, row: StockObservation) => void;
+  month: string; today: string; onPurchase: (key: InventoryKey, receipt: ConsumableReceipt) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
@@ -161,7 +164,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
         <div className={styles.grid} data-focused={focused || undefined}>{rows.map(({ key, product, option, reference, planned, observation, state, inView }) => {
           const { label, art, person, declared } = product;
           const amount = productCost(key, plan, facts);
-          const last = option?.boughtOn ?? reference?.date ?? facts.recentPurchases[key as ProductKey];
+          const last = [option?.boughtOn, reference?.date, facts.recentPurchases[key as ProductKey]].filter(Boolean).sort().at(-1);
           const referenceName = option?.format || reference?.names.join(" · ");
           const active = selected === key;
           const uncertain = reference?.uncertain || !declared && !reference && !facts.recentPurchases[key as ProductKey];
@@ -205,6 +208,11 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
               </div>
               <span className={styles.cardPrice}>{amount.price === undefined ? "Prix inconnu" : <b>{eur(amount.price)}</b>}</span>
               {planned && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Réachat{quantity > 1 && " ×" + quantity}</span>}
+              {!!option?.receipts?.length && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Acheté</span>}
+              {(observation?.openedOn || observation?.spares !== undefined) && <span className={styles.stockTag}>
+                {observation.openedOn && "Entamé"}{observation.openedOn && observation.spares !== undefined && " · "}
+                {observation.spares !== undefined && observation.spares + " d’avance"}
+              </span>}
               {!planned && uncertain && <span className={styles.uncertain}>Référence à confirmer</span>}
             </div>
             {active && <div className={styles.detail} id={detailId}>
@@ -236,7 +244,8 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
               </div>
               <div className={styles.detailFooter}>
                 <span>{allocationLabels[product.post]} <small>{option?.price !== undefined ? "Prix saisi"
-                  : amount.price === undefined ? "Prix à renseigner" : reference?.price !== undefined ? "Prix relevé dans les achats" : "Prix de référence"}</small></span>
+                  : amount.price === undefined ? "Prix à renseigner" : amount.paidPrice !== undefined ? "Dernier prix payé"
+                    : reference?.price !== undefined ? "Prix relevé dans les achats" : "Prix de référence"}</small></span>
                 {planned && <div role="group" aria-label={"Quantité de " + label} className={styles.quantity}>
                   <button type="button" aria-label={"Diminuer la quantité · " + label} disabled={pending || quantity === 1}
                     onClick={() => update(key, { quantity: quantity - 1 })}><Minus size={14} /></button>
@@ -253,6 +262,11 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
                   {planned ? "Retirer de ce mois" : "Prévoir ce réachat"}
                 </button>
               </div>
+              <ProductTracking product={product} productKey={key} option={option} observation={observation}
+                reference={reference} history={facts.purchaseHistory?.[key] ?? []} price={amount.price} month={month} today={today}
+                pending={pending} tickets={facts.tickets ?? []}
+                changeStore={store => update(key, { store })} saveStock={row => onObserve(key, row)}
+                confirm={receipt => onPurchase(key, receipt)} />
             </div>}
           </article>;
         })}</div>

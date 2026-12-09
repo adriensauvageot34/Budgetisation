@@ -453,6 +453,27 @@ assert.deepEqual(consumablePurchases({ ...purchases, products: { detergent: { st
   { cost: 900, covered: 900, additional: 0, unpriced: 0 });
 assert.throws(() => parseActivityPlan({ ...purchases, products: { detergent: { state: "buy", quantity: 0 } } }),
   /ALLOCATION_ACTIVITIES_INVALID/u);
+const { fillConsumableOrder, openConsumable, consumableUse, consumableFrequency } =
+  require("../src/domain/phase2/consumable-tracking.ts");
+const inUse = openConsumable({ state: "enough", openedOn: "2026-07-01", openedPrice: 2400, spares: 2 }, "2026-10-01", 2600);
+assert.equal(inUse.spares, 1);
+assert.deepEqual(consumableUse(inUse), { days: 92, cents: 794, samples: 1 });
+const restoredStock = parseMonthDecisionSettings({ ...withoutTarget, consumableStock: { detergent: inUse } }).consumableStock.detergent;
+assert.equal(restoredStock.openedOn, "2026-10-01");
+assert.deepEqual(restoredStock.cycles, [{ days: 92, price: 2400 }]);
+const observedDates = ["2026-07-01", "2026-08-01", "2026-09-01"].map(date => ({ date, quantity: 1, name: "Lessive 24 doses" }));
+assert.equal(consumableFrequency({ names: ["Lessive 24 doses"], history: observedDates }, []).next, "2026-10-02");
+assert.equal(consumableFrequency({ names: ["Autre format"], history: observedDates }, []), null);
+const bought = { id: "receipt-1", date: "2026-10-05", quantity: 1, total: 900, covered: 0, store: "Supermarché" };
+const partialPurchase = fillConsumableOrder({ state: "buy", quantity: 2, price: 900, included: 500 }, bought, 900);
+assert.equal(partialPurchase.quantity, 1);
+assert.equal(partialPurchase.receipts[0].covered, 500);
+const awaitingBank = { ...emptyActivityPlan(), products: { detergent: partialPurchase } };
+assert.equal(plannedBudget(awaitingBank, habitFacts, "central").byPost.groceries.additional, 1300);
+const linkedPurchase = fillConsumableOrder(partialPurchase, { ...bought, link: "operation:receipt" }, 900);
+const linkedPlan = parseActivityPlan({ ...awaitingBank, products: { detergent: linkedPurchase } });
+assert.equal(plannedBudget(linkedPlan, habitFacts, "central").byPost.groceries.additional, 900);
+assert.equal(consumablePurchases(linkedPlan, habitFacts).totals.cost, 900);
 assert.throws(() => parseActivityPlan({ ...habitPlan, workShared: true,
   activities: { ...habitPlan.activities, adrien: { count: 1 } } }), /ALLOCATION_ACTIVITIES_INVALID/u);
 const scenarioHabitFacts = { ...allocationFacts, central: 218000, activityPlan: habitFacts };
@@ -529,7 +550,7 @@ const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspa
 const { ConsumablesPlanner } = require("../src/app/objectifs/consumables-planner.tsx");
 const inventoryHtml = renderToStaticMarkup(React.createElement(ConsumablesPlanner, {
   plan: emptyActivityPlan(), facts: { ...emptyActivityFacts(), references: { mascara: { names: ["Mascara de test"], price: 2500 } } },
-  stock: {}, jump: 0, pending: false, onChange() {}, onSelect() {}, onObserve() {},
+  stock: {}, jump: 0, pending: false, month: "2026-10", today: "2026-10-14", onChange() {}, onSelect() {}, onObserve() {}, onPurchase() {},
 }));
 assert.equal((inventoryHtml.match(/<article /gu) ?? []).length, Object.keys(productRows).length);
 assert.match(inventoryHtml, /Mascara de test/u);

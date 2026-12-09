@@ -10,10 +10,11 @@ import { activityPlanCandidate, allocationBalance, allocationLabels, goalsHref, 
   type AllocationDraft, type AllocationFacts,
 } from "@/domain/phase2/month-allocation";
 import { allocationChanges, allocationFlexibility } from "@/domain/phase2/month-allocation-insights";
+import { consumableStore, type ConsumableReceipt } from "@/domain/phase2/consumable-tracking";
 import { consumablePurchases, emptyActivityFacts, emptyActivityPlan, plannedBudget, productReading,
   type ActivityPlan, type ConsumableStock, type InventoryKey, type StockObservation,
 } from "@/domain/phase2/month-activity-plan";
-import { applyMonthAllocation } from "./actions";
+import { applyMonthAllocation, recordConsumablePurchase } from "./actions";
 import { eur, signed } from "./allocation-gauges";
 import { ConsumablesPlanner } from "./consumables-planner";
 import shared from "./allocation.module.css";
@@ -37,6 +38,7 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
   const [selected, setSelected] = useState<InventoryKey>();
   const [jump, setJump] = useState(0);
   const [focus, setFocus] = useState<SideFocus | null>(null);
+  const [sortPurchases, setSortPurchases] = useState<"store" | "envelope">("store");
   const [showResources, setShowResources] = useState(false);
   const [result, setResult] = useState<{ message: string; reload?: boolean }>();
   const [pending, start] = useTransition();
@@ -53,6 +55,12 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
   }
   const purchases = consumablePurchases(inventory.plan, planFacts);
   const byPost = Map.groupBy(purchases.rows, row => row.product.post);
+  const groups = Map.groupBy(purchases.rows, row => sortPurchases === "envelope" ? allocationLabels[row.product.post]
+    : consumableStore(row.product, inventory.plan.products[row.key], planFacts.references?.[row.key as keyof NonNullable<typeof planFacts.references>]?.merchant));
+  const confirmed = (Object.keys(inventory.plan.products) as InventoryKey[]).flatMap(key => {
+    const product = productReading(key, inventory.plan);
+    return product ? (inventory.plan.products[key]?.receipts ?? []).map(receipt => ({ key, label: product.label, receipt })) : [];
+  }).sort((a, b) => b.receipt.date.localeCompare(a.receipt.date));
   const original = allocationBalance(facts, initial);
   const candidate = activityPlanCandidate(facts, initial, inventory.plan);
   const before = allocationBalance(facts, candidate.draft);
@@ -114,6 +122,22 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
     setSelected(key);
     setJump(value => value + 1);
   }
+  function recordPurchase(key: InventoryKey, receipt: ConsumableReceipt) {
+    if (pending || result?.reload) return;
+    if (budgetChanged) {
+      setResult({ message: "Ton brouillon contient des modifications. Applique-les ou annule-les avant de confirmer l’achat." });
+      return;
+    }
+    start(async () => {
+      try {
+        const response = await recordConsumablePurchase(month, currentRevision, key, receipt, inventory.stock);
+        setResult(response);
+        if (response.ok) router.refresh();
+      } catch {
+        setResult({ message: "Recharge la page pour vérifier le dernier achat enregistré.", reload: true });
+      }
+    });
+  }
   function toggleFocus(next: SideFocus) {
     setFocus(current => current === next ? null : next);
   }
@@ -132,8 +156,8 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
       </dl>
     </div>
 
-    <ConsumablesPlanner plan={displayPlan} facts={planFacts} stock={stock} pending={pending} selected={selected}
-      jump={jump} onSelect={setSelected} onChange={changePlan} onObserve={observe} />
+    <ConsumablesPlanner plan={displayPlan} facts={planFacts} stock={stock} pending={pending} selected={selected} month={month} today={today}
+      jump={jump} onSelect={setSelected} onChange={changePlan} onObserve={observe} onPurchase={recordPurchase} />
 
     <aside className={styles.sidebar} aria-label="Réachats et budget" onKeyDown={event => {
       if (event.key === "Escape" && focus) {
@@ -160,8 +184,14 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
                 </div>}
               <div id="consumables-purchase-list" className={styles.purchaseList} data-inventory-detail=""
                 hidden={focus !== "purchases" && purchases.rows.length === 0}>
-                {[...byPost].map(([post, rows]) => <section key={post}>
-                  <h3>{allocationLabels[post]}</h3>
+                {purchases.rows.length > 0 && <div role="group" aria-label="Regrouper la liste de courses" className={styles.listSwitch}>
+                  <button type="button" className={shared.iconButton} aria-pressed={sortPurchases === "store"}
+                    onClick={() => setSortPurchases("store")}>Par magasin</button>
+                  <button type="button" className={shared.iconButton} aria-pressed={sortPurchases === "envelope"}
+                    onClick={() => setSortPurchases("envelope")}>Par enveloppe</button>
+                </div>}
+                {[...groups].map(([label, rows]) => <section key={label}>
+                  <h3>{label}</h3>
                   <ul>{rows.map(row => <li key={row.key} className={styles.purchase}>
                     <button type="button" onClick={() => openPurchase(row.key)} aria-current={selected === row.key || undefined}>
                       <span>{row.product.label}{row.quantity > 1 && <small> ×{row.quantity}</small>}</span>
@@ -172,6 +202,15 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
                   </li>)}</ul>
                 </section>)}
               </div>
+              {confirmed.length > 0 && <details className={styles.trackEvidence}>
+                <summary>{confirmed.length} {confirmed.length === 1 ? "achat confirmé" : "achats confirmés"}</summary>
+                <ul>{confirmed.map(({ key, label, receipt }) => <li key={receipt.id} className={styles.purchase}>
+                  <button type="button" onClick={() => openPurchase(key)}>
+                    <span>{label}{receipt.quantity > 1 && " ×" + receipt.quantity}</span><b>{eur(receipt.total)}</b>
+                  </button>
+                  <small>{[receipt.store, receipt.link ? "Ticket rattaché" : "Ticket à rattacher"].filter(Boolean).join(" · ")}</small>
+                </li>)}</ul>
+              </details>}
               {purchases.totals.unpriced > 0 && <p className={styles.warning}>{purchases.totals.unpriced}
                 {purchases.totals.unpriced === 1 ? " prix à renseigner" : " prix à renseigner"}</p>}
             </DensityAtom>

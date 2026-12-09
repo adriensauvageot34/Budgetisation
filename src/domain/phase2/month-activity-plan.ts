@@ -1,5 +1,6 @@
 import type { AllocationFacts, AllocationPost } from "./month-allocation";
 import { customConsumableArt, productRows, type Consumable, type ConsumableReference } from "./consumables";
+import type { ConsumableReceipt, ConsumableTicket } from "./consumable-tracking";
 
 export const activityRows = {
   fontes: { label: "Week-end à Fontès", post: "vehicle", unit: "aller-retour" },
@@ -18,8 +19,9 @@ export type ProductKey = keyof typeof productRows;
 export type InventoryKey = ProductKey | `product:${string}`;
 export type ActivityOption = { count: number; price?: number; included?: number; wallet?: number };
 export type ProductOption = { state: StockState; price?: number; quantity?: number; included?: number; format?: string; boughtOn?: string;
-  custom?: { label: string; post: "groceries" | "other-leisure" } };
-export type StockObservation = { state: Exclude<StockState, "buy">; checkedOn?: string; custom?: ProductOption["custom"] };
+  store?: string; receipts?: ConsumableReceipt[]; custom?: { label: string; post: "groceries" | "other-leisure" } };
+export type StockObservation = { state: Exclude<StockState, "buy">; checkedOn?: string; custom?: ProductOption["custom"];
+  spares?: number; openedOn?: string; openedPrice?: number; cycles?: { days: number; price: number }[] };
 export type ConsumableStock = Partial<Record<InventoryKey, StockObservation>>;
 export type MarginKey = "clothes" | "friends" | "reserve" | "saving";
 export type ExtraIncome = { resources: number; destinations: Record<MarginKey, number>; goalId?: string };
@@ -36,6 +38,8 @@ export type ActivityPlanFacts = {
   meals: Record<"adrien" | "manon", { used: number; included: number; wallet?: number }>;
   recentPurchases: Partial<Record<ProductKey, string>>;
   references?: Partial<Record<ProductKey, ConsumableReference>>;
+  tickets?: ConsumableTicket[];
+  purchaseHistory?: Partial<Record<InventoryKey, ConsumableReceipt[]>>;
   savings: { id: string; label: string; travel?: boolean }[];
 };
 export const emptyActivityPlan = (): ActivityPlan => ({
@@ -88,6 +92,8 @@ export function parseActivityPlan(raw: unknown): ActivityPlan {
     if (quantity === 0) invalid();
     return [key, { state: row.state as StockState, price: option(row.price), included: option(row.included),
       ...(quantity !== undefined && { quantity }),
+      ...(row.store !== undefined && { store: trackingText(row.store, 65) }),
+      ...(row.receipts !== undefined && { receipts: trackingList(row.receipts, 60).map(parseConsumableReceipt) }),
       ...(typeof row.format === "string" && { format: row.format.trim() }),
       ...(typeof row.boughtOn === "string" && { boughtOn: row.boughtOn }),
       ...(custom && { custom: { label: String(custom.label).trim(), post: custom.post } }) }];
@@ -110,10 +116,45 @@ export function parseConsumableStock(raw: unknown): ConsumableStock {
   const rows = Object.entries(raw);
   const validated = parseActivityPlan({ ...emptyActivityPlan(), products: Object.fromEntries(rows.map(([key, row]) =>
     [key, { state: row?.state, boughtOn: row?.checkedOn, custom: row?.custom }])) }).products;
-  return Object.fromEntries(Object.entries(validated).map(([key, row]) => {
+  return Object.fromEntries(rows.map(([key, fields]) => {
+    const row = validated[key as InventoryKey];
     if (!row || row.state === "buy") throw new TypeError("ALLOCATION_ACTIVITIES_INVALID");
-    return [key, { state: row.state, ...(row.boughtOn && { checkedOn: row.boughtOn }), ...(row.custom && { custom: row.custom }) }];
+    return [key, { state: row.state, ...(row.boughtOn && { checkedOn: row.boughtOn }), ...(row.custom && { custom: row.custom }),
+      ...(fields.spares !== undefined && { spares: trackingInteger(fields.spares, 99) }),
+      ...(fields.openedOn !== undefined && { openedOn: trackingDate(fields.openedOn) }),
+      ...(fields.openedPrice !== undefined && { openedPrice: trackingInteger(fields.openedPrice) }),
+      ...(fields.cycles !== undefined && { cycles: trackingList(fields.cycles, 6).map(value => {
+        const cycle = value as { days?: unknown; price?: unknown };
+        return { days: trackingInteger(cycle?.days, 3650, 1), price: trackingInteger(cycle?.price) };
+      }) }),
+    }];
   }));
+}
+
+const trackingError = () => { throw new TypeError("ALLOCATION_ACTIVITIES_INVALID"); };
+function trackingList(value: unknown, limit: number): unknown[] {
+  return Array.isArray(value) && value.length <= limit ? value : trackingError();
+}
+function trackingText(value: unknown, limit: number) {
+  return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : trackingError();
+}
+function trackingInteger(value: unknown, max = 99_999_999, min = 0) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max ? value : trackingError();
+}
+function trackingDate(value: unknown) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(value) && new Date(value).toJSON()?.slice(0, 10) === value
+    ? value : trackingError();
+}
+export function parseConsumableReceipt(raw: unknown): ConsumableReceipt {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return trackingError();
+  const row = raw as Record<string, unknown>;
+  const total = trackingInteger(row.total);
+  if (row.item !== undefined && row.link === undefined) return trackingError();
+  return { id: trackingText(row.id, 80), date: trackingDate(row.date), total,
+    quantity: trackingInteger(row.quantity, 99, 1), covered: trackingInteger(row.covered, 99_999_999),
+    ...(row.store !== undefined && { store: trackingText(row.store, 65) }),
+    ...(row.link !== undefined && { link: trackingText(row.link, 180) }),
+    ...(row.item !== undefined && { item: trackingText(row.item, 120) }) };
 }
 
 export function activityCost(key: ActivityKey, plan: ActivityPlan, facts: ActivityPlanFacts, basis: "central" | "prudent") {
@@ -151,10 +192,14 @@ export function productReading(key: InventoryKey, plan: ActivityPlan): Consumabl
 }
 
 export function productCost(key: InventoryKey, plan: ActivityPlan, facts: ActivityPlanFacts) {
-  const row = plan.products[key], price = row?.price ?? facts.references?.[key as ProductKey]?.price ?? facts.prices[key as ProductKey];
+  const row = plan.products[key];
+  const latest = [...(row?.receipts ?? []).toReversed(), ...(facts.purchaseHistory?.[key] ?? [])].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const reference = facts.references?.[key as ProductKey];
+  const paidPrice = latest && (!reference?.price || latest.date >= (reference.date ?? "")) ? Math.round(latest.total / latest.quantity) : undefined;
+  const price = row?.price ?? paidPrice ?? reference?.price ?? facts.prices[key as ProductKey];
   const cost = row?.state === "buy" ? (price ?? 0) * (row.quantity ?? 1) : 0;
   const covered = Math.min(cost, row?.included ?? 0);
-  return { price, cost, covered, additional: cost - covered };
+  return { price, paidPrice, cost, covered, additional: cost - covered };
 }
 
 export function consumablePurchases(plan: ActivityPlan, facts: ActivityPlanFacts) {
@@ -198,6 +243,9 @@ export function plannedBudget(plan: ActivityPlan | undefined, facts: ActivityPla
     const amount = productCost(key, plan, facts);
     if (plan.products[key]?.state === "buy" && amount.price === undefined) unpriced.push(product.label);
     add(product.post, amount.cost, amount.additional);
+    for (const receipt of plan.products[key]?.receipts ?? []) {
+      if (!receipt.link) add(product.post, receipt.total, Math.max(0, receipt.total - receipt.covered));
+    }
   }
   add("other-leisure", plan.margin.clothes, plan.margin.clothes);
   add("activities", plan.margin.friends, plan.margin.friends);

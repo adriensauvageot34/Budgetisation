@@ -12,7 +12,7 @@ import { allocationCashReading, type AllocationInsights } from "@/domain/phase2/
 import { objectiveSavingsReservations, readMonthInputs } from "./month-inputs";
 import { readSavingsGoalSummaries } from "./savings-goals";
 import { objectiveActivityFacts } from "./objective-activity-facts";
-import { readConsumableReferences } from "./objective-consumables";
+import { readConsumableReferences, readConsumableTickets } from "./objective-consumables";
 import { loadGlobalV2PersonaEditorialReadModel } from "@/server/query/global-v2-production-loader";
 import { emptyActivityPlan, type ActivityPlan, type ConsumableStock, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
@@ -33,7 +33,7 @@ import { monthCashPath } from "./forecast-move";
 const cents = (value: string | null | undefined) => value == null ? 0 : Number(new Big(value).times(100).round(0).toString());
 const committed = (e?: ForecastEvidence) => Math.max(0, cents(e?.paid) + cents(e?.laterPaid) + cents(e?.planned) + cents(e?.pending));
 
-export async function allocationContext(auth: Awaited<ReturnType<typeof getBootstrapSession>>, month: string) {
+export async function allocationContext(auth: Awaited<ReturnType<typeof getBootstrapSession>>, month: string, withTickets = false) {
   const { context, session } = auth;
   const household = context.household;
   if (!household || !forecastWindowMonths.includes(month)) throw new TypeError("ALLOCATION_MONTH_INVALID");
@@ -142,6 +142,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
   const settings = stored.inputs.decision!;
   const defaults: ActivityPlan["products"] = {};
   const inheritedStock: ConsumableStock = {};
+  const purchaseHistory: NonNullable<NonNullable<AllocationFacts["activityPlan"]>["purchaseHistory"]> = {};
   for (const template of templates) {
     for (const [key, row] of Object.entries(template.stock ?? {})) {
       const product = key as InventoryKey;
@@ -149,8 +150,10 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     }
     for (const [key, row] of Object.entries(template.products ?? {})) {
       const product = key as InventoryKey;
-      if (!row || defaults[product]) continue;
-      const { included: _coveredLastMonth, ...reference } = row;
+      if (!row) continue;
+      if (row.receipts?.length) purchaseHistory[product] = [...(purchaseHistory[product] ?? []), ...row.receipts].slice(0, 24);
+      if (defaults[product]) continue;
+      const { included: _coveredLastMonth, receipts: _pastPurchases, ...reference } = row;
       defaults[product] = { ...reference, state: row.state === "buy" ? "soon" : row.state };
     }
   }
@@ -161,14 +164,16 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     ? { ...draft, activityPlan: { ...emptyActivityPlan(), ...draft.activityPlan, products, extra } } : draft;
   // Compare the values used to draft and validate the month.
   const revisionFor = (updatedAt: string | null) =>
-    plannerDigest([month, updatedAt, JSON.parse(JSON.stringify(facts)), JSON.parse(JSON.stringify(defaults)), inheritedStock]);
+    plannerDigest([month, updatedAt, JSON.parse(JSON.stringify(facts)), JSON.parse(JSON.stringify(defaults)), inheritedStock, purchaseHistory]);
   const revision = revisionFor(stored.updatedAt);
   const cashPath = monthCashPath(scenario);
   const payday = plan?.bankCash.incomeOccurrences.filter(item => item.state === "EXPECTED" && item.date && item.date >= today)
     .map(item => item.date!).sort()[0] ?? null;
   const insights: AllocationInsights = { today, history: allocationObservedHistory(evidence, today),
     cash: allocationCashReading(cashPath, today, payday) };
-  return { facts, revision, revisionFor, saved, draft: readyDraft, insights, templates: templates.filter(row => row.envelopes !== undefined),
+  const tickets = withTickets ? await readConsumableTickets(client, observed) : [];
+  return { facts: { ...facts, activityPlan: { ...facts.activityPlan!, purchaseHistory, tickets } },
+    revision, revisionFor, saved, draft: readyDraft, insights, templates: templates.filter(row => row.envelopes !== undefined),
     stock: { ...inheritedStock, ...settings.consumableStock }, stored, supabase, householdId, userId: session.user.id,
     today, owned, assertCurrent: effective.assertCurrent };
 }

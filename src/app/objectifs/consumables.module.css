@@ -191,6 +191,24 @@
 .warning { color: #85394f; font-weight: 710; }
 .connection { padding: 4px 6px; border-radius: 5px; color: #552884; animation: detail-in 170ms ease-out; }
 .protections { color: var(--muted); }
+.tracking { display: grid; gap: 6px; min-width: 0; padding-block-start: 6px; border-block-start: 1px solid var(--edge); }
+.trackRow, .listSwitch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.trackRow > strong { font-size: .79rem; }
+.tracking .quantity button, .trackRow > button { min-height: 28px; }
+.quantity span, .stockTag { font-size: .72rem; color: var(--muted); }
+.trackEvidence { padding: 3px 6px; border-radius: 6px; background: #f3e8fa; color: var(--ink); font-size: .73rem; }
+.trackEvidence summary { cursor: pointer; }
+.trackEvidence p { margin: 4px 0 0; color: var(--muted); }
+.receiptForm, .ticketChoices, .ticketMatches { display: grid; min-width: 0; gap: 6px; }
+.receiptForm { border: 1px solid var(--edge); border-radius: 8px; padding: 7px; background: #fffaff; }
+.ticketMatches { justify-items: start; max-height: 125px; overflow-y: auto; }
+.ticketChoices :is(label, small), .storeField { display: grid; gap: 3px; font-size: .73rem; color: var(--muted); }
+.ticketChoices :is(input, select), .storeField input { min-width: 0; max-width: 100%; padding: 3px 6px; border: 1px solid var(--edge);
+  border-radius: 5px; background: #fffcff; color: var(--ink); }
+.receipts { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.receipts li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; font-size: .73rem; }
+.receipts small { color: var(--muted); }
+.listSwitch { padding-block: 2px; }
 .textButton {
   display: inline-flex; justify-self: start; align-items: center; gap: 5px; border: 0;
   background: none; padding: 3px 1px; color: var(--accent); font-size: .75rem; font-weight: 740; text-align: start; cursor: pointer;
