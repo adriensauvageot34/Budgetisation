@@ -1,7 +1,7 @@
 import "server-only";
 import Big from "big.js";
 import { additionalMonthGoalPosts, isAdditionalMonthGoalPost, monthGoalPosts, type AdditionalMonthGoalPost, type MonthGoalKey, type MonthGoalPost, type MonthGoalRange, type MonthGoalReading, type MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
-import { parseMonthDecisionSettings, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
+import { parseMonthDecisionSettings, readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { costItemCashTreatment, plannedLineGross } from "@/domain/phase2/planned-money";
 import { difference, presentBudgetJourney, total, type BudgetJourney } from "./forecast-budget-presentation";
 import { matchesForecastCategory, type MonthPredictionEvidence, type RemainingMonthPrediction } from "./remaining-month-forecast";
@@ -94,8 +94,9 @@ function realizedGoalComparable(key: MonthGoalPost, history: GoalMonthHistory, m
 export function projectRealizedGoalPosts(settings: MonthDecisionSettings, entries: readonly EconomicReferenceEntry[], partial: boolean,
   margin: string | null = null, includeUnset = false, history?: GoalMonthHistory): MonthGoalReport {
   const rows: MonthGoalReport = {};
+  const targets = readCategoryTargets(settings);
   for (const key of Object.keys(monthGoalPosts) as MonthGoalPost[]) {
-    const target = settings.categoryTargets[key] ?? null;
+    const target = targets[key] ?? null;
     if (!includeUnset && target === null) continue;
     if (includeUnset && key === "household-restaurants" && target === null) continue;
     const matches = (row: EconomicReferenceEntry) => matchesMonthGoalPost(key, row);
@@ -253,10 +254,11 @@ export function projectForecastGoals({ month, settings: raw, prediction, referen
   journey?: BudgetJourney; activityReference?: ActivityGoalReference;
 }): MonthGoalReport {
   const settings = parseMonthDecisionSettings(raw);
+  const targets = readCategoryTargets(settings);
   const result: MonthGoalReport = { end: goalReading("end", settings.goal, margin, { partial }) };
   const categories = [...prediction?.essential ?? [], ...prediction?.optional ?? []];
   for (const key of Object.keys(monthGoalPosts) as MonthGoalPost[]) {
-    const target = settings.categoryTargets[key] ?? null;
+    const target = targets[key] ?? null;
     if (target === null && (!includeUnset || key === "household-restaurants")) continue;
     if (isAdditionalMonthGoalPost(key)) continue;
     const referenceKey = key === "leisure" ? "household-restaurants" : key;
@@ -310,7 +312,7 @@ export function projectForecastGoals({ month, settings: raw, prediction, referen
     });
   }
   for (const key of Object.keys(additionalMonthGoalPosts) as AdditionalMonthGoalPost[]) {
-    const target = settings.categoryTargets[key] ?? null;
+    const target = targets[key] ?? null;
     if (target === null && !includeUnset) continue;
     if (key === "activities" && activityReference) result[key] = activityGoal(month, target, observed, history ?? [], activityReference, partial);
     else if (key !== "activities" && journey) result[key] = additionalGoal(key, target, journey, prediction, partial);

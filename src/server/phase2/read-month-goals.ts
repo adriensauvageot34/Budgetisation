@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { cacheForServerRender } from "@/lib/server-render-cache";
-import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
+import { parseMonthDecisionSettings, readCategoryTargets } from "@/domain/phase2/month-decision-contract";
 import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
 import { readMonthPredictionEvidence } from "./month-prediction-evidence";
 import { projectJulyGoalReadings, projectRealizedGoalPosts } from "./month-goals";
@@ -72,7 +72,7 @@ export async function readTrackedGoalHistory() {
   if (error) throw error;
   const targets = (data ?? []).flatMap(row => {
     const settings = parseMonthDecisionSettings(row.payload?.decision);
-    return Object.keys(settings.categoryTargets).some(key => Object.hasOwn(monthGoalPosts, key)) ? [{ month: row.target_month.slice(0, 7), settings }] : [];
+    return Object.keys(readCategoryTargets(settings)).some(key => Object.hasOwn(monthGoalPosts, key)) ? [{ month: row.target_month.slice(0, 7), settings }] : [];
   }).sort((a, b) => b.month.localeCompare(a.month));
   if (!targets.length) return { currentMonth, rows: [] };
   const evidence = await readMonthPredictionEvidence(createCanonicalReadClient(), context.household.householdId, currentMonth,

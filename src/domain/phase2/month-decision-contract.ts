@@ -1,5 +1,5 @@
 import { categoryDecisionCapabilities, isDecisionCategoryKey, type CategoryDecisionCapabilities } from "./month-choice-contract";
-import { parseSavedAllocation, type SavedAllocation } from "./month-allocation";
+import { allocationDecimal, parseSavedAllocation, type SavedAllocation } from "./month-allocation";
 
 /** Compatibility keys for old v1 JSON; new decisions use published capabilities. */
 export const FORECAST_CATEGORY_KEYS = ["groceries", "tobacco-vape", "manon-work-mobility", "adrien-work-meals",
@@ -10,6 +10,10 @@ export type MonthDecisionSettings = Readonly<{ version: "month-decision@v2";
   assumptions: Readonly<Record<string, MonthForecastAssumption>>; goal: string | null; categoryTargets: Readonly<Record<string, string>>;
   allocation?: SavedAllocation }>;
 export const defaultMonthDecisionSettings = (): MonthDecisionSettings => ({ version: "month-decision@v2", assumptions: {}, goal: null, categoryTargets: {} });
+export function readCategoryTargets(settings: MonthDecisionSettings) {
+  const allocated = Object.entries(settings.allocation?.targets ?? {}).filter(([key]) => key !== "end");
+  return { ...settings.categoryTargets, ...Object.fromEntries(allocated.map(([key, cents]) => [key, allocationDecimal(cents)])) };
+}
 export const decisionAmount = (v: unknown): string => {
   if (typeof v !== "string" || !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/u.test(v)) throw new TypeError("MONTH_DECISION_AMOUNT_INVALID");
   return v;

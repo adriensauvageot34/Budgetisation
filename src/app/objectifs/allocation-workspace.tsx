@@ -8,7 +8,7 @@ import { allocationBalance, allocationDecimal, allocationLabels, allocationPosts
   envelopeFloor, maximumAllocation, maximumProjects, projectAllocation, readAllocationAmount, rebalanceAllocation,
   type AllocationDraft, type AllocationEnvelope, type AllocationFacts, type AllocationPost,
   type AllocationProject, type SavedAllocation } from "@/domain/phase2/month-allocation";
-import type { MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
+import { readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
 import { applyMonthAllocation } from "./actions";
 import styles from "./allocation.module.css";
@@ -330,7 +330,7 @@ function ProjectEditor({ project, facts, draft, pending, onCommit, onRemove }: {
 }
 
 export function ClosedAllocation({ settings }: { settings: MonthDecisionSettings }) {
-  const targets = Object.entries(settings.categoryTargets).flatMap(([key, value]) => {
+  const targets = Object.entries(readCategoryTargets(settings)).flatMap(([key, value]) => {
     if (!Object.hasOwn(monthGoalPosts, key)) return [];
     const parsed = readAllocationAmount(value);
     return parsed === null ? [] : [[key as keyof typeof monthGoalPosts, parsed] as const];

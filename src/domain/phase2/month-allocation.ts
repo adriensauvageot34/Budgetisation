@@ -25,7 +25,7 @@ export type AllocationDraft = {
   projects: AllocationProject[];
 };
 export type AllocationCheckpoint = { date: string; targets: Partial<Record<MonthGoalKey, number>> };
-export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; updatedOn: string };
+export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; targets: AllocationCheckpoint["targets"]; updatedOn: string };
 export type AllocationSource = { id: string; label: string; covered: number; engaged: number; kind: AllocationProject["kind"] };
 export type AllocationFacts = {
   central: number | null; prudent: number | null;
@@ -92,11 +92,12 @@ export function parseSavedAllocation(raw: unknown): SavedAllocation {
     return value;
   };
   const keys = [...allocationPosts, "leisure", "end"];
-  const targets = Object.fromEntries(Object.entries(object(opening.targets)).map(([key, value]) => {
+  const targets = (raw: unknown) => Object.fromEntries(Object.entries(object(raw)).map(([key, value]) => {
     if (!keys.includes(key)) throw new TypeError("ALLOCATION_FIRST_TARGET_INVALID");
     return [key, cents(value)];
   }));
-  return { ...parseAllocationDraft(input), updatedOn: date(input.updatedOn), opening: { date: date(opening.date), targets } };
+  return { ...parseAllocationDraft(input), updatedOn: date(input.updatedOn), targets: targets(input.targets ?? opening.targets),
+    opening: { date: date(opening.date), targets: targets(opening.targets) } };
 }
 
 export const envelopeFloor = (facts: AllocationFacts, key: AllocationPost, row: AllocationEnvelope) =>

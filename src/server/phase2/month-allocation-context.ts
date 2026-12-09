@@ -17,7 +17,8 @@ import { planningDate } from "./planning-date";
 import { monthlyEffectiveSimulation } from "./planner/monthly-simulation-runtime";
 import { readPlannedExpenses } from "./planned-expenses";
 import { projectPlannedExpenseCards } from "./planned-expense-cards";
-import { categoryForecastEvidence, presentBudgetJourney, presentMinimumMonth, type ForecastEvidence } from "./forecast-budget-presentation";
+import { categoryForecastEvidence, forecastWorkKeys, presentBudgetJourney, presentMinimumMonth, type ForecastEvidence } from "./forecast-budget-presentation";
+import { monthlyFuelKey, monthlyLeisureKey } from "./forecast-monthly-history";
 import { planGoalFacts, projectForecastGoals } from "./month-goals";
 import { projectForecastLeisureDetail } from "./forecast-leisure-detail";
 
@@ -70,7 +71,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
   const activities = Math.min(leisure - restaurants, cents(activity?.projected));
   const minimum = presentMinimumMonth(scenario, cards);
   const groceryFloor = cents(minimum?.rows.find(row => row.key === "groceries")?.amount);
-  const posts = Object.fromEntries(allocationPosts.map(key => {
+  const baselinePosts = Object.fromEntries(allocationPosts.map(key => {
     if (key === "household-restaurants") return [key, { estimate: restaurants, engaged: restaurantCommitted, floor: 0,
       low: restaurant && cents(restaurant.projectedMonth.low), high: restaurant && cents(restaurant.projectedMonth.high) }];
     if (key === "activities") return [key, { estimate: activities, engaged: activitiesCommitted, floor: 0,
@@ -84,6 +85,15 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
       low: range?.low == null ? undefined : cents(range.low), high: range?.high == null ? undefined : cents(range.high),
       ...(reading?.estimatedRange && !range ? { low: cents(reading.estimatedRange.low), high: cents(reading.estimatedRange.high) } : {}),
     }];
+  })) as AllocationFacts["posts"];
+  const owned = new Set(effective.ownership.categoryKeys);
+  const ownershipKeys: Partial<Record<typeof allocationPosts[number], readonly string[]>> = {
+    ...forecastWorkKeys, vehicle: [monthlyFuelKey, "manon-work-mobility"], activities: [monthlyLeisureKey], "other-leisure": [monthlyLeisureKey],
+  };
+  const posts = Object.fromEntries(allocationPosts.map(key => {
+    const row = baselinePosts[key];
+    return [key, (ownershipKeys[key] ?? [key]).some(ref => owned.has(ref))
+      ? { ...row, floor: Math.max(row.floor, row.estimate) } : row];
   })) as AllocationFacts["posts"];
   const fixed = cents(journey.amounts.fixed), savings = cents(journey.amounts.savings);
   const central = evaluation.economicKnown && journey.amounts.resources !== null && journey.amounts.margin !== null
@@ -113,7 +123,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
   const settings = stored.inputs.decision!;
   const saved = settings.allocation;
   return { facts, revision, saved, draft: saved ?? seedAllocation(facts, settings.categoryTargets, settings.goal),
-    stored, supabase, householdId, userId: session.user.id, today, assertCurrent: effective.assertCurrent };
+    stored, supabase, householdId, userId: session.user.id, today, owned, assertCurrent: effective.assertCurrent };
 }
 
 export async function allocationTemplates(auth: Awaited<ReturnType<typeof getBootstrapSession>>, month: string) {
@@ -130,5 +140,6 @@ export async function allocationTemplates(auth: Awaited<ReturnType<typeof getBoo
 }
 
 export function savedAllocation(facts: AllocationFacts, draft: AllocationDraft, existing: SavedAllocation | undefined, today: string): SavedAllocation {
-  return { ...draft, opening: existing?.opening ?? { date: today, targets: allocationTargets(facts, draft) }, updatedOn: today };
+  const targets = allocationTargets(facts, draft);
+  return { ...draft, targets, opening: existing?.opening ?? { date: today, targets }, updatedOn: today };
 }

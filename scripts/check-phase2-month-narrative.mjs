@@ -411,9 +411,11 @@ assert.equal(readAllocationAmount("12.034"), null);
 assert.deepEqual(parseAllocationDraft(cautious), cautious);
 assert.throws(() => parseAllocationDraft({ ...cautious, projects: [newProject, { ...newProject, id: "project:other" }] }), /ALLOCATION_DUPLICATE/u);
 const opening = { date: "2026-10-01", targets: allocationTargets(allocationFacts, projectDraft) };
-const savedAllocation = parseSavedAllocation({ ...cautious, opening, updatedOn: "2026-10-02" });
+const savedAllocation = parseSavedAllocation({ ...cautious, opening, targets: allocationTargets(allocationFacts, cautious), updatedOn: "2026-10-02" });
 assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
-assert.equal(projectRealizedGoalPosts({ ...withoutTarget, categoryTargets: { groceries: "205.00" }, allocation: savedAllocation }, [], true).groceries.initialTarget, "240.00");
+const allocatedReview = projectRealizedGoalPosts({ ...withoutTarget, allocation: savedAllocation }, [], true);
+assert.equal(allocatedReview.groceries.initialTarget, "240.00");
+assert.equal(allocatedReview.groceries.target, "205.00", "Applied targets are readable even for Plan-owned categories");
 const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspace.tsx");
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
