@@ -20,7 +20,6 @@ import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocati
 import { MovementSummary, TransferPaths } from "./allocation-motion";
 import { BriefSection, useAllocationBrief, type BriefFocus } from "./allocation-brief";
 import { ActivityPlanner, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
-import { ConsumablesPlanner } from "./consumables-planner";
 import styles from "./allocation.module.css";
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
@@ -32,9 +31,9 @@ const briefOrder: readonly (BriefFocus | null)[] = [null, "activities", "margin"
 const noActivityPlan = emptyActivityPlan();
 const noActivityFacts = emptyActivityFacts();
 
-export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights, consumables = false }: {
+export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights }: {
   month: string; facts: AllocationFacts; initial: AllocationDraft; saved: SavedAllocation | null; revision: string;
-  templates: readonly AllocationTemplate[]; insights?: AllocationInsights; consumables?: boolean;
+  templates: readonly AllocationTemplate[]; insights?: AllocationInsights;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
@@ -208,11 +207,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
         onCommit={value => update(value > draft.minimum ? rebalanceAllocation(facts, { ...draft, minimum: value }) : { ...draft, minimum: value })} /></div>
     </div>
 
-    <div className={styles.columns} data-inventory={consumables || undefined}>
-      {consumables ? <section className={styles.inventoryPanel} aria-label="Liste des consommables">
-        <ConsumablesPlanner plan={plan} facts={planFacts} pending={pending}
-          onChange={next => editPlan(next)} />
-      </section> : <section className={styles.panel} aria-labelledby="allocation-envelopes">
+    <div className={styles.columns}>
+      <section className={styles.panel} aria-labelledby="allocation-envelopes">
         <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
           <div className={styles.envelopeToolbar}>
             {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}
@@ -250,7 +246,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
           <span><i data-symbol="floor" aria-hidden /> Plancher</span><span className={styles.stepLegend}>Flèches par pas de 5 €</span>
         </div>
-      </section>}
+      </section>
 
       <aside className={styles.workspaceAside} aria-label="Piloter le mois">
         <div className={styles.briefColumn} ref={briefColumn} data-brief-focused={focus ?? undefined}>
@@ -267,8 +263,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
               onChange={next => editPlan(next, draft.basis, true)} onReserve={reserve} onSaving={reserveSavings} onRealize={realizeExtra}
               active={focus === "margin"} />
           </BriefSection>
-          {!consumables && <BriefSection id="consumables" title="Consommables" summary={restocks ? restocks + " à racheter" : "Liste des réachats"}
-            focus={focus} onFocus={toggleFocus}><ConsumablesSummary plan={plan} month={month} /></BriefSection>}
+          <BriefSection id="consumables" title="Consommables" summary={restocks ? restocks + " à racheter" : "Liste des réachats"}
+            focus={focus} onFocus={toggleFocus}><ConsumablesSummary plan={plan} month={month} /></BriefSection>
           <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash}
             pending={pending} focus={focus} onFocus={toggleFocus} onChoose={update}
             onUseBasis={basis => draft.activityPlan ? editPlan(plan, basis) : update(rebalanceAllocation(facts, { ...draft, basis }))} onSelect={showEnvelope} />
@@ -354,7 +350,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
             : <button type="button" className={styles.primary}
               disabled={(!valid && (!simulationOnly || !!conditionalInvalid)) || (!different && !!saved) || pending}
               onClick={apply}>{pending ? "Enregistrement…" : simulationOnly ? "Enregistrer la simulation"
-                : consumables ? "Appliquer au budget" : saved ? "Appliquer les modifications" : "Appliquer les objectifs"}</button>}
+                : saved ? "Appliquer les modifications" : "Appliquer les objectifs"}</button>}
         </div>
       </aside>
     </div>

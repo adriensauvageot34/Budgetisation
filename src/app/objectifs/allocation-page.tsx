@@ -4,7 +4,7 @@ import { getBootstrapSession } from "@/server/bootstrap/context";
 import { withProductAuthentication } from "@/app/product-query";
 import { AppToolbarContent } from "@/components/layout/app-toolbar";
 import { goalsHref } from "@/domain/phase2/month-allocation";
-import { consumablesHref, productReading, stockStates, type ActivityPlan, type InventoryKey } from "@/domain/phase2/month-activity-plan";
+import { consumablesHref, emptyActivityPlan, productReading, stockStates, type ActivityPlan, type ConsumableStock, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { planningDate } from "@/server/phase2/planning-date";
 import { allocationContext } from "@/server/phase2/month-allocation-context";
 import { composerBalanceHref, forecastWindowMonths, isWorkspaceMonth, monthPlanningHref } from "@/app/mois-a-venir/month-entry";
@@ -14,7 +14,9 @@ import { createCanonicalReadClient } from "@/server/canonical/client";
 import { readMonthPredictionEvidence } from "@/server/phase2/month-prediction-evidence";
 import { countedWorkMeals } from "@/server/phase2/objective-activity-facts";
 import { AllocationWorkspace, ClosedAllocation } from "./allocation-workspace";
+import { ConsumablesWorkspace } from "./consumables-workspace";
 import styles from "./allocation.module.css";
+import inventory from "./consumables.module.css";
 
 export async function MonthAllocationPage({ searchParams, consumables = false }: { searchParams: Promise<{ month?: string | string[] }>; consumables?: boolean }) {
   const [params, auth] = await Promise.all([searchParams, withProductAuthentication(getBootstrapSession)]);
@@ -29,7 +31,7 @@ export async function MonthAllocationPage({ searchParams, consumables = false }:
   let content;
   if (closed && consumables) {
     const { settings } = await readMonthGoalSettings(session.supabase, context.household.householdId, month);
-    content = <ClosedConsumables plan={settings.allocation?.activityPlan} />;
+    content = <ClosedConsumables plan={settings.allocation?.activityPlan} stock={settings.consumableStock} />;
   } else if (closed) {
     const { settings } = await readMonthGoalSettings(session.supabase, context.household.householdId, month);
     const plan = settings.allocation?.activityPlan;
@@ -43,12 +45,16 @@ export async function MonthAllocationPage({ searchParams, consumables = false }:
     }} />;
   } else if (available) {
     const data = await allocationContext(auth, month);
-    content = <AllocationWorkspace key={month + data.revision} month={month} facts={data.facts} initial={data.draft}
-      saved={data.saved ?? null} revision={data.revision} insights={data.insights} consumables={consumables}
-      templates={data.templates.map(template => ({ month: template.month, minimum: template.minimum, envelopes: template.envelopes,
-        label: monthLabel(template.month) }))} />;
+    content = consumables
+      ? <ConsumablesWorkspace key={month + data.revision} month={month} facts={data.facts} initial={data.draft}
+        revision={data.revision} initialStock={data.stock} today={data.today} />
+      : <AllocationWorkspace key={month + data.revision} month={month} facts={data.facts} initial={data.draft}
+        saved={data.saved ?? null} revision={data.revision} insights={data.insights}
+        templates={data.templates.flatMap(template => template.minimum === undefined || !template.envelopes ? [] : [{
+          month: template.month, minimum: template.minimum, envelopes: template.envelopes, label: monthLabel(template.month),
+        }])} />;
   } else content = <p>Les prévisions de ce mois sont à établir.</p>;
-  return <section className={styles.page} aria-labelledby="allocation-title">
+  return <section className={consumables ? styles.page + " " + inventory.page : styles.page} aria-labelledby="allocation-title">
     <AppToolbarContent className={styles.toolbar}><Link href={consumables ? goalsHref(month) : closed ? composerBalanceHref(month) : monthPlanningHref(month)}>
       {consumables ? "Voir les objectifs" : closed ? "Bilan du mois" : "Voir les prévisions"}
     </Link></AppToolbarContent>
@@ -60,10 +66,13 @@ export async function MonthAllocationPage({ searchParams, consumables = false }:
   </section>;
 }
 
-function ClosedConsumables({ plan }: { plan?: ActivityPlan }) {
-  const rows = plan ? Object.entries(plan.products).flatMap(([key, row]) =>
-    row ? [{ key, label: productReading(key as InventoryKey, plan)?.label, row }] : []) : [];
-  return rows.length ? <ul className={styles.changes}>{rows.map(({ key, label, row }) =>
-    <li key={key}><span>{label}</span><b>{stockStates[row.state]}</b></li>)}</ul>
+function ClosedConsumables({ plan = emptyActivityPlan(), stock = {} }: { plan?: ActivityPlan; stock?: ConsumableStock }) {
+  const keys = new Set([...Object.keys(plan.products), ...Object.keys(stock)] as InventoryKey[]);
+  return keys.size ? <ul className={styles.changes}>{[...keys].map(key => {
+    const row = plan.products[key], observed = stock[key];
+    return <li key={key}><span>{productReading(key, plan)?.label ?? observed?.custom?.label}</span>
+      <b>{row?.state === "buy" ? "Réachat prévu" + (row.quantity && row.quantity > 1 ? " ×" + row.quantity : "")
+        : stockStates[observed?.state ?? row?.state ?? "unknown"]}</b></li>;
+  })}</ul>
     : <p>Aucun suivi de consommable enregistré pour ce mois.</p>;
 }

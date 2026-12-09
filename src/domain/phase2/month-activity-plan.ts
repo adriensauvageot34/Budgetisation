@@ -17,8 +17,10 @@ export type ActivityKey = keyof typeof activityRows;
 export type ProductKey = keyof typeof productRows;
 export type InventoryKey = ProductKey | `product:${string}`;
 export type ActivityOption = { count: number; price?: number; included?: number; wallet?: number };
-export type ProductOption = { state: StockState; price?: number; included?: number; format?: string; boughtOn?: string;
+export type ProductOption = { state: StockState; price?: number; quantity?: number; included?: number; format?: string; boughtOn?: string;
   custom?: { label: string; post: "groceries" | "other-leisure" } };
+export type StockObservation = { state: Exclude<StockState, "buy">; checkedOn?: string; custom?: ProductOption["custom"] };
+export type ConsumableStock = Partial<Record<InventoryKey, StockObservation>>;
 export type MarginKey = "clothes" | "friends" | "reserve" | "saving";
 export type ExtraIncome = { resources: number; destinations: Record<MarginKey, number>; goalId?: string };
 export type ActivityPlan = {
@@ -82,7 +84,10 @@ export function parseActivityPlan(raw: unknown): ActivityPlan {
       || (custom.post !== "groceries" && custom.post !== "other-leisure"))) invalid();
     if (row.boughtOn !== undefined && (typeof row.boughtOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(row.boughtOn)
       || new Date(row.boughtOn).toJSON()?.slice(0, 10) !== row.boughtOn)) invalid();
+    const quantity = row.quantity === undefined ? undefined : amount(row.quantity, 99);
+    if (quantity === 0) invalid();
     return [key, { state: row.state as StockState, price: option(row.price), included: option(row.included),
+      ...(quantity !== undefined && { quantity }),
       ...(typeof row.format === "string" && { format: row.format.trim() }),
       ...(typeof row.boughtOn === "string" && { boughtOn: row.boughtOn }),
       ...(custom && { custom: { label: String(custom.label).trim(), post: custom.post } }) }];
@@ -98,6 +103,17 @@ export function parseActivityPlan(raw: unknown): ActivityPlan {
   return { activities, products, workShared: bool(value.workShared),
     dieze: { people, supplies: option(dieze.supplies), drinks: option(dieze.drinks), ride: option(dieze.ride), uber: bool(dieze.uber) },
     margin: { clothes: amount(margin.clothes), friends: amount(margin.friends) }, ...(scenario && { extra: scenario }) };
+}
+
+export function parseConsumableStock(raw: unknown): ConsumableStock {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("ALLOCATION_ACTIVITIES_INVALID");
+  const rows = Object.entries(raw);
+  const validated = parseActivityPlan({ ...emptyActivityPlan(), products: Object.fromEntries(rows.map(([key, row]) =>
+    [key, { state: row?.state, boughtOn: row?.checkedOn, custom: row?.custom }])) }).products;
+  return Object.fromEntries(Object.entries(validated).map(([key, row]) => {
+    if (!row || row.state === "buy") throw new TypeError("ALLOCATION_ACTIVITIES_INVALID");
+    return [key, { state: row.state, ...(row.boughtOn && { checkedOn: row.boughtOn }), ...(row.custom && { custom: row.custom }) }];
+  }));
 }
 
 export function activityCost(key: ActivityKey, plan: ActivityPlan, facts: ActivityPlanFacts, basis: "central" | "prudent") {
@@ -136,9 +152,27 @@ export function productReading(key: InventoryKey, plan: ActivityPlan): Consumabl
 
 export function productCost(key: InventoryKey, plan: ActivityPlan, facts: ActivityPlanFacts) {
   const row = plan.products[key], price = row?.price ?? facts.references?.[key as ProductKey]?.price ?? facts.prices[key as ProductKey];
-  const cost = row?.state === "buy" ? price ?? 0 : 0;
+  const cost = row?.state === "buy" ? (price ?? 0) * (row.quantity ?? 1) : 0;
   const covered = Math.min(cost, row?.included ?? 0);
   return { price, cost, covered, additional: cost - covered };
+}
+
+export function consumablePurchases(plan: ActivityPlan, facts: ActivityPlanFacts) {
+  const rows = (Object.keys(plan.products) as InventoryKey[]).flatMap(key => {
+    const option = plan.products[key];
+    const product = productReading(key, plan);
+    if (option?.state !== "buy" || !product) return [];
+    return [{ key, product, quantity: option.quantity ?? 1, ...productCost(key, plan, facts) }];
+  });
+  return {
+    rows,
+    totals: rows.reduce((totals, row) => ({
+      cost: totals.cost + row.cost,
+      covered: totals.covered + row.covered,
+      additional: totals.additional + row.additional,
+      unpriced: totals.unpriced + Number(row.price === undefined),
+    }), { cost: 0, covered: 0, additional: 0, unpriced: 0 }),
+  };
 }
 
 export function plannedBudget(plan: ActivityPlan | undefined, facts: ActivityPlanFacts, basis: "central" | "prudent") {

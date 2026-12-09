@@ -25,7 +25,10 @@ export function Price({ label, cents, disabled, onChange }: { label: string; cen
       onChange={event => setEditing(event.currentTarget.value)}
       onKeyDown={event => {
         if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setEditing(undefined);
+        if (event.key === "Escape" && editing !== undefined) {
+          event.stopPropagation();
+          setEditing(undefined);
+        }
       }}
       onBlur={() => {
         if (editing === undefined) return;

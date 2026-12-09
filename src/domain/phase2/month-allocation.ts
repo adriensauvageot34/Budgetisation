@@ -261,8 +261,7 @@ export function changeProject(facts: AllocationFacts, draft: AllocationDraft, pr
     : { ...draft, projects };
 }
 
-export function changeActivityPlan(facts: AllocationFacts, draft: AllocationDraft, plan: ActivityPlan, basis = draft.basis,
-  useOnlyFree = false) {
+export function activityPlanCandidate(facts: AllocationFacts, draft: AllocationDraft, plan: ActivityPlan, basis = draft.basis) {
   const inputs = facts.activityPlan ?? emptyActivityFacts();
   const previous = plannedBudget(draft.activityPlan, inputs, draft.basis).byPost;
   const next = plannedBudget(plan, inputs, basis).byPost;
@@ -274,11 +273,17 @@ export function changeActivityPlan(facts: AllocationFacts, draft: AllocationDraf
     const delta = (next[key]?.additional ?? 0) - (previous[key]?.additional ?? 0);
     if (!delta && (previous[key]?.cost ?? 0) === (next[key]?.cost ?? 0)) continue;
     const amount = Math.max(envelopeFloor(floors, key, row), row.cents + delta);
-    if (row.locked && amount !== row.cents) return { draft, locked: key, missing: 0 };
+    if (row.locked && amount !== row.cents) return { draft, locked: key, raised };
     if (amount > row.cents) raised.push(key);
     envelopes[key] = { ...row, cents: amount };
   }
-  const candidate = { ...draft, activityPlan: plan, basis, envelopes };
+  return { draft: { ...draft, activityPlan: plan, basis, envelopes }, raised };
+}
+
+export function changeActivityPlan(facts: AllocationFacts, draft: AllocationDraft, plan: ActivityPlan, basis = draft.basis,
+  useOnlyFree = false) {
+  const { draft: candidate, raised, locked } = activityPlanCandidate(facts, draft, plan, basis);
+  if (locked) return { draft, locked, missing: 0 };
   const adjusted = raised.length && !useOnlyFree ? rebalanceAllocation(facts, candidate, { protect: raised }) : candidate;
   const before = allocationBalance(facts, { ...draft, basis }).free;
   const after = allocationBalance(facts, adjusted).free;

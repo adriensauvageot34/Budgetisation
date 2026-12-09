@@ -14,7 +14,7 @@ import { readSavingsGoalSummaries } from "./savings-goals";
 import { objectiveActivityFacts } from "./objective-activity-facts";
 import { readConsumableReferences } from "./objective-consumables";
 import { loadGlobalV2PersonaEditorialReadModel } from "@/server/query/global-v2-production-loader";
-import { emptyActivityPlan, type ActivityPlan, type InventoryKey } from "@/domain/phase2/month-activity-plan";
+import { emptyActivityPlan, type ActivityPlan, type ConsumableStock, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { readPlanningMonthForecast } from "./month-planning-read";
 import { createMonthSourceCache } from "./month-source-cache";
@@ -141,7 +141,12 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
       || cards.some(card => !!card.context.project?.unpricedComponents?.length) };
   const settings = stored.inputs.decision!;
   const defaults: ActivityPlan["products"] = {};
+  const inheritedStock: ConsumableStock = {};
   for (const template of templates) {
+    for (const [key, row] of Object.entries(template.stock ?? {})) {
+      const product = key as InventoryKey;
+      if (row && !inheritedStock[product]) inheritedStock[product] = row;
+    }
     for (const [key, row] of Object.entries(template.products ?? {})) {
       const product = key as InventoryKey;
       if (!row || defaults[product]) continue;
@@ -155,13 +160,16 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
   const readyDraft = Object.keys(products).length || draft.activityPlan || extra
     ? { ...draft, activityPlan: { ...emptyActivityPlan(), ...draft.activityPlan, products, extra } } : draft;
   // Compare the values used to draft and validate the month.
-  const revision = plannerDigest([month, stored.updatedAt, JSON.parse(JSON.stringify(facts)), JSON.parse(JSON.stringify(defaults))]);
+  const revisionFor = (updatedAt: string | null) =>
+    plannerDigest([month, updatedAt, JSON.parse(JSON.stringify(facts)), JSON.parse(JSON.stringify(defaults)), inheritedStock]);
+  const revision = revisionFor(stored.updatedAt);
   const cashPath = monthCashPath(scenario);
   const payday = plan?.bankCash.incomeOccurrences.filter(item => item.state === "EXPECTED" && item.date && item.date >= today)
     .map(item => item.date!).sort()[0] ?? null;
   const insights: AllocationInsights = { today, history: allocationObservedHistory(evidence, today),
     cash: allocationCashReading(cashPath, today, payday) };
-  return { facts, revision, saved, draft: readyDraft, templates, insights, stored, supabase, householdId, userId: session.user.id,
+  return { facts, revision, revisionFor, saved, draft: readyDraft, insights, templates: templates.filter(row => row.envelopes !== undefined),
+    stock: { ...inheritedStock, ...settings.consumableStock }, stored, supabase, householdId, userId: session.user.id,
     today, owned, assertCurrent: effective.assertCurrent };
 }
 
@@ -198,9 +206,9 @@ export async function allocationTemplates(auth: Awaited<ReturnType<typeof getBoo
     .eq("household_id", household.householdId).in("target_month", previous).order("target_month", { ascending: false });
   if (error) throw error;
   return (data ?? []).flatMap(row => {
-    const allocation = parseMonthDecisionSettings(row.payload?.decision).allocation;
-    return allocation ? [{ month: row.target_month.slice(0, 7), minimum: allocation.minimum, envelopes: allocation.envelopes,
-      products: allocation.activityPlan?.products }] : [];
+    const { allocation, consumableStock } = parseMonthDecisionSettings(row.payload?.decision);
+    return allocation || consumableStock ? [{ month: row.target_month.slice(0, 7), minimum: allocation?.minimum, envelopes: allocation?.envelopes,
+      products: allocation?.activityPlan?.products, stock: consumableStock }] : [];
   });
 }
 

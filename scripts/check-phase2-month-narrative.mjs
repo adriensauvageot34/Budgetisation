@@ -422,7 +422,7 @@ assert.throws(() => parseAllocationDraft({ ...cautious, projects: [newProject, {
 const opening = { date: "2026-10-01", targets: allocationTargets(allocationFacts, projectDraft) };
 const savedAllocation = parseSavedAllocation({ ...cautious, opening, targets: allocationTargets(allocationFacts, cautious), updatedOn: "2026-10-02" });
 assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
-const { activityCost, activityFloors, emptyActivityFacts, emptyActivityPlan, parseActivityPlan, plannedBudget } =
+const { activityCost, activityFloors, consumablePurchases, emptyActivityFacts, emptyActivityPlan, parseActivityPlan, plannedBudget } =
   require("../src/domain/phase2/month-activity-plan.ts");
 const { productRows } = require("../src/domain/phase2/consumables.ts");
 const catalogProducts = Object.fromEntries(Object.keys(productRows).map(key => [key, { state: "unknown" }]));
@@ -440,6 +440,19 @@ assert.equal(activityCost("manon", habitPlan, habitFacts, "central").delta, 700)
 assert.equal(activityCost("manon", habitPlan, habitFacts, "central").bankPart, 800);
 assert.equal(activityCost("delivery", habitPlan, habitFacts, "prudent").cost, 9000);
 assert.equal(plannedBudget(habitPlan, habitFacts, "central").byPost.groceries.additional, 500);
+const stock = { detergent: { state: "soon", checkedOn: "2026-10-14" } };
+assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, consumableStock: stock }).consumableStock, stock);
+assert.throws(() => parseMonthDecisionSettings({ ...withoutTarget, consumableStock: { detergent: { state: "buy" } } }),
+  /ALLOCATION_ACTIVITIES_INVALID/u);
+const purchases = { ...emptyActivityPlan(), products: {
+  detergent: { state: "buy", quantity: 2, included: 500 }, coffee: { state: "buy" }, salt: { state: "soon" },
+} };
+assert.deepEqual(consumablePurchases(parseActivityPlan(purchases), habitFacts).totals,
+  { cost: 1800, covered: 500, additional: 1300, unpriced: 1 });
+assert.deepEqual(consumablePurchases({ ...purchases, products: { detergent: { state: "buy", included: 900 } } }, habitFacts).totals,
+  { cost: 900, covered: 900, additional: 0, unpriced: 0 });
+assert.throws(() => parseActivityPlan({ ...purchases, products: { detergent: { state: "buy", quantity: 0 } } }),
+  /ALLOCATION_ACTIVITIES_INVALID/u);
 assert.throws(() => parseActivityPlan({ ...habitPlan, workShared: true,
   activities: { ...habitPlan.activities, adrien: { count: 1 } } }), /ALLOCATION_ACTIVITIES_INVALID/u);
 const scenarioHabitFacts = { ...allocationFacts, central: 218000, activityPlan: habitFacts };
@@ -516,11 +529,11 @@ const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspa
 const { ConsumablesPlanner } = require("../src/app/objectifs/consumables-planner.tsx");
 const inventoryHtml = renderToStaticMarkup(React.createElement(ConsumablesPlanner, {
   plan: emptyActivityPlan(), facts: { ...emptyActivityFacts(), references: { mascara: { names: ["Mascara de test"], price: 2500 } } },
-  pending: false, onChange() {},
+  stock: {}, jump: 0, pending: false, onChange() {}, onSelect() {}, onObserve() {},
 }));
 assert.equal((inventoryHtml.match(/<article /gu) ?? []).length, Object.keys(productRows).length);
 assert.match(inventoryHtml, /Mascara de test/u);
-assert.match(inventoryHtml, /À confirmer/u);
+assert.match(inventoryHtml, /Référence à confirmer/u);
 assert.match(inventoryHtml, /Stock à vérifier/u);
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
