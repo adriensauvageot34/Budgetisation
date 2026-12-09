@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, useTransition } from "react";
-import { LockKeyhole, LockKeyholeOpen, Plus, SlidersHorizontal, Undo2 } from "lucide-react";
-import { allocationBalance, allocationDecimal, allocationLabels, allocationPosts, changeEnvelope, changeProject,
-  envelopeFloor, maximumAllocation, maximumProjects, projectAllocation, readAllocationAmount, rebalanceAllocation,
+import { useId, useState, useTransition } from "react";
+import { LockKeyhole, Plus, Undo2 } from "lucide-react";
+import { ClayIcon } from "@/components/layout/clay-icon";
+import { adjustAllocationEnvelope, allocationBalance, allocationLabels, allocationPosts, changeEnvelope, changeProject,
+  envelopeFloor, maximumProjects, projectAllocation, readAllocationAmount, rebalanceAllocation,
   type AllocationDraft, type AllocationEnvelope, type AllocationFacts, type AllocationPost,
   type AllocationProject, type SavedAllocation } from "@/domain/phase2/month-allocation";
 import { readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
@@ -13,42 +14,8 @@ import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
 import { allocationChanges, type AllocationInsights } from "@/domain/phase2/month-allocation-insights";
 import { applyMonthAllocation } from "./actions";
 import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectComparison, AllocationProposals } from "./allocation-insights";
+import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocation-gauges";
 import styles from "./allocation.module.css";
-
-const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
-const eur = (c: number) => money.format(c / 100);
-const signed = (c: number) => (c > 0 ? "+" : c < 0 ? "−" : "") + eur(Math.abs(c));
-const amount = (c: number) => allocationDecimal(c).replace(/\.00$/u, "").replace(".", ",");
-
-function AmountInput({ cents, name, onCommit, disabled = false }: {
-  cents: number; name: string; onCommit: (cents: number) => void; disabled?: boolean;
-}) {
-  const [text, setText] = useState<string>();
-  const [invalid, setInvalid] = useState(false);
-  return <label className={styles.amount}>
-    <span className="sr-only">{name}</span>
-    <input inputMode="decimal" maxLength={12} value={text ?? amount(cents)} disabled={disabled}
-      aria-invalid={invalid || undefined}
-      onChange={event => { setText(event.currentTarget.value); setInvalid(false); }}
-      onBlur={() => {
-        if (text === undefined) return;
-        const parsed = readAllocationAmount(text.trim());
-        setInvalid(parsed === null);
-        setText(undefined);
-        if (parsed !== null) onCommit(parsed);
-      }}
-      onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
-    <span aria-hidden>€</span>
-  </label>;
-}
-
-function LockButton({ locked, label, onToggle, disabled }: { locked: boolean; label: string; onToggle: () => void; disabled?: boolean }) {
-  const Icon = locked ? LockKeyhole : LockKeyholeOpen;
-  return <button type="button" className={styles.iconButton} aria-label={"Verrouiller " + label}
-    title={locked ? "Déverrouiller" : "Verrouiller"} aria-pressed={locked} onClick={onToggle} disabled={disabled}>
-    <Icon size={16} aria-hidden />
-  </button>;
-}
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
 
@@ -59,14 +26,15 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
   const [history, setHistory] = useState<AllocationDraft[]>([]);
+  const [movementFrom, setMovementFrom] = useState<AllocationDraft | null>(null);
   const [tab, setTab] = useState<"impact" | "settings" | "projects">("impact");
   const [selected, setSelected] = useState<AllocationPost>("groceries");
   const [projectId, setProjectId] = useState<string>(initial.projects[0]?.id ?? "");
   const [templateMonth, setTemplateMonth] = useState(templates[0]?.month);
   const [message, setMessage] = useState("");
+  const [adjustmentNote, setAdjustmentNote] = useState("");
   const [reload, setReload] = useState(false);
   const [pending, start] = useTransition();
-  const slider = useRef<{ key: AllocationPost; baseline: AllocationDraft; pushed: boolean } | null>(null);
   const balance = allocationBalance(facts, draft);
   const original = allocationBalance(facts, initial);
   const different = JSON.stringify(draft) !== JSON.stringify(initial);
@@ -74,14 +42,19 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const activeProject = draft.projects.find(row => row.id === projectId);
   const template = templates.find(row => row.month === templateMonth);
 
-  function remember(previous: AllocationDraft) {
-    setHistory(items => [...items.slice(-29), previous]);
-  }
   function update(next: AllocationDraft) {
+    setAdjustmentNote("");
     if (JSON.stringify(next) === JSON.stringify(draft)) return;
-    remember(draft);
+    setHistory(items => [...items.slice(-29), draft]);
+    setMovementFrom(draft);
     setMessage("");
     setDraft(next);
+  }
+  function adjust(key: AllocationPost, value: number) {
+    const change = adjustAllocationEnvelope(facts, draft, key, value);
+    update(change.draft);
+    if (change.missing > 0) setAdjustmentNote("Il reste " + eur(change.missing) + " à libérer pour atteindre le montant demandé.");
+    setTab("impact");
   }
   function editEnvelope(key: AllocationPost, fields: Partial<AllocationEnvelope>) {
     const row = { ...draft.envelopes[key], ...fields };
@@ -92,16 +65,11 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   function undo() {
     const prior = history.at(-1);
     if (!prior) return;
+    setMovementFrom(draft);
     setDraft(prior);
     setHistory(items => items.slice(0, -1));
     setMessage("");
-  }
-  function moveSlider(key: AllocationPost, value: number) {
-    const drag = slider.current;
-    if (drag?.key !== key) { update(changeEnvelope(facts, draft, key, value)); return; }
-    if (!drag.pushed) { remember(drag.baseline); drag.pushed = true; }
-    setDraft(changeEnvelope(facts, drag.baseline, key, value));
-    setMessage("");
+    setAdjustmentNote("");
   }
   function apply() {
     if (!valid || (!different && saved) || pending || reload) return;
@@ -118,65 +86,52 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     });
   }
   const changes = allocationChanges(facts, initial, draft);
+  const latest = movementFrom ? allocationChanges(facts, movementFrom, draft) : [];
+  const deltas = new Map(latest.map(change => [change.key, change.delta]));
   const selectedRow = draft.envelopes[selected];
-  return <>
+  const budgetState = balance.free === null ? "unknown" : balance.free < 0 ? "gap" : balance.free === 0 ? "even" : "surplus";
+  const reservedProjects = draft.projects.filter(project => project.kind === "savings" && project.locked);
+  const travel = facts.sources.find(source => source.kind === "savings" && /\bvoyage\b/iu.test(source.label)
+    && source.covered <= facts.savings);
+  const locked = allocationPosts.filter(key => draft.envelopes[key].locked).length;
+  return <div className={styles.studio} data-view={tab}>
     <div className={styles.metrics}>
-      <div><span>Ressources chiffrées</span><strong>{balance.resources === null ? "À confirmer" : eur(balance.resources)}</strong></div>
-      <div><span>Minimum à garder</span><AmountInput name="Minimum à garder en fin de mois" cents={draft.minimum} disabled={pending}
-        onCommit={value => update(value > draft.minimum ? rebalanceAllocation(facts, { ...draft, minimum: value }) : { ...draft, minimum: value })} /></div>
-      <div className={styles.available} aria-live="polite" data-over={balance.free !== null && balance.free < 0 || undefined}>
-        <span>{balance.free !== null && balance.free < 0 ? "À libérer" : "Encore à répartir"}</span>
-        <strong>{balance.free === null ? "À confirmer" : eur(Math.abs(balance.free))}</strong>
+      <div className={styles.available} aria-live="polite" aria-atomic="true" data-budget-state={budgetState}>
+        <span>Reste prévu en fin de mois</span>
+        <strong>{balance.remainder === null ? "À confirmer" : eur(balance.remainder)}</strong>
+        {balance.free !== null && <small>{budgetState === "gap" ? eur(-balance.free) + " à libérer pour atteindre " + eur(draft.minimum)
+          : budgetState === "even" ? (draft.minimum === 0 ? "Équilibré · marge épuisée" : "Minimum à garder atteint")
+          : eur(balance.free) + " encore disponibles à répartir"}</small>}
       </div>
-      <fieldset className={styles.basis} disabled={pending}><legend className="sr-only">Hypothèse de ressources</legend>
-        {(["central", "prudent"] as const).map(key => <button key={key} type="button" aria-pressed={draft.basis === key}
-          disabled={facts[key] === null} onClick={() => update(key === "prudent" ? rebalanceAllocation(facts, { ...draft, basis: key }) : { ...draft, basis: key })}>
-          {key === "central" ? "Centrale" : "Prudente"}
-        </button>)}
-      </fieldset>
+      <div><span>Ressources chiffrées</span><strong>{balance.resources === null ? "À confirmer" : eur(balance.resources)}</strong>
+        <small>{draft.basis === "central" ? "Hypothèse centrale" : "Hypothèse prudente"}</small></div>
+      <div><span>Minimum à garder</span><AmountButton name="Minimum à garder en fin de mois" cents={draft.minimum} disabled={pending}
+        onCommit={value => update(value > draft.minimum ? rebalanceAllocation(facts, { ...draft, minimum: value }) : { ...draft, minimum: value })} /></div>
     </div>
 
     <div className={styles.columns}>
       <section className={styles.panel} aria-labelledby="allocation-envelopes">
-        <h2 id="allocation-envelopes">Enveloppes du mois</h2>
+        <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
+          {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}</div>
         <div className={styles.protected}>
           <span><LockKeyhole size={13} aria-hidden /> Charges fixes <b>{eur(facts.fixed)}</b></span>
-          <span><LockKeyhole size={13} aria-hidden /> Épargne réservée <b>{eur(facts.savings)}</b></span>
+          <span><ClayIcon name="savings" size={18} />
+            <Link href="/cagnottes">{travel?.covered === facts.savings ? "Épargne Voyage" : "Épargne réservée"}</Link>
+            <b>{eur(facts.savings)}</b>{travel && travel.covered < facts.savings && <> · dont Voyage {eur(travel.covered)}</>}</span>
+          {reservedProjects.length > 0 && <button className={styles.protectedProjects} type="button" onClick={() => {
+            setProjectId(reservedProjects[0]!.id); setTab("projects");
+          }}><LockKeyhole size={13} aria-hidden /> {reservedProjects.length === 1 ? reservedProjects[0]!.label : reservedProjects.length + " cagnottes protégées"}</button>}
           {facts.protectedOther > 0 && <span>Autres dépenses couvertes <b>{eur(facts.protectedOther)}</b></span>}
         </div>
-        <div className={styles.envelopes}>{allocationPosts.map(key => {
-          const row = draft.envelopes[key], fact = facts.posts[key], floor = envelopeFloor(facts, key, row);
-          const max = Math.min(maximumAllocation, Math.max(10000, row.cents, floor + 100, fact.high ?? 0, Math.floor((balance.resources ?? 0) * .28)));
-          const meter = (value: number) => Math.min(100, 100 * value / max) + "%";
-          return <div key={key} className={styles.envelope} data-allocation-row={key} data-under={row.cents < floor || undefined}>
-            <div className={styles.rowTitle}><strong>{allocationLabels[key]}</strong><small>{fact.engaged > 0
-              ? eur(fact.engaged) + " engagés" : fact.low !== undefined && fact.high !== undefined
-                ? eur(fact.low) + " – " + eur(fact.high) + " estimés" : "Estimation " + eur(fact.estimate)}</small></div>
-            <div className={styles.gauge}>
-              <div className={styles.track} aria-hidden>
-                <i className={styles.filled} style={{ width: meter(row.cents) }} />
-                {fact.low !== undefined && fact.high !== undefined && <i className={styles.reference}
-                  style={{ left: meter(fact.low), right: "calc(100% - " + meter(fact.high) + ")" }} />}
-                {floor > 0 && <i className={styles.floor} style={{ left: meter(floor) }} />}
-              </div>
-              <input type="range" min={0} max={max} step={100} value={row.cents} aria-label={"Jauge " + allocationLabels[key]}
-                aria-valuetext={eur(row.cents) + " sur un minimum de " + eur(floor)}
-                disabled={row.locked || pending}
-                onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); slider.current = { key, baseline: draft, pushed: false }; }}
-                onPointerUp={() => { slider.current = null; }} onPointerCancel={() => { slider.current = null; }}
-                onChange={event => moveSlider(key, Number(event.currentTarget.value))} />
-            </div>
-            <AmountInput name={"Montant " + allocationLabels[key]} cents={row.cents} disabled={row.locked || pending}
-              onCommit={value => update(changeEnvelope(facts, draft, key, value))} />
-            <LockButton locked={row.locked} label={allocationLabels[key]} onToggle={() => editEnvelope(key, { locked: !row.locked })} disabled={pending} />
-            <button type="button" className={styles.iconButton} aria-label={"Régler " + allocationLabels[key]}
-              title="Plancher et priorité" onClick={() => { setSelected(key); setTab("settings"); }}><SlidersHorizontal size={16} aria-hidden /></button>
-          </div>;
-        })}</div>
+        <div className={styles.envelopes}>{allocationPosts.map(key =>
+          <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={facts}
+            delta={deltas.get(key) ?? 0} pending={pending} selected={tab === "settings" && selected === key}
+            onAdjust={value => adjust(key, value)} onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
+            onSelect={() => { setSelected(key); setTab(tab === "settings" && selected === key ? "impact" : "settings"); }} />)}</div>
         <div className={styles.gaugeLegend} aria-label="Légende des jauges">
           <span><i data-symbol="target" aria-hidden /> Objectif</span>
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
-          <span><i data-symbol="floor" aria-hidden /> Plancher</span>
+          <span><i data-symbol="floor" aria-hidden /> Plancher</span><span className={styles.stepLegend}>Flèches par pas de 5 €</span>
         </div>
       </section>
 
@@ -187,22 +142,22 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <button type="button" aria-pressed={tab === "projects"} onClick={() => setTab("projects")}>Projets ({draft.projects.length})</button>
         </div>
         {tab === "impact" && <div className={styles.sideContent}>
-          <h2>Reste prévu au budget</h2>
-          <div className={styles.result} aria-live="polite">
-            {original.remainder !== null && original.remainder !== balance.remainder &&
-              <span>{eur(original.remainder)} <span aria-hidden>→</span></span>}
-            <strong>{balance.remainder === null ? "À confirmer" : eur(balance.remainder)}</strong>
-            {balance.free !== null && balance.free < 0 && <span className={styles.warning}>
-              Il manque {eur(-balance.free)} pour atteindre {eur(draft.minimum)}.
-            </span>}
-          </div>
+          {adjustmentNote && <p className={styles.warning} role="status">{adjustmentNote}</p>}
           {balance.resources === null && <small className={styles.note}>Complète les ressources du mois dans les Prévisions pour calculer la marge.</small>}
           {facts.partial && <small className={styles.note}>Le calcul utilise les montants chiffrés. Une dépense ou une ressource à confirmer peut faire évoluer le reste.</small>}
           {balance.belowFloor.length > 0 && <p className={styles.warning}>Plancher à couvrir pour {balance.belowFloor.map(key => allocationLabels[key]).join(", ")}.</p>}
           {balance.badProjects.length > 0 && <p className={styles.warning}>Montant engagé à couvrir pour {balance.badProjects.map(row => row.label).join(", ")}.</p>}
-          {changes.length > 0 && <ChangeList changes={changes} />}
+          {latest.length > 0 && <section className={styles.insight} aria-label="Dernier ajustement">
+            <h3>Dernier ajustement</h3><ChangeList changes={latest} />
+          </section>}
           <AllocationProposals facts={facts} draft={draft} pending={pending} onChoose={update} />
-          <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash} />
+          <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash} pending={pending}
+            onUseBasis={basis => update(rebalanceAllocation(facts, { ...draft, basis }))} />
+          {changes.length > 0 && <details className={styles.insightDetails} name="allocation-reading">
+            <summary>Bilan du brouillon {original.remainder !== null && balance.remainder !== null &&
+              original.remainder !== balance.remainder && <span>{eur(original.remainder)} → {eur(balance.remainder)}</span>}</summary>
+            <ChangeList changes={changes} />
+          </details>}
           {template && <details className={styles.insightDetails} name="allocation-reading"><summary>Reprendre un mois précédent</summary><div className={styles.previous}>
             <label>Mois de référence<select value={templateMonth} disabled={pending} onChange={event => setTemplateMonth(event.currentTarget.value)}>
               {templates.map(row => <option value={row.month} key={row.month}>{row.label}</option>)}
@@ -210,7 +165,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
             <button type="button" className={styles.secondary} disabled={pending} onClick={() => {
               const next = { ...draft, minimum: template.minimum, envelopes: Object.fromEntries(allocationPosts.map(key => {
                 const old = template.envelopes[key];
-                return [key, { ...old, cents: Math.max(old.cents, envelopeFloor(facts, key, old)) }];
+                return [key, draft.envelopes[key].locked ? draft.envelopes[key]
+                  : { ...old, cents: Math.max(old.cents, envelopeFloor(facts, key, old)) }];
               })) as AllocationDraft["envelopes"] };
               update(next);
             }}>Reprendre les réglages</button>
@@ -220,9 +176,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <label>Enveloppe<select value={selected} onChange={event => setSelected(event.currentTarget.value as AllocationPost)}>
             {allocationPosts.map(key => <option key={key} value={key}>{allocationLabels[key]}</option>)}
           </select></label>
-          <div className={styles.inline}>Plancher personnel <AmountInput name="Montant du plancher" cents={selectedRow.floor}
+          <div className={styles.inline}>Plancher personnel <AmountButton name="Montant du plancher" cents={selectedRow.floor}
             key={selected} disabled={pending} onCommit={floor => editEnvelope(selected, { floor })} /></div>
-          <small>Minimum effectif {eur(envelopeFloor(facts, selected, selectedRow))} · tient compte des montants déjà engagés.</small>
+          <small>Plancher effectif <b>{eur(envelopeFloor(facts, selected, selectedRow))}</b>
+            {facts.posts[selected].engaged > 0 && <> · {eur(facts.posts[selected].engaged)} déjà engagés</>}</small>
           <label>Ordre de réduction<select value={selectedRow.priority} disabled={pending}
             onChange={event => editEnvelope(selected, { priority: event.currentTarget.value as AllocationEnvelope["priority"] })}>
             <option value="first">Réduire en premier</option><option value="normal">Ordre normal</option><option value="last">Préserver autant que possible</option>
@@ -255,12 +212,12 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
         </div>
       </aside>
     </div>
-  </>;
+  </div>;
 }
 
 function ChangeList({ changes }: { changes: readonly { key: string; label: string; delta: number }[] }) {
   const [page, setPage] = useState(0);
-  const size = 5, max = Math.ceil(changes.length / size) - 1, index = Math.min(page, max);
+  const size = 3, max = Math.ceil(changes.length / size) - 1, index = Math.min(page, max);
   return <div>
     <ul className={styles.changes}>{changes.slice(index * size, (index + 1) * size).map(row =>
       <li key={row.key}><span>{row.label}</span><b data-reduction={row.delta < 0 || undefined}>{signed(row.delta)}</b></li>)}</ul>
@@ -293,11 +250,12 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
   }}>
     <label htmlFor={labelId}>Nom du projet<input id={labelId} maxLength={70} value={value.label} required
       placeholder="Week-end à Fontès" onChange={event => setValue({ ...value, label: event.currentTarget.value })} /></label>
-    <div className={styles.inline}>
+    <div className={styles.projectBudget} data-locked={value.locked || undefined}>
       <label>Type<select value={value.kind} disabled={value.locked} onChange={event => setValue({ ...value, kind: event.currentTarget.value as AllocationProject["kind"], links: [] })}>
         <option value="outing">Sortie ou achat</option><option value="savings">Cagnotte</option>
       </select></label>
-      <div className={styles.inline}>Budget <AmountInput cents={value.cents} name="Budget du projet" disabled={value.locked} onCommit={cents => setValue(current => ({ ...current, cents }))} /></div>
+      <div className={styles.inline}>Budget <AmountButton cents={value.cents} name="Budget du projet" disabled={value.locked || pending}
+        onCommit={cents => setValue(current => ({ ...current, cents }))} /></div>
       <LockButton locked={value.locked} label={value.label || "le projet"} onToggle={() => setValue({ ...value, locked: !value.locked })} />
     </div>
     <label className={styles.projectChoice}>Financement<select value={from ?? ""} onChange={event => setFrom(event.currentTarget.value as AllocationPost || undefined)}>

@@ -380,7 +380,7 @@ assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-
 const openGroceryGoal = renderStory({ scenario: sampleScenario, settings: monthlyGoals, initialFocus: { row: "groceries" } });
 assert.doesNotMatch(openGroceryGoal, /data-month-goal-editor|Montant cible/u);
 assert.match(openGroceryGoal, /data-budget-step="groceries"[^>]+data-row-open="true".*data-month-goal="groceries"/u);
-const { allocationBalance, allocationPosts, allocationReference, allocationTargets, changeEnvelope, changeProject,
+const { adjustAllocationEnvelope, allocationBalance, allocationPosts, allocationReference, allocationTargets, changeEnvelope, changeProject,
   readAllocationAmount, rebalanceAllocation, seedAllocation, parseAllocationDraft, parseSavedAllocation } =
   require("../src/domain/phase2/month-allocation.ts");
 const allocationFacts = { central: 200000, prudent: 194000, fixed: 50000, savings: 100000, protectedOther: 15000, partial: false,
@@ -398,6 +398,13 @@ const locked = structuredClone(allocation);
 locked.envelopes.activities.locked = true;
 assert.equal(changeEnvelope(allocationFacts, locked, "groceries", 29500).envelopes.activities.cents, 6000);
 assert.equal(allocationBalance(allocationFacts, changeEnvelope(allocationFacts, locked, "groceries", 29500)).free, -2500);
+const cappedEnvelope = adjustAllocationEnvelope(allocationFacts, locked, "groceries", 29500);
+assert.equal(cappedEnvelope.missing, 2500);
+assert.equal(cappedEnvelope.draft.envelopes.groceries.cents, 27000);
+assert.equal(cappedEnvelope.draft.envelopes.activities.cents, 6000);
+assert.equal(allocationBalance(allocationFacts, cappedEnvelope.draft).free, 0);
+assert.deepEqual(adjustAllocationEnvelope(allocationFacts, cappedEnvelope.draft, "groceries", 27500),
+  { draft: cappedEnvelope.draft, missing: 500 });
 const newProject = { id: "project:one", label: "Sortie", kind: "outing", cents: 4500, locked: true, links: ["card:linked"] };
 const projectDraft = changeProject(allocationFacts, allocation, newProject, "activities");
 assert.equal(projectDraft.envelopes.activities.cents, 4000);
@@ -457,8 +464,10 @@ const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspa
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
     templates:[], revision:"fixture" })));
-assert.equal((allocationHtml.match(/type="range"/gu) ?? []).length, allocationPosts.length);
+assert.equal((allocationHtml.match(/<meter /gu) ?? []).length, allocationPosts.length);
+assert.doesNotMatch(allocationHtml, /type="range"/u);
 for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs",
+  "Augmenter Courses alimentaires de 5 €", "Baisser Courses alimentaires de 5 €", "Reste prévu en fin de mois",
   "Ce qui peut encore bouger", "Et si les ressources sont plus basses ?", "Fourchette estimée"])
   assert(allocationHtml.includes(label));
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);

@@ -222,6 +222,22 @@ export function changeEnvelope(facts: AllocationFacts, draft: AllocationDraft, k
   return next.envelopes[key].cents > row.cents ? rebalanceAllocation(facts, next, { edited: key }) : next;
 }
 
+export const envelopeAdjustmentStep = 500;
+
+/** Cap an interactive increase at the amount the existing arbitrage can fund. */
+export function adjustAllocationEnvelope(facts: AllocationFacts, draft: AllocationDraft, key: AllocationPost, amount: number) {
+  const row = draft.envelopes[key];
+  if (row.locked) return { draft, missing: 0 };
+  const requested = Math.min(maximumAllocation, Math.max(0, amount));
+  const next = changeEnvelope(facts, draft, key, requested);
+  const before = allocationBalance(facts, draft).free;
+  const after = allocationBalance(facts, next).free;
+  if (requested <= row.cents || before === null || after === null) return { draft: next, missing: 0 };
+  const floor = envelopeFloor(facts, key, row);
+  const missing = Math.max(0, Math.min(requested - Math.max(row.cents, floor), Math.min(0, before) - after));
+  return missing ? { draft: changeEnvelope(facts, draft, key, requested - missing), missing } : { draft: next, missing: 0 };
+}
+
 export function changeProject(facts: AllocationFacts, draft: AllocationDraft, project: AllocationProject, from?: AllocationPost) {
   const previous = draft.projects.find(row => row.id === project.id);
   const coverage = projectAllocation(facts, project);

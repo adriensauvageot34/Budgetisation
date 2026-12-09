@@ -11,11 +11,9 @@ import { isForecastDate, nextForecastMonth } from "@/domain/phase2/forecast-tria
 import { composerCalendarHref, forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
 import { monthLabel, plannedDayLabel } from "@/app/mois-a-venir/composer/display";
 import { previewFollowingAllocation } from "./actions";
+import { eur, signed } from "./allocation-gauges";
 import styles from "./allocation.module.css";
 
-const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
-const eur = (c: number) => money.format(c / 100);
-const signed = (c: number) => (c > 0 ? "+" : c < 0 ? "−" : "") + eur(Math.abs(c));
 const amountOrUnknown = (c: number | null) => c === null ? "À confirmer" : eur(c);
 
 export function AllocationProposals({ facts, draft, pending, onChoose }: {
@@ -44,8 +42,9 @@ export function AllocationProposals({ facts, draft, pending, onChoose }: {
   </section>;
 }
 
-export function AllocationContextCards({ month, facts, draft, saved, cash }: {
+export function AllocationContextCards({ month, facts, draft, saved, cash, pending, onUseBasis }: {
   month: string; facts: AllocationFacts; draft: AllocationDraft; saved: SavedAllocation | null; cash?: AllocationCashReading;
+  pending: boolean; onUseBasis: (basis: AllocationDraft["basis"]) => void;
 }) {
   const flex = allocationFlexibility(facts, draft);
   const adjustable = flex.filter(row => row.room > 0);
@@ -57,14 +56,18 @@ export function AllocationContextCards({ month, facts, draft, saved, cash }: {
         <span>{row.label}{row.detail && <small>{row.detail}</small>}</span><b>{row.delta === 0 ? "—" : signed(row.delta)}</b>
       </li>)}</ul>
     </details>}
-    <section className={styles.insight} aria-label="Test avec des ressources plus basses">
+    <section className={styles.scenarios} aria-label="Test avec des ressources plus basses">
       <h3>Et si les ressources sont plus basses ?</h3>
       <dl className={styles.insightGrid}>
         {(["central", "prudent"] as const).map(basis => {
           const result = allocationBalance(facts, { ...draft, basis });
-          return <div key={basis}>
-            <dt>{basis === "central" ? "Hypothèse centrale" : "Hypothèse prudente"}</dt>
+          return <div key={basis} data-active={draft.basis === basis || undefined}>
+            <dt>{basis === "central" ? "Centrale" : "Prudente"}</dt>
             <dd data-negative={result.remainder !== null && result.remainder < 0 || undefined}>{amountOrUnknown(result.remainder)}</dd>
+            <dd>{draft.basis === basis ? <small>Hypothèse utilisée</small> : facts[basis] !== null &&
+              <button type="button" className={styles.scenarioAction} disabled={pending} onClick={() => onUseBasis(basis)}>
+                Utiliser l’hypothèse {basis === "central" ? "centrale" : "prudente"} <span aria-hidden>→</span>
+              </button>}</dd>
           </div>;
         })}
       </dl>
