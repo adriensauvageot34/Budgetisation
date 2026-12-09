@@ -12,7 +12,7 @@ const uniquePurchases = (rows: readonly EconomicReferenceEntry[]) => [...new Map
 export const countedWorkMeals = (rows: readonly EconomicReferenceEntry[], person: "adrien" | "manon") =>
   uniquePurchases(rows.filter(row => matchesForecastCategory(person + "-work-meals", row)))
     .reduce((count, row) => count + (row.occurrenceCount ?? 1), 0);
-const products: Record<ProductKey, RegExp> = {
+const products: Partial<Record<ProductKey, RegExp>> = {
   wax: /cire coiffante|cire.*cheveux/iu,
   mascara: /mascara/iu,
   detergent: /lessive/iu,
@@ -53,7 +53,8 @@ export function objectiveActivityFacts(evidence: MonthPredictionEvidence | undef
     };
   }
   for (const key of Object.keys(products) as ProductKey[]) {
-    const latest = [...history, ...observed].filter(row => [row.need, row.preciseType].some(label => label && products[key].test(label))
+    const pattern = products[key]!;
+    const latest = [...history, ...observed].filter(row => [row.need, row.preciseType].some(label => label && pattern.test(label))
       && row.amountStatus !== "PARTIAL" && cents(row.amount) > 0).sort((a, b) => b.date.localeCompare(a.date))[0];
     if (latest) {
       facts.prices[key] = Math.round(cents(latest.amount) / Math.max(1, latest.occurrenceCount ?? 1));

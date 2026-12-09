@@ -1,4 +1,5 @@
 import type { AllocationFacts, AllocationPost } from "./month-allocation";
+import { customConsumableArt, productRows, type Consumable, type ConsumableReference } from "./consumables";
 
 export const activityRows = {
   fontes: { label: "Week-end à Fontès", post: "vehicle", unit: "aller-retour" },
@@ -9,13 +10,8 @@ export const activityRows = {
   dieze: { label: "Soirée au Dièze", post: "activities", unit: "soirée" },
   delivery: { label: "Uber Eats à deux", post: "household-restaurants", unit: "commande" },
 } as const satisfies Record<string, { label: string; post: AllocationPost; unit: string }>;
-export const productRows = {
-  wax: { label: "Cire coiffante", post: "other-leisure" },
-  mascara: { label: "Mascara", post: "other-leisure" },
-  detergent: { label: "Lessive", post: "groceries" },
-  tablets: { label: "Pastilles lave-vaisselle", post: "groceries" },
-} as const satisfies Record<string, { label: string; post: AllocationPost }>;
-export const stockStates = { enough: "Il en reste", soon: "Bientôt à racheter", buy: "À acheter ce mois-ci" } as const;
+export const stockStates = { unknown: "Stock à vérifier", enough: "Il en reste", soon: "Bientôt à racheter", buy: "À acheter ce mois-ci" } as const;
+export const maximumCustomProducts = 35;
 export type StockState = keyof typeof stockStates;
 export type ActivityKey = keyof typeof activityRows;
 export type ProductKey = keyof typeof productRows;
@@ -37,6 +33,7 @@ export type ActivityPlanFacts = {
   prices: Partial<Record<ActivityKey | ProductKey, number>>;
   meals: Record<"adrien" | "manon", { used: number; included: number; wallet?: number }>;
   recentPurchases: Partial<Record<ProductKey, string>>;
+  references?: Partial<Record<ProductKey, ConsumableReference>>;
   savings: { id: string; label: string; travel?: boolean }[];
 };
 export const emptyActivityPlan = (): ActivityPlan => ({
@@ -73,7 +70,7 @@ export function parseActivityPlan(raw: unknown): ActivityPlan {
   });
   if (value.workShared === true && (activities.adrien?.count ?? 0) + (activities.manon?.count ?? 0) > 3) invalid();
   const rawProducts = Object.entries(record(value.products));
-  if (rawProducts.length > 35) invalid();
+  if (rawProducts.filter(([key]) => !Object.hasOwn(productRows, key)).length > maximumCustomProducts) invalid();
   const products = Object.fromEntries(rawProducts.map(([key, raw]) => {
     const row = record(raw);
     if (typeof row.state !== "string" || !Object.hasOwn(stockStates, row.state)
@@ -131,12 +128,14 @@ export function activityCost(key: ActivityKey, plan: ActivityPlan, facts: Activi
     bankPart: walletPart === undefined ? undefined : cost - walletPart };
 }
 
-export function productReading(key: InventoryKey, plan: ActivityPlan) {
-  return productRows[key as ProductKey] ?? plan.products[key]?.custom;
+export function productReading(key: InventoryKey, plan: ActivityPlan): Consumable | undefined {
+  if (Object.hasOwn(productRows, key)) return productRows[key as ProductKey];
+  const custom = plan.products[key]?.custom;
+  return custom && { ...custom, group: "custom", art: customConsumableArt, declared: true };
 }
 
 export function productCost(key: InventoryKey, plan: ActivityPlan, facts: ActivityPlanFacts) {
-  const row = plan.products[key], price = row?.price ?? facts.prices[key as ProductKey];
+  const row = plan.products[key], price = row?.price ?? facts.references?.[key as ProductKey]?.price ?? facts.prices[key as ProductKey];
   const cost = row?.state === "buy" ? price ?? 0 : 0;
   const covered = Math.min(cost, row?.included ?? 0);
   return { price, cost, covered, additional: cost - covered };

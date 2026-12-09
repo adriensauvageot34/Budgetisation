@@ -424,6 +424,11 @@ const savedAllocation = parseSavedAllocation({ ...cautious, opening, targets: al
 assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
 const { activityCost, activityFloors, emptyActivityFacts, emptyActivityPlan, parseActivityPlan, plannedBudget } =
   require("../src/domain/phase2/month-activity-plan.ts");
+const { productRows } = require("../src/domain/phase2/consumables.ts");
+const catalogProducts = Object.fromEntries(Object.keys(productRows).map(key => [key, { state: "unknown" }]));
+assert.deepEqual(parseActivityPlan({ ...emptyActivityPlan(), products: catalogProducts }).products.liquids.state, "unknown");
+assert.equal(plannedBudget({ ...emptyActivityPlan(), products: catalogProducts }, emptyActivityFacts(), "central").unpriced.length, 0);
+for (const { art } of Object.values(productRows)) assert(fs.existsSync(new URL("../public" + art, import.meta.url)), art);
 const habitFacts = emptyActivityFacts();
 habitFacts.prices = { fontes: 1500, loop: 2200, manon: 1000, detergent: 900 };
 habitFacts.meals.manon = { used: 1, included: 1300, wallet: 600 };
@@ -508,6 +513,15 @@ const allocatedReview = projectRealizedGoalPosts({ ...withoutTarget, allocation:
 assert.equal(allocatedReview.groceries.initialTarget, "240.00");
 assert.equal(allocatedReview.groceries.target, "205.00", "Applied targets are readable even for Plan-owned categories");
 const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspace.tsx");
+const { ConsumablesPlanner } = require("../src/app/objectifs/consumables-planner.tsx");
+const inventoryHtml = renderToStaticMarkup(React.createElement(ConsumablesPlanner, {
+  plan: emptyActivityPlan(), facts: { ...emptyActivityFacts(), references: { mascara: { names: ["Mascara de test"], price: 2500 } } },
+  pending: false, onChange() {},
+}));
+assert.equal((inventoryHtml.match(/<article /gu) ?? []).length, Object.keys(productRows).length);
+assert.match(inventoryHtml, /Mascara de test/u);
+assert.match(inventoryHtml, /À confirmer/u);
+assert.match(inventoryHtml, /Stock à vérifier/u);
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
     templates:[], revision:"fixture" })));

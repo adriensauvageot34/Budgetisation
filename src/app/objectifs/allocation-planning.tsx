@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Package, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { ClayIcon } from "@/components/layout/clay-icon";
-import { activityCost, activityRows, consumablesHref, emptyExtraIncome, extraIncomeTotal, productCost, productReading, productRows, stockStates,
-  type ActivityKey, type ActivityPlan, type ActivityPlanFacts, type InventoryKey, type MarginKey, type ProductKey, type ProductOption, type StockState,
+import { activityCost, activityRows, consumablesHref, emptyExtraIncome, extraIncomeTotal, productReading,
+  type ActivityKey, type ActivityPlan, type ActivityPlanFacts, type InventoryKey, type MarginKey,
 } from "@/domain/phase2/month-activity-plan";
 import { maximumProjects, readAllocationAmount, type AllocationDraft, type AllocationProject } from "@/domain/phase2/month-allocation";
 import { LockButton, eur } from "./allocation-gauges";
@@ -13,10 +13,9 @@ import styles from "./allocation.module.css";
 
 const icons = { fontes: "car", servian: "car", loop: "car", adrien: "profiles", manon: "profiles", dieze: "activity", delivery: "delivery" } as const;
 const activityKeys = Object.keys(activityRows) as ActivityKey[];
-const productKeys = Object.keys(productRows) as ProductKey[];
 const destinations = { clothes: "Vêtements", friends: "Sortie entre amis", reserve: "Réserve", saving: "Cagnotte" } as const;
 
-function Price({ label, cents, disabled, onChange }: { label: string; cents?: number; disabled: boolean; onChange: (value: number) => void }) {
+export function Price({ label, cents, disabled, onChange }: { label: string; cents?: number; disabled: boolean; onChange: (value: number) => void }) {
   const [editing, setEditing] = useState<string>();
   const value = editing ?? (cents === undefined ? "" : (cents / 100).toFixed(2).replace(".", ","));
   const invalid = editing !== undefined && readAllocationAmount(editing) === null;
@@ -119,64 +118,6 @@ export function ActivityPlanner({ plan, facts, basis, pending, onChange, active 
           : "Indique la part que le budget couvre déjà."}</small>
     </div>
   </div>;
-}
-
-export function ConsumablesPlanner({ plan, facts, pending, onChange, month }: {
-  plan: ActivityPlan; facts: ActivityPlanFacts; pending: boolean; onChange: (plan: ActivityPlan) => void; month: string;
-}) {
-  const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
-  const [name, setName] = useState("");
-  const keys = [...new Set([...productKeys, ...Object.keys(plan.products) as InventoryKey[]])];
-  const update = (key: InventoryKey, fields: Partial<ProductOption>) =>
-    onChange({ ...plan, products: { ...plan.products, [key]: { state: "enough", ...plan.products[key], ...fields } } });
-  return <>
-    <form className={styles.addProduct} onSubmit={event => {
-      event.preventDefault();
-      const label = name.trim();
-      if (!label || keys.length >= 35) return;
-      update(`product:${crypto.randomUUID()}`, { custom: { label, post: "groceries" } });
-      setName("");
-    }}>
-      <label>Nouveau consommable <input maxLength={65} value={name} onChange={event => setName(event.currentTarget.value)}
-        placeholder="Ex. Sacs-poubelle" /></label>
-      <button type="submit" className={styles.secondary} disabled={pending || keys.length >= 35 || !name.trim()}>
-        <Plus size={15} aria-hidden /> Ajouter</button>
-    </form>
-    <div className={styles.productGrid}>
-    {keys.map(key => {
-      const product = productReading(key, plan);
-      if (!product) return null;
-      const { label } = product, option = plan.products[key], amount = productCost(key, plan, facts);
-      const last = option?.boughtOn ?? facts.recentPurchases[key as ProductKey];
-      return <article key={key} className={styles.productTile} data-stock={option?.state ?? "enough"}>
-        <div><Package size={23} aria-hidden /><strong>{label}</strong>
-          <b>{amount.price === undefined ? "Prix à renseigner" : eur(amount.price)}</b></div>
-        <small>{last ? "Dernier achat repéré le " + date.format(new Date(last + "T12:00:00Z")) : "Date du dernier achat à confirmer"}</small>
-        <label>État du stock · {label}<select value={option?.state ?? "enough"} disabled={pending}
-          onChange={event => update(key, { state: event.currentTarget.value as StockState })}>
-          {Object.entries(stockStates).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-        </select></label>
-        <label>Format habituel<input aria-label={"Format habituel · " + label} key={option?.format ?? ""} defaultValue={option?.format ?? ""}
-          maxLength={65} disabled={pending} onBlur={event => {
-            const format = event.currentTarget.value.trim();
-            if (format !== (option?.format ?? "")) update(key, { format });
-          }} /></label>
-        <label>Date du dernier achat<input type="date" aria-label={"Date du dernier achat · " + label}
-          value={last ?? ""} disabled={pending}
-          onChange={event => update(key, { boughtOn: event.currentTarget.value || undefined })} /></label>
-        {option?.custom && <label>Enveloppe<select aria-label={"Enveloppe · " + label} value={option.custom.post} disabled={pending}
-          onChange={event => update(key, { custom: { label, post: event.currentTarget.value === "groceries" ? "groceries" : "other-leisure" } })}>
-          <option value="groceries">Courses</option><option value="other-leisure">Autres achats</option>
-        </select></label>}
-        <div className={styles.planFields}>
-          <Price label={"Prix · " + label} cents={amount.price} disabled={pending} onChange={price => update(key, { price })} />
-          <Price label={"Déjà prévu · " + label} cents={option?.included ?? 0} disabled={pending} onChange={included => update(key, { included })} />
-        </div>
-        {option?.state === "buy" && amount.price !== undefined && <small>{eur(amount.additional)} à ajouter au budget de {month}</small>}
-      </article>;
-    })}
-    </div>
-  </>;
 }
 
 export function ConsumablesSummary({ plan, month }: { plan: ActivityPlan; month: string }) {

@@ -12,6 +12,7 @@ import { allocationCashReading, type AllocationInsights } from "@/domain/phase2/
 import { objectiveSavingsReservations, readMonthInputs } from "./month-inputs";
 import { readSavingsGoalSummaries } from "./savings-goals";
 import { objectiveActivityFacts } from "./objective-activity-facts";
+import { readConsumableReferences } from "./objective-consumables";
 import { loadGlobalV2PersonaEditorialReadModel } from "@/server/query/global-v2-production-loader";
 import { emptyActivityPlan, type ActivityPlan, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
@@ -42,7 +43,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     throw new TypeError("ALLOCATION_MONTH_CLOSED");
   const client = createCanonicalReadClient();
   const cache = createMonthSourceCache(supabase, context, month);
-  const [direct, stored, expenses, savingsGoals, profiles, templates] = await Promise.all([
+  const [direct, stored, expenses, savingsGoals, profiles, templates, references] = await Promise.all([
     readPlanningMonthForecast(client, householdId, month,
       readMonthPredictionEvidence(client, householdId, month, false, { asOfDate: today, timezone, cache }), "full", cache),
     readMonthInputs(supabase, householdId, month, {}),
@@ -50,6 +51,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     readSavingsGoalSummaries(supabase, householdId),
     loadGlobalV2PersonaEditorialReadModel().catch(() => undefined),
     allocationTemplates(auth, month).catch(() => []),
+    readConsumableReferences(client, householdId, context.persons, today).catch(() => ({})),
   ]);
   const effective = await monthlyEffectiveSimulation(supabase, householdId, month,
     { forecast: direct, monthInputs: stored.inputs, externalIntents: expenses, asOfDate: today });
@@ -134,7 +136,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     .map(card => ({ id: "card:" + card.id, label: card.title,
       cents: Math.max(0, cents(card.grossCost)), date: card.plannedDate }));
   const facts: AllocationFacts = { central, prudent, fixed, savings, protectedOther, posts, sources, trackedCards,
-    activityPlan: objectiveActivityFacts(evidence, prediction, observed, savingsGoals, profiles),
+    activityPlan: { ...objectiveActivityFacts(evidence, prediction, observed, savingsGoals, profiles), references },
     partial: !!prediction?.currentImportsMissing || !!plan?.resources.some(item => item.amount === null)
       || cards.some(card => !!card.context.project?.unpricedComponents?.length) };
   const settings = stored.inputs.decision!;

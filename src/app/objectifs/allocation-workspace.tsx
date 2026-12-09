@@ -19,7 +19,8 @@ import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectCo
 import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocation-gauges";
 import { MovementSummary, TransferPaths } from "./allocation-motion";
 import { BriefSection, useAllocationBrief, type BriefFocus } from "./allocation-brief";
-import { ActivityPlanner, ConsumablesPlanner, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
+import { ActivityPlanner, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
+import { ConsumablesPlanner } from "./consumables-planner";
 import styles from "./allocation.module.css";
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
@@ -207,9 +208,9 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
         onCommit={value => update(value > draft.minimum ? rebalanceAllocation(facts, { ...draft, minimum: value }) : { ...draft, minimum: value })} /></div>
     </div>
 
-    <div className={styles.columns}>
-      {consumables ? <section className={styles.panel} aria-label="Liste des consommables">
-        <ConsumablesPlanner plan={plan} facts={planFacts} pending={pending} month={month}
+    <div className={styles.columns} data-inventory={consumables || undefined}>
+      {consumables ? <section className={styles.inventoryPanel} aria-label="Liste des consommables">
+        <ConsumablesPlanner plan={plan} facts={planFacts} pending={pending}
           onChange={next => editPlan(next)} />
       </section> : <section className={styles.panel} aria-labelledby="allocation-envelopes">
         <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
