@@ -113,7 +113,7 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, selected, pend
       min={0} max={Math.max(scale, row.cents)} value={row.cents} />
     <div className={styles.gauge} aria-hidden>
       <div className={styles.track}>
-        <div className={styles.filled} data-empty={row.cents === 0 || undefined} style={{ height: level(row.cents) }}>
+        <div className={styles.filled} style={{ height: level(row.cents) }}>
           <i className={styles.liquidSurface} key={row.cents} data-ripple={delta !== 0 || undefined} />
         </div>
       </div>

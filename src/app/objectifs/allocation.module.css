@@ -129,7 +129,6 @@
     linear-gradient(var(--liquid-light), var(--liquid-deep) 86%);
   transition: height .32s cubic-bezier(.18,.75,.32,1);
 }
-.filled[data-empty] { visibility: hidden; }
 .liquidSurface {
   position: absolute; inset: 0 -3px auto; height: 7px; border-radius: 50%; background: #fff7;
   transform-origin: center top;
@@ -222,17 +221,21 @@
 .closed table { width: min(660px, 100%); text-align: start; background: #fbf5ff; }
 .closed :is(td, th) { padding: 5px 9px; border-block-end: 1px solid var(--edge); text-align: start; }
 @media (max-height: 830px) {
+  .envelopeTitle { display: flex; align-items: center; gap: 4px; }
+  .envelopeTitle strong { min-height: 0; }
+  .envelopeTitle .illustration { flex: 0 0 29px; }
+  .envelopeHead { align-items: center; }
+  .gauge { height: clamp(50px, 10.1dvh, 85px); }
   .sideContent:has(> .insightDetails[name="allocation-reading"][open]) .proposal :is(small, .proposalAction) { display: none; }
   .sideContent:has(> .insightDetails[name="allocation-reading"][open]) .scenarios > small { display: none; }
   .studio:not([data-view="impact"]) .gauge,
-  .studio:has(.sideContent > details[name="allocation-reading"][open]) .gauge { height: clamp(45px, 9.5dvh, 78px); }
+  .studio:has(.sideContent > details[name="allocation-reading"][open]) .gauge { height: clamp(45px, 8.8dvh, 74px); }
   .projectForm:has(> .insightDetails[open]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .projectForm:has(> .insightDetails[open]) > :not(.projectChoice) { grid-column: 1 / -1; }
   .projectForm .projectChoice, .projectForm .projectChoice select { min-width: 0; }
 }
 @media (min-width: 1750px) {
   .envelopes { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-  .envelopeTitle strong { min-height: 2.6em; }
   .gauge { height: clamp(118px, 25dvh, 265px); width: min(100%, 83px); }
 }
 @media (max-width: 850px) {

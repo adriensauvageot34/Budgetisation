@@ -56,6 +56,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     if (change.missing > 0) setAdjustmentNote("Il reste " + eur(change.missing) + " à libérer pour atteindre le montant demandé.");
     setTab("impact");
   }
+  function showEnvelope(key: AllocationPost) {
+    setSelected(key);
+    setTab("settings");
+  }
   function editEnvelope(key: AllocationPost, fields: Partial<AllocationEnvelope>) {
     const row = { ...draft.envelopes[key], ...fields };
     const floor = envelopeFloor(facts, key, row);
@@ -89,6 +93,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const latest = movementFrom ? allocationChanges(facts, movementFrom, draft) : [];
   const deltas = new Map(latest.map(change => [change.key, change.delta]));
   const selectedRow = draft.envelopes[selected];
+  const selectedFact = facts.posts[selected];
   const budgetState = balance.free === null ? "unknown" : balance.free < 0 ? "gap" : balance.free === 0 ? "even" : "surplus";
   const reservedProjects = draft.projects.filter(project => project.kind === "savings" && project.locked);
   const travel = facts.sources.find(source => source.kind === "savings" && /\bvoyage\b/iu.test(source.label)
@@ -127,7 +132,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={facts}
             delta={deltas.get(key) ?? 0} pending={pending} selected={tab === "settings" && selected === key}
             onAdjust={value => adjust(key, value)} onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
-            onSelect={() => { setSelected(key); setTab(tab === "settings" && selected === key ? "impact" : "settings"); }} />)}</div>
+            onSelect={() => tab === "settings" && selected === key ? setTab("impact") : showEnvelope(key)} />)}</div>
         <div className={styles.gaugeLegend} aria-label="Légende des jauges">
           <span><i data-symbol="target" aria-hidden /> Objectif</span>
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
@@ -152,7 +157,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           </section>}
           <AllocationProposals facts={facts} draft={draft} pending={pending} onChoose={update} />
           <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash} pending={pending}
-            onUseBasis={basis => update(rebalanceAllocation(facts, { ...draft, basis }))} />
+            onUseBasis={basis => update(rebalanceAllocation(facts, { ...draft, basis }))} onSelect={showEnvelope} />
           {changes.length > 0 && <details className={styles.insightDetails} name="allocation-reading">
             <summary>Bilan du brouillon {original.remainder !== null && balance.remainder !== null &&
               original.remainder !== balance.remainder && <span>{eur(original.remainder)} → {eur(balance.remainder)}</span>}</summary>
@@ -179,13 +184,14 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <div className={styles.inline}>Plancher personnel <AmountButton name="Montant du plancher" cents={selectedRow.floor}
             key={selected} disabled={pending} onCommit={floor => editEnvelope(selected, { floor })} /></div>
           <small>Plancher effectif <b>{eur(envelopeFloor(facts, selected, selectedRow))}</b>
-            {facts.posts[selected].engaged > 0 && <> · {eur(facts.posts[selected].engaged)} déjà engagés</>}</small>
+            {selectedFact.engaged > 0 && <> · {eur(selectedFact.engaged)} déjà engagés</>}</small>
+          <small>{selectedFact.low !== undefined && selectedFact.high !== undefined
+            ? <>Fourchette estimée <b>{eur(selectedFact.low)} – {eur(selectedFact.high)}</b></>
+            : <>Estimation <b>{eur(selectedFact.estimate)}</b></>}</small>
           <label>Ordre de réduction<select value={selectedRow.priority} disabled={pending}
             onChange={event => editEnvelope(selected, { priority: event.currentTarget.value as AllocationEnvelope["priority"] })}>
             <option value="first">Réduire en premier</option><option value="normal">Ordre normal</option><option value="last">Préserver autant que possible</option>
           </select></label>
-          <LockButton label={allocationLabels[selected]} locked={selectedRow.locked} disabled={pending}
-            onToggle={() => editEnvelope(selected, { locked: !selectedRow.locked })} />
           <AllocationEnvelopeInsights month={month} selected={selected} facts={facts} draft={draft} insights={insights} />
         </div>}
         {tab === "projects" && <div className={styles.sideContent}>

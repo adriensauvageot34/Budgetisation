@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { allocationBalance, projectAllocation, type AllocationDraft, type AllocationFacts, type AllocationPost,
+import { allocationBalance, allocationPosts, projectAllocation, type AllocationDraft, type AllocationFacts, type AllocationPost,
   type AllocationProject, type SavedAllocation } from "@/domain/phase2/month-allocation";
 import { allocationDrift, allocationFlexibility, allocationHistoryFit, allocationMonthComparison, allocationProposals, allocationWeeklyPace,
   allocationWithoutProject, projectMonthCost, type AllocationCashReading, type AllocationInsights,
@@ -42,18 +42,23 @@ export function AllocationProposals({ facts, draft, pending, onChoose }: {
   </section>;
 }
 
-export function AllocationContextCards({ month, facts, draft, saved, cash, pending, onUseBasis }: {
+export function AllocationContextCards({ month, facts, draft, saved, cash, pending, onUseBasis, onSelect }: {
   month: string; facts: AllocationFacts; draft: AllocationDraft; saved: SavedAllocation | null; cash?: AllocationCashReading;
   pending: boolean; onUseBasis: (basis: AllocationDraft["basis"]) => void;
+  onSelect: (post: AllocationPost) => void;
 }) {
   const flex = allocationFlexibility(facts, draft);
   const adjustable = flex.filter(row => row.room > 0);
   const drift = allocationDrift(facts, saved?.reference, saved?.basis ?? draft.basis);
+  function envelopeLink(key: string, label: string) {
+    const post = allocationPosts.find(post => post === key);
+    return post ? <button className={styles.scenarioAction} type="button" onClick={() => onSelect(post)}>{label}</button> : label;
+  }
   return <>
     {drift.length > 0 && <details className={styles.insightDetails} name="allocation-reading" data-attention>
       <summary>Quelque chose a changé <span>{drift.length} {drift.length === 1 ? "écart" : "écarts"} depuis la validation</span></summary>
       <ul className={styles.insightRail} tabIndex={0} aria-label="Écarts depuis la validation">{drift.map(row => <li key={row.key}>
-        <span>{row.label}{row.detail && <small>{row.detail}</small>}</span><b>{row.delta === 0 ? "—" : signed(row.delta)}</b>
+        <span>{envelopeLink(row.key, row.label)}{row.detail && <small>{row.detail}</small>}</span><b>{row.delta === 0 ? "—" : signed(row.delta)}</b>
       </li>)}</ul>
     </details>}
     <section className={styles.scenarios} aria-label="Test avec des ressources plus basses">
@@ -76,7 +81,7 @@ export function AllocationContextCards({ month, facts, draft, saved, cash, pendi
     <details className={styles.insightDetails} name="allocation-reading">
       <summary>Ce qui peut encore bouger <span>{adjustable.length} {adjustable.length === 1 ? "montant ajustable" : "montants ajustables"}</span></summary>
       {adjustable.length > 0 && <ul className={styles.insightList}>{adjustable.slice(0, 3).map(row => <li key={row.key}>
-        <span>{row.label}<small>{row.engaged > 0 ? eur(row.engaged) + " engagés · " : ""}plancher {eur(row.floor)}</small></span>
+        <span>{envelopeLink(row.key, row.label)}<small>{row.engaged > 0 ? eur(row.engaged) + " engagés · " : ""}plancher {eur(row.floor)}</small></span>
         <b>{eur(row.room)} ajustables</b>
       </li>)}</ul>}
       {flex.length > 0 && <details className={styles.insightDetails}>
