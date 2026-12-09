@@ -130,6 +130,10 @@
 .quantity { display: flex; align-items: center; gap: 6px; color: var(--ink); }
 .quantity button { display: grid; place-items: center; padding: 4px 6px; border: 1px solid var(--edge); border-radius: 6px; background: #fffaff; color: var(--accent); cursor: pointer; }
 @container (min-width: 448px) { .card[data-selected] { grid-column: span 2; } }
+@container (min-width: 676px) {
+  .grid[data-focused] { --compact-row: 78px; grid-auto-rows: minmax(var(--compact-row), auto); }
+  .grid[data-focused] .card[data-selected] { grid-row: span var(--detail-rows, 4); }
+}
 
 .sidebar {
   position: sticky; inset-block-start: 65px; display: grid; grid-template-rows: minmax(0, 1fr) auto;

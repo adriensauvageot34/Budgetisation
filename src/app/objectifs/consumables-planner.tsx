@@ -71,13 +71,33 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
   useLayoutEffect(() => {
     if (!selected) return;
     const card = root.current?.querySelector<HTMLElement>("[data-product][data-selected]");
-    card?.scrollIntoView({ block: "nearest", behavior: "instant" });
-    if (jump) card?.querySelector<HTMLButtonElement>("[data-product-trigger]")?.focus({ preventScroll: true });
+    const grid = card?.parentElement;
+    if (!card || !grid) return;
+    function fitRows() {
+      if (!grid || !card) return;
+      const style = getComputedStyle(grid);
+      const row = parseFloat(style.getPropertyValue("--compact-row"));
+      if (!row) return;
+      const gap = parseFloat(style.rowGap) || 0;
+      const span = Math.ceil((card.getBoundingClientRect().height + gap) / (row + gap));
+      card.style.setProperty("--detail-rows", String(span));
+    }
+    fitRows();
+    const resize = new ResizeObserver(fitRows);
+    resize.observe(card);
+    card.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (jump) card.querySelector<HTMLButtonElement>("[data-product-trigger]")?.focus({ preventScroll: true });
+    return () => {
+      resize.disconnect();
+      card.style.removeProperty("--detail-rows");
+    };
   }, [selected, jump]);
 
   function closeDetails() {
-    root.current?.querySelector<HTMLButtonElement>("[data-product][data-selected] [data-product-trigger]")?.focus({ preventScroll: true });
+    const trigger = root.current?.querySelector<HTMLButtonElement>("[data-product][data-selected] [data-product-trigger]");
+    trigger?.focus({ preventScroll: true });
     onSelect();
+    requestAnimationFrame(() => { if (trigger?.isConnected) trigger.scrollIntoView({ block: "nearest" }); });
   }
 
   return <section ref={root} className={styles.catalog} aria-label="Liste des consommables"
@@ -149,7 +169,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
           return <article key={key} className={styles.card} data-product={key} data-stock={state} data-planned={planned || undefined}
             data-selected={active || undefined} aria-label={label}>
             <button type="button" className={styles.cardHead} aria-expanded={active} aria-controls={active ? detailId : undefined}
-              data-product-trigger="" onClick={() => { setStockMenu(undefined); onSelect(active ? undefined : key); }}>
+              data-product-trigger="" onClick={() => { setStockMenu(undefined); if (active) closeDetails(); else onSelect(key); }}>
               <Image className={styles.productArt} src={art} alt="" width={100} height={100} unoptimized draggable={false} />
               <span className={styles.title}>
                 <strong>{label}</strong>
@@ -191,7 +211,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
               <div className={styles.evidence}>
                 {referenceName && <span>{referenceName}</span>}
                 <span>Dernier achat · <b>{last ? dateLabel(last) : "Non renseigné"}</b></span>
-                {observation?.checkedOn && <span>Stock vérifié le {dateLabel(observation.checkedOn)}</span>}
+                {observation?.checkedOn && <span>{state === "unknown" ? "État noté le " : "Stock vérifié le "}{dateLabel(observation.checkedOn)}</span>}
                 {uncertain && <span>Référence à confirmer</span>}
                 {!inView && <span>Fiche affichée hors du filtre actuel</span>}
               </div>
