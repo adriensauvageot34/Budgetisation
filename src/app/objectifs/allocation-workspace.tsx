@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
-import { LockKeyhole, Plus, Undo2 } from "lucide-react";
+import { useId, useRef, useState, useTransition } from "react";
+import { AudioWaveform, LockKeyhole, Plus, Undo2 } from "lucide-react";
 import { ClayIcon } from "@/components/layout/clay-icon";
 import { adjustAllocationEnvelope, allocationBalance, allocationLabels, allocationPosts, changeEnvelope, changeProject,
   envelopeFloor, maximumProjects, projectAllocation, readAllocationAmount, rebalanceAllocation,
@@ -15,9 +15,13 @@ import { allocationChanges, type AllocationInsights } from "@/domain/phase2/mont
 import { applyMonthAllocation } from "./actions";
 import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectComparison, AllocationProposals } from "./allocation-insights";
 import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocation-gauges";
+import { MovementSummary, TransferPaths } from "./allocation-motion";
 import styles from "./allocation.module.css";
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
+type EnvelopeGesture = { post: AllocationPost; direction: 1 | -1; at: number; step: boolean };
+type DraftMovement = { from: AllocationDraft; gesture?: EnvelopeGesture; id: number };
+const repeatInterval = 700;
 
 export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights }: {
   month: string; facts: AllocationFacts; initial: AllocationDraft; saved: SavedAllocation | null; revision: string;
@@ -26,7 +30,11 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
   const [history, setHistory] = useState<AllocationDraft[]>([]);
-  const [movementFrom, setMovementFrom] = useState<AllocationDraft | null>(null);
+  const [movement, setMovement] = useState<DraftMovement>();
+  const [movementDetails, setMovementDetails] = useState(false);
+  const [waves, setWaves] = useState(true);
+  const grid = useRef<HTMLDivElement>(null);
+  const movementDetailId = useId();
   const [tab, setTab] = useState<"impact" | "settings" | "projects">("impact");
   const [selected, setSelected] = useState<AllocationPost>("groceries");
   const [projectId, setProjectId] = useState<string>(initial.projects[0]?.id ?? "");
@@ -42,17 +50,23 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const activeProject = draft.projects.find(row => row.id === projectId);
   const template = templates.find(row => row.month === templateMonth);
 
-  function update(next: AllocationDraft) {
+  function update(next: AllocationDraft, gesture?: EnvelopeGesture) {
     setAdjustmentNote("");
     if (JSON.stringify(next) === JSON.stringify(draft)) return;
     setHistory(items => [...items.slice(-29), draft]);
-    setMovementFrom(draft);
+    setMovement(previous => {
+      const last = previous?.gesture;
+      const repeats = gesture && last?.step && gesture.step && last.post === gesture.post &&
+        last.direction === gesture.direction && gesture.at - last.at <= repeatInterval;
+      return { from: repeats && previous ? previous.from : draft, gesture, id: (previous?.id ?? 0) + 1 };
+    });
     setMessage("");
     setDraft(next);
   }
-  function adjust(key: AllocationPost, value: number) {
+  function adjust(key: AllocationPost, value: number, step = false) {
     const change = adjustAllocationEnvelope(facts, draft, key, value);
-    update(change.draft);
+    const direction = change.draft.envelopes[key].cents > draft.envelopes[key].cents ? 1 : -1;
+    update(change.draft, { post: key, direction, at: performance.now(), step });
     if (change.missing > 0) setAdjustmentNote("Il reste " + eur(change.missing) + " à libérer pour atteindre le montant demandé.");
     setTab("impact");
   }
@@ -69,7 +83,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   function undo() {
     const prior = history.at(-1);
     if (!prior) return;
-    setMovementFrom(draft);
+    setMovement(previous => ({ from: draft, id: (previous?.id ?? 0) + 1 }));
     setDraft(prior);
     setHistory(items => items.slice(0, -1));
     setMessage("");
@@ -90,8 +104,12 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     });
   }
   const changes = allocationChanges(facts, initial, draft);
-  const latest = movementFrom ? allocationChanges(facts, movementFrom, draft) : [];
+  const latest = movement ? allocationChanges(facts, movement.from, draft) : [];
   const deltas = new Map(latest.map(change => [change.key, change.delta]));
+  const target = movement?.gesture?.post;
+  const recipient = target && (deltas.get(target) ?? 0) > 0 ? target : undefined;
+  const donors = recipient ? allocationPosts.filter(key => (deltas.get(key) ?? 0) < 0) : [];
+  const showsPath = recipient !== undefined && donors.length > 0;
   const selectedRow = draft.envelopes[selected];
   const selectedFact = facts.posts[selected];
   const budgetState = balance.free === null ? "unknown" : balance.free < 0 ? "gap" : balance.free === 0 ? "even" : "surplus";
@@ -99,7 +117,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const travel = facts.sources.find(source => source.kind === "savings" && /\bvoyage\b/iu.test(source.label)
     && source.covered <= facts.savings);
   const locked = allocationPosts.filter(key => draft.envelopes[key].locked).length;
-  return <div className={styles.studio} data-view={tab}>
+  return <div className={styles.studio} data-view={tab} data-waves={waves ? "on" : "off"}
+    data-has-movement={latest.length > 0 || undefined} data-has-transfer={showsPath || undefined}>
     <div className={styles.metrics}>
       <div className={styles.available} aria-live="polite" aria-atomic="true" data-budget-state={budgetState}>
         <span>Reste prévu en fin de mois</span>
@@ -117,7 +136,13 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     <div className={styles.columns}>
       <section className={styles.panel} aria-labelledby="allocation-envelopes">
         <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
-          {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}</div>
+          <div className={styles.envelopeToolbar}>
+            {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}
+            <button type="button" className={styles.waveToggle} aria-pressed={waves}
+              title={waves ? "Mettre les vagues en pause" : "Relancer les vagues"}
+              onClick={() => setWaves(active => !active)}><AudioWaveform size={14} aria-hidden /> Vagues</button>
+          </div>
+        </div>
         <div className={styles.protected}>
           <span><LockKeyhole size={13} aria-hidden /> Charges fixes <b>{eur(facts.fixed)}</b></span>
           <span><ClayIcon name="savings" size={18} />
@@ -128,11 +153,20 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           }}><LockKeyhole size={13} aria-hidden /> {reservedProjects.length === 1 ? reservedProjects[0]!.label : reservedProjects.length + " cagnottes protégées"}</button>}
           {facts.protectedOther > 0 && <span>Autres dépenses couvertes <b>{eur(facts.protectedOther)}</b></span>}
         </div>
-        <div className={styles.envelopes}>{allocationPosts.map(key =>
+        <MovementSummary changes={latest} post={target} expanded={tab === "impact" && movementDetails}
+          detailId={movementDetailId} onDetails={() => {
+            setMovementDetails(tab !== "impact" || !movementDetails); setTab("impact");
+          }} />
+        <div className={styles.gaugeField}>
+          <TransferPaths grid={grid} recipient={recipient} donors={donors} movementId={movement?.id ?? 0} />
+          <div className={styles.envelopes} ref={grid}>{allocationPosts.map(key =>
           <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={facts}
             delta={deltas.get(key) ?? 0} pending={pending} selected={tab === "settings" && selected === key}
-            onAdjust={value => adjust(key, value)} onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
-            onSelect={() => tab === "settings" && selected === key ? setTab("impact") : showEnvelope(key)} />)}</div>
+            receivesTransfer={showsPath && recipient === key} onAdjust={(value, step) => adjust(key, value, step)}
+            onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
+            onSelect={() => tab === "settings" && selected === key ? setTab("impact") : showEnvelope(key)} />)}
+          </div>
+        </div>
         <div className={styles.gaugeLegend} aria-label="Légende des jauges">
           <span><i data-symbol="target" aria-hidden /> Objectif</span>
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
@@ -152,7 +186,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           {facts.partial && <small className={styles.note}>Le calcul utilise les montants chiffrés. Une dépense ou une ressource à confirmer peut faire évoluer le reste.</small>}
           {balance.belowFloor.length > 0 && <p className={styles.warning}>Plancher à couvrir pour {balance.belowFloor.map(key => allocationLabels[key]).join(", ")}.</p>}
           {balance.badProjects.length > 0 && <p className={styles.warning}>Montant engagé à couvrir pour {balance.badProjects.map(row => row.label).join(", ")}.</p>}
-          {latest.length > 0 && <section className={styles.insight} aria-label="Dernier ajustement">
+          {latest.length > 0 && movementDetails && <section className={styles.insight} id={movementDetailId} aria-label="Détail du dernier ajustement">
             <h3>Dernier ajustement</h3><ChangeList changes={latest} />
           </section>}
           <AllocationProposals facts={facts} draft={draft} pending={pending} onChoose={update} />

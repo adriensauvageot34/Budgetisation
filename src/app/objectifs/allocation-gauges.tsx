@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp, LockKeyhole, LockKeyholeOpen, Pencil } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, LockKeyhole, LockKeyholeOpen, Pencil } from "lucide-react";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
 import { allocationDecimal, allocationLabels, envelopeAdjustmentStep, envelopeFloor, maximumAllocation, readAllocationAmount,
   type AllocationEnvelope, type AllocationFacts, type AllocationPost } from "@/domain/phase2/month-allocation";
@@ -78,9 +78,10 @@ export function LockButton({ locked, label, onToggle, disabled }: { locked: bool
   </button>;
 }
 
-export function EnvelopeGauge({ post, row, initial, facts, delta, selected, pending, onAdjust, onLock, onSelect }: {
+export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransfer, selected, pending, onAdjust, onLock, onSelect }: {
   post: AllocationPost; row: AllocationEnvelope; initial: AllocationEnvelope; facts: AllocationFacts; delta: number;
-  selected: boolean; pending: boolean; onAdjust: (cents: number) => void; onLock: () => void; onSelect: () => void;
+  receivesTransfer: boolean; selected: boolean; pending: boolean;
+  onAdjust: (cents: number, step?: boolean) => void; onLock: () => void; onSelect: () => void;
 }) {
   const fact = facts.posts[post], visual = visuals[post], name = allocationLabels[post];
   const floor = envelopeFloor(facts, post, row);
@@ -91,10 +92,10 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, selected, pend
   const disabled = row.locked || pending;
   function step(direction: 1 | -1) {
     if (disabled || (direction < 0 && row.cents <= floor)) return;
-    onAdjust(Math.max(floor, row.cents + direction * envelopeAdjustmentStep));
+    onAdjust(Math.max(floor, row.cents + direction * envelopeAdjustmentStep), true);
   }
   return <article className={styles.envelope} data-allocation-row={post} data-tone={visual.tone}
-    data-locked={row.locked || undefined} data-selected={selected || undefined}
+    data-locked={row.locked || undefined} data-selected={selected || undefined} data-receives-transfer={receivesTransfer || undefined}
     data-direction={delta > 0 ? "up" : delta < 0 ? "down" : undefined} data-under={row.cents < floor || undefined}>
     <div className={styles.envelopeHead}>
       <button type="button" className={styles.envelopeTitle} aria-label={"Régler " + name}
@@ -114,7 +115,7 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, selected, pend
     <div className={styles.gauge} aria-hidden>
       <div className={styles.track}>
         <div className={styles.filled} style={{ height: level(row.cents) }}>
-          <i className={styles.liquidSurface} key={row.cents} data-ripple={delta !== 0 || undefined} />
+          <i className={styles.liquidSurface} />
         </div>
       </div>
       {range && <i className={styles.reference} style={{ bottom: level(range[0]), top: "calc(100% - " + level(range[1]) + ")" }} />}
@@ -123,7 +124,9 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, selected, pend
     <div className={styles.envelopeControls}>
       <div className={styles.priceStack}>
         <AmountButton cents={row.cents} name={"Montant " + name} disabled={disabled} onCommit={onAdjust} keyboardStep={step} />
-        <span className={styles.envelopeDelta}>{delta === 0 ? "" : signed(delta)}</span>
+        <span className={styles.envelopeDelta}>{delta !== 0 && <>
+          {delta > 0 ? <ArrowUp size={12} aria-hidden /> : <ArrowDown size={12} aria-hidden />}{signed(delta)}
+        </>}</span>
       </div>
       <div className={styles.stepper}>
         <button type="button" aria-label={"Augmenter " + name + " de 5 €"} title="Augmenter de 5 €"
