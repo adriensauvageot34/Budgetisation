@@ -5,10 +5,18 @@ import { defaultMonthInputs, monthInputsSchema, type MonthInputs } from "./month
 import { validateWalletMonth } from "@/domain/phase2/benefit-wallets";
 import { savingsGoalRef } from "@/domain/phase2/savings-goals";
 import { projectSavingsReservations, readSavingsMonthEntries, readSavingsMonthActivity, type ForecastSavingsPayment } from "./savings-goals";
+import { allocationDecimal, type AllocationDraft } from "@/domain/phase2/month-allocation";
 
 export type LinkedSavingsPurchases = Awaited<ReturnType<typeof readSavingsMonthActivity>>["linkedPurchases"];
 
 export type StoredMonthInputs = Readonly<{ inputs: MonthInputs; updatedAt: string | null; updatedBy: string | null; linkedSavingsPurchases?: LinkedSavingsPurchases; savingsPayments?: readonly ForecastSavingsPayment[] }>;
+
+export function objectiveSavingsReservations(draft: AllocationDraft | undefined) {
+  return draft?.projects.flatMap(row => row.marginGoal && row.cents > 0 ? [{
+    id: row.id, kind: "SAVINGS" as const, label: row.label, amount: allocationDecimal(row.cents), dueDate: null,
+    adjustability: row.locked ? "PROTECTED" as const : "ADJUSTABLE" as const,
+  }] : []) ?? [];
+}
 
 export async function readMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string, savingsTrace?: { through?: string }): Promise<StoredMonthInputs> {
   const [{ data, error }, savings] = await Promise.all([
@@ -20,7 +28,8 @@ export async function readMonthInputs(client: SupabaseClient, householdId: strin
   ]);
   if (error) throw error;
   const inputs = monthInputsSchema.parse(data === null ? defaultMonthInputs() : data.payload);
-  return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries)] },
+  return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries),
+    ...objectiveSavingsReservations(inputs.decision?.allocation)] },
     linkedSavingsPurchases: savings.linkedPurchases, savingsPayments: savings.savingsPayments,
     updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
 }
@@ -31,10 +40,12 @@ export async function saveMonthInputs(client: SupabaseClient, householdId: strin
   validateWalletMonth(payload.benefitWallets!, targetMonth);
   if (payload.plannedEvents.length !== 0) throw new TypeError("LEGACY_PLANNED_EVENTS_CUTOVER_REQUIRED");
   const { plannedEvents: _legacyPlannedEvents, benefit: _legacyBenefit, ...settingsPayload } = payload;
+  const projectedIds = new Set(objectiveSavingsReservations(settingsPayload.decision?.allocation).map(row => row.id));
   const updatedAt = new Date(Math.max(Date.now(),expected?.updatedAt ? Date.parse(expected.updatedAt)+1 : 0)).toISOString();
   const row={
     household_id: householdId, target_month: `${targetMonth}-01`, payload: {
-      ...settingsPayload, declaredOutflows: settingsPayload.declaredOutflows.filter(item => !item.annualGoalRef?.startsWith(savingsGoalRef)),
+      ...settingsPayload, declaredOutflows: settingsPayload.declaredOutflows.filter(item => !item.annualGoalRef?.startsWith(savingsGoalRef)
+        && !projectedIds.has(item.id)),
     },
     updated_by: userId, updated_at: updatedAt,
   };

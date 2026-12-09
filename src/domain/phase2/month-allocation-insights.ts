@@ -1,6 +1,7 @@
 import { allocationBalance, allocationLabels, allocationPosts, allocationReference, envelopeFloor, projectAllocation, rebalanceAllocation,
   type AllocationDraft, type AllocationFacts, type AllocationPost, type AllocationProject, type AllocationReference } from "./month-allocation";
 import { isForecastDate, type ForecastCashPath } from "./forecast-trial";
+import { activityFloors } from "./month-activity-plan";
 
 export type AllocationInsights = {
   today: string;
@@ -31,9 +32,10 @@ export function allocationChanges(facts: AllocationFacts, from: AllocationDraft,
 }
 
 export function allocationFlexibility(facts: AllocationFacts, draft: AllocationDraft) {
+  const floors = activityFloors(facts, draft.activityPlan, draft.basis);
   const envelopes = allocationPosts.map(key => {
     const row = draft.envelopes[key];
-    const floor = envelopeFloor(facts, key, row);
+    const floor = envelopeFloor(floors, key, row);
     return { key, label: allocationLabels[key], room: row.locked ? 0 : Math.max(0, row.cents - floor),
       floor, engaged: facts.posts[key].engaged, locked: row.locked };
   });
@@ -49,9 +51,10 @@ export function allocationProposals(facts: AllocationFacts, draft: AllocationDra
   const balance = allocationBalance(facts, draft);
   if (balance.free === null || (balance.free >= 0 && !balance.belowFloor.length && !balance.badProjects.length)) return [];
   const envelopes = { ...draft.envelopes };
+  const floors = activityFloors(facts, draft.activityPlan, draft.basis);
   for (const key of balance.belowFloor) {
     const row = envelopes[key];
-    if (!row.locked) envelopes[key] = { ...row, cents: envelopeFloor(facts, key, row) };
+    if (!row.locked) envelopes[key] = { ...row, cents: envelopeFloor(floors, key, row) };
   }
   const projects = draft.projects.map(row => balance.badProjects.includes(row) && !row.locked
     ? { ...row, cents: projectAllocation(facts, row).engaged } : row);

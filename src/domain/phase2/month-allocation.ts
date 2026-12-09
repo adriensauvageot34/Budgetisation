@@ -1,4 +1,5 @@
 import { monthGoalPosts, type MonthGoalKey } from "./month-goal-tracking";
+import { activityFloors, emptyActivityFacts, parseActivityPlan, plannedBudget, type ActivityPlan, type ActivityPlanFacts } from "./month-activity-plan";
 
 export const allocationLabels = {
   groceries: monthGoalPosts.groceries,
@@ -18,11 +19,12 @@ export const maximumProjects = 12;
 
 export type AllocationEnvelope = { cents: number; floor: number; locked: boolean; priority: "first" | "normal" | "last" };
 export type AllocationProject = { id: string; label: string; kind: "outing" | "savings"; cents: number;
-  locked: boolean; links: string[] };
+  locked: boolean; links: string[]; marginGoal?: string };
 export type AllocationDraft = {
   minimum: number; basis: "central" | "prudent";
   envelopes: Record<AllocationPost, AllocationEnvelope>;
   projects: AllocationProject[];
+  activityPlan?: ActivityPlan;
 };
 export type AllocationCheckpoint = { date: string; targets: Partial<Record<MonthGoalKey, number>> };
 export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; targets: AllocationCheckpoint["targets"];
@@ -36,6 +38,7 @@ export type AllocationFacts = {
   posts: Record<AllocationPost, { estimate: number; engaged: number; floor: number; low?: number; high?: number }>;
   sources: AllocationSource[];
   trackedCards?: AllocationTrackedCard[];
+  activityPlan?: ActivityPlanFacts;
 };
 export type AllocationReference = Pick<AllocationFacts, "central" | "prudent" | "fixed" | "savings" | "protectedOther" | "sources" | "trackedCards">
   & { engaged: Record<AllocationPost, number> };
@@ -87,13 +90,20 @@ export function parseAllocationDraft(raw: unknown): AllocationDraft {
     if (row.kind !== "outing" && row.kind !== "savings" || typeof row.label !== "string" || !row.label.trim()
       || row.label.trim().length > 70 || !Array.isArray(row.links) || row.links.length > 12)
       throw new TypeError("ALLOCATION_PROJECT_INVALID");
+    if (row.marginGoal !== undefined && (row.kind !== "savings" || row.links.length > 0
+      || typeof row.marginGoal !== "string" || !/^[0-9a-f-]{36}$/iu.test(row.marginGoal)
+      || typeof row.id !== "string" || !/^[0-9a-f-]{36}$/iu.test(row.id))) throw new TypeError("ALLOCATION_PROJECT_INVALID");
     return { id: id(row.id), label: row.label.trim(), kind: row.kind, cents: cents(row.cents),
-      locked: lock(row.locked), links: row.links.map(id) } satisfies AllocationProject;
+      locked: lock(row.locked), links: row.links.map(id),
+      ...(typeof row.marginGoal === "string" && { marginGoal: row.marginGoal }) } satisfies AllocationProject;
   });
   const links = projects.flatMap(row => row.links);
-  if (new Set(projects.map(row => row.id)).size !== projects.length || new Set(links).size !== links.length)
+  const destinations = projects.flatMap(row => row.marginGoal ? [row.marginGoal] : []);
+  if (new Set(projects.map(row => row.id)).size !== projects.length || new Set(links).size !== links.length
+    || new Set(destinations).size !== destinations.length)
     throw new TypeError("ALLOCATION_DUPLICATE");
-  return { basis: input.basis, minimum: cents(input.minimum), envelopes: Object.fromEntries(rows) as AllocationDraft["envelopes"], projects };
+  return { basis: input.basis, minimum: cents(input.minimum), envelopes: Object.fromEntries(rows) as AllocationDraft["envelopes"], projects,
+    ...(input.activityPlan === undefined ? {} : { activityPlan: parseActivityPlan(input.activityPlan) }) };
 }
 
 export function parseSavedAllocation(raw: unknown): SavedAllocation {
@@ -148,12 +158,13 @@ export function projectAllocation(facts: AllocationFacts, project: AllocationPro
 }
 
 export function allocationBalance(facts: AllocationFacts, draft: AllocationDraft) {
+  const floors = activityFloors(facts, draft.activityPlan, draft.basis);
   const resources = facts[draft.basis];
   const allocated = allocationPosts.reduce((sum, key) => sum + draft.envelopes[key].cents, 0);
   const projectTotal = draft.projects.reduce((sum, project) => sum + projectAllocation(facts, project).additional, 0);
   const remainder = resources === null ? null : resources - facts.fixed - facts.savings - facts.protectedOther - allocated - projectTotal;
   return { resources, allocated, projectTotal, remainder, free: remainder === null ? null : remainder - draft.minimum,
-    belowFloor: allocationPosts.filter(key => draft.envelopes[key].cents < envelopeFloor(facts, key, draft.envelopes[key])),
+    belowFloor: allocationPosts.filter(key => draft.envelopes[key].cents < envelopeFloor(floors, key, draft.envelopes[key])),
     badProjects: draft.projects.filter(project => project.cents < projectAllocation(facts, project).engaged),
   };
 }
@@ -166,12 +177,14 @@ const order = { first: 0, normal: 1, last: 2 } as const;
 /** Adjust only the available part of unlocked envelopes, keeping all amounts in cents. */
 export function rebalanceAllocation(facts: AllocationFacts, draft: AllocationDraft, options: {
   edited?: AllocationPost | string; from?: AllocationPost; transfer?: number; strategy?: "protect-groceries" | "spread";
+  protect?: readonly AllocationPost[];
 } = {}): AllocationDraft {
   const envelopes = { ...draft.envelopes };
+  const floors = activityFloors(facts, draft.activityPlan, draft.basis);
   const room = (key: AllocationPost) => {
     const row = envelopes[key];
-    return row.locked || key === options.edited || (key === "groceries" && options.strategy === "protect-groceries")
-      ? 0 : Math.max(0, row.cents - envelopeFloor(facts, key, row));
+    return row.locked || key === options.edited || options.protect?.includes(key) || (key === "groceries" && options.strategy === "protect-groceries")
+      ? 0 : Math.max(0, row.cents - envelopeFloor(floors, key, row));
   };
   function reduce(key: AllocationPost, wanted: number) {
     const row = envelopes[key];
@@ -218,7 +231,7 @@ export function changeEnvelope(facts: AllocationFacts, draft: AllocationDraft, k
   const row = draft.envelopes[key];
   if (row.locked) return draft;
   const next = { ...draft, envelopes: { ...draft.envelopes,
-    [key]: { ...row, cents: Math.max(amount, envelopeFloor(facts, key, row)) } } };
+    [key]: { ...row, cents: Math.max(amount, envelopeFloor(activityFloors(facts, draft.activityPlan, draft.basis), key, row)) } } };
   return next.envelopes[key].cents > row.cents ? rebalanceAllocation(facts, next, { edited: key }) : next;
 }
 
@@ -233,7 +246,7 @@ export function adjustAllocationEnvelope(facts: AllocationFacts, draft: Allocati
   const before = allocationBalance(facts, draft).free;
   const after = allocationBalance(facts, next).free;
   if (requested <= row.cents || before === null || after === null) return { draft: next, missing: 0 };
-  const floor = envelopeFloor(facts, key, row);
+  const floor = envelopeFloor(activityFloors(facts, draft.activityPlan, draft.basis), key, row);
   const missing = Math.max(0, Math.min(requested - Math.max(row.cents, floor), Math.min(0, before) - after));
   return missing ? { draft: changeEnvelope(facts, draft, key, requested - missing), missing } : { draft: next, missing: 0 };
 }
@@ -246,6 +259,31 @@ export function changeProject(facts: AllocationFacts, draft: AllocationDraft, pr
   const increase = projectAllocation(facts, next).additional - (previous ? projectAllocation(facts, previous).additional : 0);
   return increase > 0 ? rebalanceAllocation(facts, { ...draft, projects }, { edited: project.id, from, transfer: increase })
     : { ...draft, projects };
+}
+
+export function changeActivityPlan(facts: AllocationFacts, draft: AllocationDraft, plan: ActivityPlan, basis = draft.basis,
+  useOnlyFree = false) {
+  const inputs = facts.activityPlan ?? emptyActivityFacts();
+  const previous = plannedBudget(draft.activityPlan, inputs, draft.basis).byPost;
+  const next = plannedBudget(plan, inputs, basis).byPost;
+  const floors = activityFloors(facts, plan, basis);
+  const envelopes = { ...draft.envelopes };
+  const raised: AllocationPost[] = [];
+  for (const key of allocationPosts) {
+    const row = draft.envelopes[key];
+    const delta = (next[key]?.additional ?? 0) - (previous[key]?.additional ?? 0);
+    if (!delta && (previous[key]?.cost ?? 0) === (next[key]?.cost ?? 0)) continue;
+    const amount = Math.max(envelopeFloor(floors, key, row), row.cents + delta);
+    if (row.locked && amount !== row.cents) return { draft, locked: key, missing: 0 };
+    if (amount > row.cents) raised.push(key);
+    envelopes[key] = { ...row, cents: amount };
+  }
+  const candidate = { ...draft, activityPlan: plan, basis, envelopes };
+  const adjusted = raised.length && !useOnlyFree ? rebalanceAllocation(facts, candidate, { protect: raised }) : candidate;
+  const before = allocationBalance(facts, { ...draft, basis }).free;
+  const after = allocationBalance(facts, adjusted).free;
+  const missing = before !== null && after !== null ? Math.max(0, Math.min(0, before) - after) : 0;
+  return missing ? { draft, missing } : { draft: adjusted, missing };
 }
 
 export function allocationTargets(facts: AllocationFacts, draft: AllocationDraft): Partial<Record<MonthGoalKey, number>> {

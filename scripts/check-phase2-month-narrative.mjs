@@ -380,7 +380,7 @@ assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-
 const openGroceryGoal = renderStory({ scenario: sampleScenario, settings: monthlyGoals, initialFocus: { row: "groceries" } });
 assert.doesNotMatch(openGroceryGoal, /data-month-goal-editor|Montant cible/u);
 assert.match(openGroceryGoal, /data-budget-step="groceries"[^>]+data-row-open="true".*data-month-goal="groceries"/u);
-const { adjustAllocationEnvelope, allocationBalance, allocationPosts, allocationReference, allocationTargets, changeEnvelope, changeProject,
+const { adjustAllocationEnvelope, allocationBalance, allocationPosts, allocationReference, allocationTargets, changeActivityPlan, changeEnvelope, changeProject,
   readAllocationAmount, rebalanceAllocation, seedAllocation, parseAllocationDraft, parseSavedAllocation } =
   require("../src/domain/phase2/month-allocation.ts");
 const allocationFacts = { central: 200000, prudent: 194000, fixed: 50000, savings: 100000, protectedOther: 15000, partial: false,
@@ -422,6 +422,53 @@ assert.throws(() => parseAllocationDraft({ ...cautious, projects: [newProject, {
 const opening = { date: "2026-10-01", targets: allocationTargets(allocationFacts, projectDraft) };
 const savedAllocation = parseSavedAllocation({ ...cautious, opening, targets: allocationTargets(allocationFacts, cautious), updatedOn: "2026-10-02" });
 assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
+const { activityCost, activityFloors, emptyActivityFacts, emptyActivityPlan, parseActivityPlan, plannedBudget } =
+  require("../src/domain/phase2/month-activity-plan.ts");
+const habitFacts = emptyActivityFacts();
+habitFacts.prices = { fontes: 1500, loop: 2200, manon: 1000, detergent: 900 };
+habitFacts.meals.manon = { used: 1, included: 1300, wallet: 600 };
+const habitPlan = emptyActivityPlan();
+habitPlan.activities = { fontes: { count: 2, included: 1500 }, manon: { count: 3 }, delivery: { count: 2 } };
+habitPlan.products = { detergent: { state: "buy", included: 400 } };
+assert.equal(activityCost("fontes", habitPlan, habitFacts, "central").additional, 1500);
+assert.equal(activityCost("manon", habitPlan, habitFacts, "central").delta, 700);
+assert.equal(activityCost("manon", habitPlan, habitFacts, "central").bankPart, 800);
+assert.equal(activityCost("delivery", habitPlan, habitFacts, "prudent").cost, 9000);
+assert.equal(plannedBudget(habitPlan, habitFacts, "central").byPost.groceries.additional, 500);
+assert.throws(() => parseActivityPlan({ ...habitPlan, workShared: true,
+  activities: { ...habitPlan.activities, adrien: { count: 1 } } }), /ALLOCATION_ACTIVITIES_INVALID/u);
+const scenarioHabitFacts = { ...allocationFacts, central: 218000, activityPlan: habitFacts };
+const scenarioHabitDraft = changeActivityPlan(scenarioHabitFacts, allocation, habitPlan).draft;
+assert.equal(scenarioHabitDraft.envelopes.vehicle.cents, 3000, "Entire trip count remains protected in the selected budget");
+assert.equal(scenarioHabitDraft.envelopes["work-manon"].cents, 2000, "A reserved meal cannot be arbitraged away");
+const alreadyPlannedFacts = { ...scenarioHabitFacts, posts: { ...scenarioHabitFacts.posts,
+  vehicle: { estimate: 2000, engaged: 1500, floor: 0 } } };
+assert.equal(activityFloors(alreadyPlannedFacts, { ...habitPlan, activities: { fontes: { count: 1, included: 1500 } } }, "central").posts.vehicle.floor, 1500);
+const lockedVehicle = { ...scenarioHabitDraft, envelopes: { ...scenarioHabitDraft.envelopes,
+  vehicle: { ...scenarioHabitDraft.envelopes.vehicle, locked: true } } };
+assert.equal(changeActivityPlan(scenarioHabitFacts, lockedVehicle, { ...habitPlan,
+  activities: { ...habitPlan.activities, fontes: { count: 3 } } }).locked, "vehicle");
+const dateNight = { ...emptyActivityPlan(), activities: { dieze: { count: 1 } },
+  dieze: { people: 2, supplies: 2500, drinks: 1200, uber: true, ride: 1700 } };
+assert.equal(activityCost("dieze", dateNight, habitFacts, "prudent").cost, 10600);
+assert.equal(plannedBudget(dateNight, habitFacts, "prudent").byPost.vehicle.additional, 1700);
+assert.equal(plannedBudget(dateNight, habitFacts, "prudent").byPost.activities.additional, 8900);
+const { objectiveSavingsReservations } = require("../src/server/phase2/month-inputs.ts");
+const marginGoal = randomUUID();
+const saving = { id: randomUUID(), label: "Voyage", kind: "savings", cents: 10000, locked: true, links: [], marginGoal };
+const objectiveDraft = parseAllocationDraft({ ...scenarioHabitDraft, projects: [saving] });
+assert.deepEqual(objectiveDraft.projects, [saving]);
+const newReservations = objectiveSavingsReservations(objectiveDraft);
+assert.equal(newReservations[0].amount, "100.00");
+assert.equal(allocationBalance(scenarioHabitFacts, objectiveDraft).free,
+  allocationBalance(scenarioHabitFacts, scenarioHabitDraft).free - 10000);
+const forecastWithoutReservation = deriveMonthScenario(live, inputs, null, "2026-10-01").economicPlan;
+const forecastWithReservation = deriveMonthScenario(live, { ...inputs,
+  declaredOutflows: [...(inputs.declaredOutflows ?? []), ...newReservations] }, null, "2026-10-01").economicPlan;
+assert.equal(Number(forecastWithReservation.savingsAllocations.total) - Number(forecastWithoutReservation.savingsAllocations.total), 100);
+assert.equal(forecastWithReservation.savingsAllocations.items.filter(row => row.id === saving.id).length, 1);
+const simulation = { resources: 20000, destinations: { clothes: 6000, friends: 4000, reserve: 0, saving: 10000 }, goalId: marginGoal };
+assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, conditionalIncome: simulation }).conditionalIncome, simulation);
 const { allocationCashReading, allocationDrift, allocationFlexibility, allocationMonthComparison, allocationProposals,
   allocationWeeklyPace, allocationWithoutProject, projectMonthCost } = require("../src/domain/phase2/month-allocation-insights.ts");
 const pressure = { ...projectDraft, basis: "prudent", minimum: 2500 };
@@ -468,7 +515,8 @@ assert.equal((allocationHtml.match(/<meter /gu) ?? []).length, allocationPosts.l
 assert.doesNotMatch(allocationHtml, /type="range"/u);
 for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs",
   "Augmenter Courses alimentaires de 5 €", "Baisser Courses alimentaires de 5 €", "Reste prévu en fin de mois",
-  "Ce que tu peux réduire", "Si les revenus baissent", "Projets et cagnottes", "Fourchette estimée"])
+  "Ce que tu peux réduire", "Si les revenus baissent", "Projets et cagnottes", "Fourchette estimée",
+  "Activités et habitudes", "Marge à répartir", "Consommables", "Uber Eats à deux"])
   assert(allocationHtml.includes(label));
 assert.match(allocationHtml, /data-adaptive-region=""[^>]+data-objective-module="resources"/u);
 assert.doesNotMatch(allocationHtml, /<details|aria-label="Détail des objectifs"/u);

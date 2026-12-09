@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition } from "react";
 import { AudioWaveform, LockKeyhole, Plus, Undo2 } from "lucide-react";
 import { ClayIcon } from "@/components/layout/clay-icon";
-import { adjustAllocationEnvelope, allocationBalance, allocationLabels, allocationPosts, changeEnvelope, changeProject,
+import { adjustAllocationEnvelope, allocationBalance, allocationLabels, allocationPosts, changeActivityPlan, changeEnvelope, changeProject,
   envelopeFloor, maximumProjects, projectAllocation, readAllocationAmount, rebalanceAllocation,
   type AllocationDraft, type AllocationEnvelope, type AllocationFacts, type AllocationPost,
   type AllocationProject, type SavedAllocation } from "@/domain/phase2/month-allocation";
+import { activityFloors, activityRows, emptyActivityFacts, emptyActivityPlan, extraIncomeTotal, plannedBudget,
+  type ActivityKey, type ActivityPlan } from "@/domain/phase2/month-activity-plan";
 import { readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
 import { allocationChanges, type AllocationInsights } from "@/domain/phase2/month-allocation-insights";
@@ -17,17 +19,21 @@ import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectCo
 import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocation-gauges";
 import { MovementSummary, TransferPaths } from "./allocation-motion";
 import { BriefSection, useAllocationBrief, type BriefFocus } from "./allocation-brief";
+import { ActivityPlanner, ConsumablesPlanner, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
 import styles from "./allocation.module.css";
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
 type EnvelopeGesture = { post: AllocationPost; direction: 1 | -1; at: number; step: boolean };
 type DraftMovement = { from: AllocationDraft; gesture?: EnvelopeGesture; id: number };
 const repeatInterval = 700;
-const briefOrder: readonly (BriefFocus | null)[] = [null, "offers", "resources", "room", "cash", "envelope", "projects", "draft", "drift", "template"];
+const briefOrder: readonly (BriefFocus | null)[] = [null, "activities", "margin", "consumables", "offers", "resources", "room",
+  "cash", "envelope", "projects", "draft", "drift", "template"];
+const noActivityPlan = emptyActivityPlan();
+const noActivityFacts = emptyActivityFacts();
 
-export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights }: {
+export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights, consumables = false }: {
   month: string; facts: AllocationFacts; initial: AllocationDraft; saved: SavedAllocation | null; revision: string;
-  templates: readonly AllocationTemplate[]; insights?: AllocationInsights;
+  templates: readonly AllocationTemplate[]; insights?: AllocationInsights; consumables?: boolean;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
@@ -48,10 +54,23 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const [reload, setReload] = useState(false);
   const [pending, start] = useTransition();
   const balance = allocationBalance(facts, draft);
+  const plan = draft.activityPlan ?? noActivityPlan;
+  const planFacts = facts.activityPlan ?? noActivityFacts;
+  const planned = plannedBudget(plan, planFacts, draft.basis);
+  const floors = activityFloors(facts, plan, draft.basis);
+  const plannedCount = Object.values(plan.activities).reduce((sum, item) => sum + (item?.count ?? 0), 0);
+  const restocks = Object.values(plan.products).filter(item => item?.state === "buy").length;
+  const conditionalInvalid = plan.extra && (extraIncomeTotal(plan.extra) > plan.extra.resources
+    || plan.extra.destinations.saving > 0 && !plan.extra.goalId);
   const original = allocationBalance(facts, initial);
   const different = JSON.stringify(draft) !== JSON.stringify(initial);
-  const valid = balance.free !== null && balance.free >= 0 && !balance.belowFloor.length && !balance.badProjects.length;
-  const activeProject = draft.projects.find(row => row.id === projectId);
+  const withoutSimulation = (value: AllocationDraft) => ({ minimum: value.minimum, basis: value.basis, projects: value.projects,
+    envelopes: value.envelopes, activityPlan: { ...noActivityPlan, ...value.activityPlan, extra: undefined } });
+  const simulationOnly = different && JSON.stringify(withoutSimulation(draft)) === JSON.stringify(withoutSimulation(initial));
+  const valid = balance.free !== null && balance.free >= 0 && !balance.belowFloor.length && !balance.badProjects.length
+    && !planned.unpriced.length && !conditionalInvalid;
+  const projects = draft.projects.filter(row => !row.marginGoal);
+  const activeProject = projects.find(row => row.id === projectId);
   const template = templates.find(row => row.month === templateMonth);
 
   function update(next: AllocationDraft, gesture?: EnvelopeGesture) {
@@ -73,6 +92,51 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     update(change.draft, { post: key, direction, at: performance.now(), step });
     if (change.missing > 0) setAdjustmentNote("Il reste " + eur(change.missing) + " à libérer pour atteindre le montant demandé.");
   }
+  function editPlan(next: ActivityPlan, basis = draft.basis, onlyFree = false) {
+    const change = changeActivityPlan(facts, draft, next, basis, onlyFree);
+    if (change.locked) { setAdjustmentNote(allocationLabels[change.locked] + " est verrouillée."); return; }
+    if (change.missing) { setAdjustmentNote("Il manque " + eur(change.missing) + " pour cet ajustement."); return; }
+    const target = allocationPosts.find(key => change.draft.envelopes[key].cents > draft.envelopes[key].cents);
+    update(basis !== draft.basis ? rebalanceAllocation(facts, change.draft) : change.draft,
+      target ? { post: target, direction: 1, at: performance.now(), step: false } : undefined);
+  }
+  function reserve(amount: number) {
+    if (amount > draft.minimum && (balance.free === null || amount - draft.minimum > balance.free)) {
+      setAdjustmentNote("La marge actuelle ne couvre pas ce supplément de réserve.");
+      return;
+    }
+    update({ ...draft, minimum: amount });
+  }
+  function savingsDraft(base: AllocationDraft, goalId: string, value: number, lock?: boolean): AllocationDraft | null {
+    const destination = planFacts.savings.find(item => item.id === goalId);
+    const previous = base.projects.find(project => project.marginGoal === goalId);
+    if (!destination || !previous && base.projects.length >= maximumProjects || previous?.locked && previous.cents !== value) return null;
+    const next = { id: previous?.id ?? crypto.randomUUID(), kind: "savings" as const, label: destination.label,
+      cents: value, locked: lock ?? previous?.locked ?? true, links: [], marginGoal: goalId };
+    const projects = base.projects.filter(row => row !== previous);
+    if (value) projects.splice(previous ? base.projects.indexOf(previous) : projects.length, 0, next);
+    return { ...base, projects };
+  }
+  function reserveSavings(goalId: string, value: number, lock?: boolean) {
+    const next = savingsDraft(draft, goalId, value, lock);
+    if (!next) { setAdjustmentNote("Vérifie la cagnotte choisie et son cadenas."); return; }
+    const free = allocationBalance(facts, next).free;
+    if (free === null || free < Math.min(0, balance.free ?? 0)) { setAdjustmentNote("La marge actuelle ne couvre pas cette réservation."); return; }
+    update(next);
+  }
+  function realizeExtra() {
+    const extra = plan.extra;
+    if (!extra || balance.free === null || extraIncomeTotal(extra) > Math.min(balance.free, extra.resources)) return;
+    const { clothes, friends, reserve, saving } = extra.destinations;
+    const change = changeActivityPlan(facts, draft, { ...plan, extra: undefined,
+      margin: { clothes: plan.margin.clothes + clothes, friends: plan.margin.friends + friends } }, draft.basis, true);
+    if (change.locked || change.missing) { setAdjustmentNote("Vérifie les cadenas et la marge encore disponible."); return; }
+    const candidate = { ...change.draft, minimum: draft.minimum + reserve };
+    const currentSaving = draft.projects.find(row => row.marginGoal === extra.goalId)?.cents ?? 0;
+    const result = saving && extra.goalId ? savingsDraft(candidate, extra.goalId, currentSaving + saving) : candidate;
+    if (!result || (allocationBalance(facts, result).free ?? -1) < 0) { setAdjustmentNote("La répartition dépasse la marge ou la cagnotte est verrouillée."); return; }
+    update(result);
+  }
   function showEnvelope(key: AllocationPost) {
     setSelected(key);
     setFocus("envelope");
@@ -82,7 +146,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   }
   function editEnvelope(key: AllocationPost, fields: Partial<AllocationEnvelope>) {
     const row = { ...draft.envelopes[key], ...fields };
-    const floor = envelopeFloor(facts, key, row);
+    const floor = envelopeFloor(floors, key, row);
     const next = { ...draft, envelopes: { ...draft.envelopes, [key]: row } };
     update(row.locked || row.cents >= floor ? next : changeEnvelope(facts, next, key, floor));
   }
@@ -99,10 +163,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     setAdjustmentNote("");
   }
   function apply() {
-    if (!valid || (!different && saved) || pending || reload) return;
+    if ((!valid && (!simulationOnly || conditionalInvalid)) || (!different && saved) || pending || reload) return;
     start(async () => {
       try {
-        const response = await applyMonthAllocation(month, revision, draft);
+        const response = await applyMonthAllocation(month, revision, draft, simulationOnly);
         setMessage(response.message);
         if (response.ok) router.refresh();
         else setReload(!!response.reload);
@@ -121,7 +185,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const donors = recipient ? allocationPosts.filter(key => (deltas.get(key) ?? 0) < 0) : [];
   const showsPath = recipient !== undefined && donors.length > 0;
   const selectedRow = draft.envelopes[selected];
-  const selectedFact = facts.posts[selected];
+  const selectedFact = floors.posts[selected];
   const budgetState = balance.free === null ? "unknown" : balance.free < 0 ? "gap" : balance.free === 0 ? "even" : "surplus";
   const reservedProjects = draft.projects.filter(project => project.kind === "savings" && project.locked);
   const travel = facts.sources.find(source => source.kind === "savings" && /\bvoyage\b/iu.test(source.label)
@@ -144,7 +208,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     </div>
 
     <div className={styles.columns}>
-      <section className={styles.panel} aria-labelledby="allocation-envelopes">
+      {consumables ? <section className={styles.panel} aria-label="Liste des consommables">
+        <ConsumablesPlanner plan={plan} facts={planFacts} pending={pending} month={month}
+          onChange={next => editPlan(next)} />
+      </section> : <section className={styles.panel} aria-labelledby="allocation-envelopes">
         <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
           <div className={styles.envelopeToolbar}>
             {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}
@@ -159,7 +226,9 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
             <Link href="/cagnottes">{travel?.covered === facts.savings ? "Épargne Voyage" : "Épargne réservée"}</Link>
             <b>{eur(facts.savings)}</b>{travel && travel.covered < facts.savings && <> · dont Voyage {eur(travel.covered)}</>}</span>
           {reservedProjects.length > 0 && <button className={styles.protectedProjects} type="button" onClick={() => {
-            setProjectId(reservedProjects[0]!.id); setFocus("projects");
+            const first = reservedProjects[0]!;
+            if (first.marginGoal) setFocus("margin");
+            else { setProjectId(first.id); setFocus("projects"); }
           }}><LockKeyhole size={13} aria-hidden /> {reservedProjects.length === 1 ? reservedProjects[0]!.label : reservedProjects.length + " cagnottes protégées"}</button>}
           {facts.protectedOther > 0 && <span>Autres dépenses couvertes <b>{eur(facts.protectedOther)}</b></span>}
         </div>
@@ -168,7 +237,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
         <div className={styles.gaugeField}>
           <TransferPaths grid={grid} recipient={recipient} donors={donors} movementId={movement?.id ?? 0} />
           <div className={styles.envelopes} ref={grid}>{allocationPosts.map(key =>
-          <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={facts}
+          <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={floors}
             delta={deltas.get(key) ?? 0} pending={pending} selected={focus === "envelope" && selected === key}
             receivesTransfer={showsPath && recipient === key} onAdjust={(value, step) => adjust(key, value, step)}
             onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
@@ -180,14 +249,29 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
           <span><i data-symbol="floor" aria-hidden /> Plancher</span><span className={styles.stepLegend}>Flèches par pas de 5 €</span>
         </div>
-      </section>
+      </section>}
 
       <aside className={styles.workspaceAside} aria-label="Piloter le mois">
         <div className={styles.briefColumn} ref={briefColumn} data-brief-focused={focus ?? undefined}>
+          <BriefSection id="activities" title="Activités et habitudes" summary={plannedCount ? plannedCount + " prévues" : "Trajets, repas et sorties"}
+            focus={focus} onFocus={toggleFocus} priority={99}>
+            <ActivityPlanner plan={plan} facts={planFacts} basis={draft.basis}
+              pending={pending} onChange={next => editPlan(next)} active={focus === "activities"} />
+          </BriefSection>
+          <BriefSection id="margin" title="Marge à répartir"
+            summary={balance.free === null ? "À confirmer" : balance.free < 0 ? eur(-balance.free) + " à libérer"
+              : <b>{eur(balance.free)} libres</b>}
+            focus={focus} onFocus={toggleFocus} priority={97}>
+            <MarginPlanner plan={plan} facts={planFacts} draft={draft} pending={pending} free={balance.free}
+              onChange={next => editPlan(next, draft.basis, true)} onReserve={reserve} onSaving={reserveSavings} onRealize={realizeExtra}
+              active={focus === "margin"} />
+          </BriefSection>
+          {!consumables && <BriefSection id="consumables" title="Consommables" summary={restocks ? restocks + " à racheter" : "Liste des réachats"}
+            focus={focus} onFocus={toggleFocus}><ConsumablesSummary plan={plan} month={month} /></BriefSection>}
           <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash}
             pending={pending} focus={focus} onFocus={toggleFocus} onChoose={update}
-            onUseBasis={basis => update(rebalanceAllocation(facts, { ...draft, basis }))} onSelect={showEnvelope} />
-          <BriefSection id="envelope" title={allocationLabels[selected]} summary={<span>Plancher <b>{eur(envelopeFloor(facts, selected, selectedRow))}</b></span>}
+            onUseBasis={basis => draft.activityPlan ? editPlan(plan, basis) : update(rebalanceAllocation(facts, { ...draft, basis }))} onSelect={showEnvelope} />
+          <BriefSection id="envelope" title={allocationLabels[selected]} summary={<span>Plancher <b>{eur(envelopeFloor(floors, selected, selectedRow))}</b></span>}
             focus={focus} onFocus={toggleFocus}>
             {focus === "envelope" && <div className={styles.sideContent}>
               <div className={styles.settingGrid}>
@@ -210,13 +294,13 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
             </div>}
           </BriefSection>
           <BriefSection id="projects" title="Projets et cagnottes"
-            summary={draft.projects.length > 0 ? <>{draft.projects.length} {draft.projects.length === 1 ? "projet" : "projets"} · <b>{eur(balance.projectTotal)}</b> à financer</>
+            summary={projects.length > 0 ? <>{projects.length} {projects.length === 1 ? "projet" : "projets"} · <b>{eur(projects.reduce((sum, project) => sum + projectAllocation(facts, project).additional, 0))}</b> à financer</>
               : "Ajouter un projet"} focus={focus} onFocus={toggleFocus}>
             <div className={styles.sideContent} hidden={focus !== "projects"}>
-              {draft.projects.length > 0 && <div className={styles.projectSelect}>
+              {projects.length > 0 && <div className={styles.projectSelect}>
                 <select aria-label="Projet à afficher" value={activeProject?.id ?? ""} onChange={event => setProjectId(event.currentTarget.value)}>
                   <option value="">Nouveau projet</option>
-                  {draft.projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
+                  {projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
                 </select>
               </div>}
               <ProjectEditor key={activeProject?.id ?? "new"} month={month} today={insights?.today ?? month + "-01"}
@@ -224,8 +308,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
                 onCommit={(project, from) => { update(changeProject(facts, draft, project, from)); setProjectId(project.id); setFocus("draft"); }}
                 onRemove={id => { update({ ...draft, projects: draft.projects.filter(row => row.id !== id) }); setProjectId(""); }} />
             </div>
-            {focus !== "projects" && draft.projects.length > 0 && <div className={styles.projectRail} data-brief-level="2">
-              {draft.projects.map(project => <button key={project.id} className={styles.briefLink} type="button" onClick={() => {
+            {focus !== "projects" && projects.length > 0 && <div className={styles.projectRail} data-brief-level="2">
+              {projects.map(project => <button key={project.id} className={styles.briefLink} type="button" onClick={() => {
                 setProjectId(project.id); setFocus("projects");
               }}>{project.locked && <LockKeyhole size={12} aria-hidden />}{project.label}</button>)}
             </div>}
@@ -248,7 +332,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
               const next = { ...draft, minimum: template.minimum, envelopes: Object.fromEntries(allocationPosts.map(key => {
                 const old = template.envelopes[key];
                 return [key, draft.envelopes[key].locked ? draft.envelopes[key]
-                  : { ...old, cents: Math.max(old.cents, envelopeFloor(facts, key, old)) }];
+                  : { ...old, cents: Math.max(old.cents, envelopeFloor(floors, key, old)) }];
               })) as AllocationDraft["envelopes"] };
               update(next);
             }}>Reprendre les réglages</button>
@@ -259,13 +343,17 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           {adjustmentNote && <small role="status" className={styles.warning}>{adjustmentNote}</small>}
           {balance.belowFloor.length > 0 && <small className={styles.warning}>Plancher à couvrir · {balance.belowFloor.map(key => allocationLabels[key]).join(", ")}</small>}
           {balance.badProjects.length > 0 && <small className={styles.warning}>Montant engagé à couvrir · {balance.badProjects.map(row => row.label).join(", ")}</small>}
+          {planned.unpriced.length > 0 && <small className={styles.warning}>Prix à compléter · {planned.unpriced.join(", ")}</small>}
+          {conditionalInvalid && <small className={styles.warning}>Vérifie le montant et la cagnotte de la rentrée éventuelle.</small>}
           {facts.partial && <small className={styles.note}>Montants à confirmer dans les prévisions.</small>}
           {message && <small role="status">{message}</small>}
           <button type="button" className={styles.secondary} disabled={!history.length || pending} onClick={undo}><Undo2 size={15} aria-hidden /> Annuler</button>
           {reload
             ? <button type="button" className={styles.primary} onClick={() => { setReload(false); router.refresh(); }}>Recharger</button>
-            : <button type="button" className={styles.primary} disabled={!valid || (!different && !!saved) || pending}
-              onClick={apply}>{pending ? "Enregistrement…" : saved ? "Appliquer les modifications" : "Appliquer les objectifs"}</button>}
+            : <button type="button" className={styles.primary}
+              disabled={(!valid && (!simulationOnly || !!conditionalInvalid)) || (!different && !!saved) || pending}
+              onClick={apply}>{pending ? "Enregistrement…" : simulationOnly ? "Enregistrer la simulation"
+                : consumables ? "Appliquer au budget" : saved ? "Appliquer les modifications" : "Appliquer les objectifs"}</button>}
         </div>
       </aside>
     </div>
@@ -357,13 +445,17 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
   </form>;
 }
 
-export function ClosedAllocation({ settings }: { settings: MonthDecisionSettings }) {
+export function ClosedAllocation({ settings, workMeals }: {
+  settings: MonthDecisionSettings; workMeals?: { adrien: number; manon: number; partial: boolean };
+}) {
   const targets = Object.entries(readCategoryTargets(settings)).flatMap(([key, value]) => {
     if (!Object.hasOwn(monthGoalPosts, key)) return [];
     const parsed = readAllocationAmount(value);
     return parsed === null ? [] : [[key as keyof typeof monthGoalPosts, parsed] as const];
   });
   const opening = settings.allocation?.opening.targets;
+  const plan = settings.allocation?.activityPlan;
+  const activities = Object.entries(plan?.activities ?? {}).filter(([, row]) => row.count > 0);
   return <section className={styles.closed} aria-label="Objectifs enregistrés">
     {targets.length ? <table>
       <thead><tr><th>Enveloppe</th>{opening && <th>Objectif de départ</th>}<th>Dernier objectif</th></tr></thead>
@@ -372,5 +464,14 @@ export function ClosedAllocation({ settings }: { settings: MonthDecisionSettings
     </table> : <p>Aucun objectif enregistré pour ce mois.</p>}
     {settings.allocation?.projects.length ? <ul className={styles.changes}>{settings.allocation.projects.map(project =>
       <li key={project.id}><span>{project.label}</span><b>{eur(project.cents)}</b></li>)}</ul> : null}
+    {activities.length > 0 && <section>
+      <h2>Activités et habitudes prévues</h2>
+      <ul className={styles.changes}>{activities.map(([key, row]) => {
+        const used = key === "adrien" || key === "manon" ? workMeals?.[key] : undefined;
+        return <li key={key}><span>{activityRows[key as ActivityKey].label}</span>
+          <b>{used === undefined ? "Prévu " + row.count : (workMeals?.partial ? "Au moins " : "") + used + " sur " + row.count}</b></li>;
+      })}</ul>
+      {plan?.workShared && workMeals && <p>{workMeals.adrien + workMeals.manon} repas repérés pour le couple · plafond 3</p>}
+    </section>}
   </section>;
 }

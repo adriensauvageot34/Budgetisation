@@ -16,7 +16,8 @@ import { readSavingsMargin, readSavingsMargins } from "@/server/phase2/savings-m
 import { readPlannedExpenses } from "@/server/phase2/planned-expenses";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import { total } from "@/server/phase2/forecast-budget-presentation";
-import { readClosingGoal } from "@/server/phase2/read-month-goals";
+import { readClosingGoal, readMonthGoalSettings } from "@/server/phase2/read-month-goals";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { goalReading } from "@/server/phase2/month-goals";
 import { MonthGoalBadge } from "../mois-a-venir/month-goal-display";
 import { effectiveSavingsAllocations, recurringTravelContribution, savingsBudgetKinds, savingsEuros, savingsGoalProgress, savingsLivretUsed, savingsMoney, savingsPriorities, savingsProgressPercent, savingsProjects, savingsReconciledReservations, savingsStatuses, savingsTemplates, summarizeSavingsGoals,
@@ -68,12 +69,13 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const today = planningDate(context.household.timezone);
   const months = forecastWindowMonths.filter(month => month >= today.slice(0, 7));
   const month = typeof params.month === "string" && months.includes(params.month) ? params.month : months[0];
-  const [goals, statements] = await Promise.all([
+  const [goals, statements, objectives] = await Promise.all([
     readSavingsGoalSummaries(session.supabase, context.household.householdId),
     readSavingsStatements(context.household.householdId).catch(error => {
       console.warn("SAVINGS_STATEMENTS_UNAVAILABLE", error instanceof Error ? error.name : "query");
       return [];
     }),
+    month ? readMonthGoalSettings(session.supabase, context.household.householdId, month) : null,
   ]);
   const year = Number(today.slice(0, 4));
   const requestedSeason = typeof params.season === "string" && /^20\d{2}$/u.test(params.season) ? Number(params.season) : undefined;
@@ -120,7 +122,9 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
     ...(returnHref ? { retour: returnHref } : {}),
   })}`;
   const monthEntries = goals.flatMap(effectiveSavingsAllocations).filter(row => row.month === month);
-  const assigned = monthEntries.filter(row => row.status === "planned" && !row.accounted).reduce((sum, row) => sum + row.cents, 0);
+  const objectiveReservations = objectives?.settings.allocation?.projects.filter(row => row.marginGoal && row.cents > 0) ?? [];
+  const assigned = monthEntries.filter(row => row.status === "planned" && !row.accounted).reduce((sum, row) => sum + row.cents, 0)
+    + objectiveReservations.reduce((sum, row) => sum + row.cents, 0);
   const saved = monthEntries.filter(row => row.status === "saved").reduce((sum, row) => sum + row.cents, 0);
   const notice = typeof params.notice === "string" && Object.hasOwn(notices, params.notice) ? notices[params.notice] : undefined;
   const notification = notice && <p className={styles.notice} data-error={params.notice !== "saved"} role="status">{notice}</p>;
@@ -205,6 +209,12 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         {month ? <Suspense key={month} fallback={<p className={styles.muted}>Calcul de la marge du mois…</p>}>
           <MonthBalance month={month} reserved={assigned} saved={saved} />
         </Suspense> : <p className={styles.muted}>Aucun mois de prévision disponible.</p>}
+        {objectiveReservations.length > 0 && <section aria-label="Réservations depuis Objectifs">
+          {objectiveReservations.map(row => <div key={row.id} className={styles.statementLine}>
+            <span>{row.label} · réservé dans Objectifs</span><strong>{savingsMoney(row.cents)}</strong>
+          </div>)}
+          <Link className={styles.textLink} href={goalsHref(month)}>Modifier dans Objectifs</Link>
+        </section>}
         {statements.length > 0 && <details className={styles.statementDetails}>
           <summary>Soldes et mouvements des livrets</summary>
           <p>Les relevés indiquent les sommes versées ou retirées. Les affectations aux projets se gèrent dans les cagnottes.</p>

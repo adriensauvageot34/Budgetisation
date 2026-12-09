@@ -39,6 +39,7 @@ export function globalAnalysisEntryHref(month = "") {
 }
 
 export function workspacePeriodHref(period: string, pathname: string, currentMonth?: string) {
+  if (pathname === "/consommables" && isWorkspaceMonth(period)) return pathname + "?month=" + period;
   if (pathname === "/objectifs" && isWorkspaceMonth(period)) return goalsHref(period);
   const realized = isArchivedRealizedMonth(period) || period === JULY_COMPOSER_MONTH;
   if (pathname === "/mois-a-venir/composer/bilan" && (currentMonth === undefined

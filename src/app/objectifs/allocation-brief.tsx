@@ -4,7 +4,8 @@ import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import styles from "./allocation.module.css";
 
-export type BriefFocus = "offers" | "resources" | "room" | "cash" | "envelope" | "projects" | "draft" | "drift" | "template";
+export type BriefFocus = "offers" | "resources" | "room" | "cash" | "envelope" | "projects" | "draft" | "drift" | "template"
+  | "activities" | "margin" | "consumables";
 const desktop = "(min-width: 851px) and (min-height: 620px)";
 
 export function useAllocationBrief(revision: number, header: RefObject<HTMLDivElement | null>, footer: RefObject<HTMLDivElement | null>) {

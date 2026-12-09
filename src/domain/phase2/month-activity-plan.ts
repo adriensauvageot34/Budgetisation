@@ -1,0 +1,185 @@
+import type { AllocationFacts, AllocationPost } from "./month-allocation";
+
+export const activityRows = {
+  fontes: { label: "Week-end à Fontès", post: "vehicle", unit: "aller-retour" },
+  servian: { label: "Visite à Servian", post: "vehicle", unit: "aller-retour" },
+  loop: { label: "Fontès + Servian", post: "vehicle", unit: "boucle" },
+  adrien: { label: "Déjeuners de secours · Adrien", post: "work-adrien", unit: "repas" },
+  manon: { label: "Déjeuners de secours · Manon", post: "work-manon", unit: "repas" },
+  dieze: { label: "Soirée au Dièze", post: "activities", unit: "soirée" },
+  delivery: { label: "Uber Eats à deux", post: "household-restaurants", unit: "commande" },
+} as const satisfies Record<string, { label: string; post: AllocationPost; unit: string }>;
+export const productRows = {
+  wax: { label: "Cire coiffante", post: "other-leisure" },
+  mascara: { label: "Mascara", post: "other-leisure" },
+  detergent: { label: "Lessive", post: "groceries" },
+  tablets: { label: "Pastilles lave-vaisselle", post: "groceries" },
+} as const satisfies Record<string, { label: string; post: AllocationPost }>;
+export const stockStates = { enough: "Il en reste", soon: "Bientôt à racheter", buy: "À acheter ce mois-ci" } as const;
+export type StockState = keyof typeof stockStates;
+export type ActivityKey = keyof typeof activityRows;
+export type ProductKey = keyof typeof productRows;
+export type InventoryKey = ProductKey | `product:${string}`;
+export type ActivityOption = { count: number; price?: number; included?: number; wallet?: number };
+export type ProductOption = { state: StockState; price?: number; included?: number; format?: string; boughtOn?: string;
+  custom?: { label: string; post: "groceries" | "other-leisure" } };
+export type MarginKey = "clothes" | "friends" | "reserve" | "saving";
+export type ExtraIncome = { resources: number; destinations: Record<MarginKey, number>; goalId?: string };
+export type ActivityPlan = {
+  activities: Partial<Record<ActivityKey, ActivityOption>>;
+  products: Partial<Record<InventoryKey, ProductOption>>;
+  workShared: boolean;
+  dieze: { people: number; supplies?: number; drinks?: number; ride?: number; uber: boolean };
+  margin: { clothes: number; friends: number };
+  extra?: ExtraIncome;
+};
+export type ActivityPlanFacts = {
+  prices: Partial<Record<ActivityKey | ProductKey, number>>;
+  meals: Record<"adrien" | "manon", { used: number; included: number; wallet?: number }>;
+  recentPurchases: Partial<Record<ProductKey, string>>;
+  savings: { id: string; label: string; travel?: boolean }[];
+};
+export const emptyActivityPlan = (): ActivityPlan => ({
+  activities: {}, products: {}, workShared: false, dieze: { people: 1, uber: false }, margin: { clothes: 0, friends: 0 },
+});
+export const emptyActivityFacts = (): ActivityPlanFacts => ({
+  prices: {}, meals: { adrien: { used: 0, included: 0 }, manon: { used: 0, included: 0 } }, recentPurchases: {}, savings: [],
+});
+export const emptyExtraIncome = (): ExtraIncome => ({ resources: 0, destinations: { clothes: 0, friends: 0, reserve: 0, saving: 0 } });
+export const extraIncomeTotal = (extra: ExtraIncome) => Object.values(extra.destinations).reduce((sum, amount) => sum + amount, 0);
+
+export function parseActivityPlan(raw: unknown): ActivityPlan {
+  const invalid = () => { throw new TypeError("ALLOCATION_ACTIVITIES_INVALID"); };
+  const record = (value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+    return value as Record<string, unknown>;
+  };
+  const amount = (value: unknown, max = 99_999_999) => {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > max) invalid();
+    return value as number;
+  };
+  const option = (raw: unknown) => raw === undefined ? undefined : amount(raw);
+  const bool = (raw: unknown) => typeof raw === "boolean" ? raw : invalid();
+  const value = record(raw), dieze = record(value.dieze), margin = record(value.margin);
+  const entries = <K extends string, T>(raw: unknown, keys: Record<K, unknown>, parse: (value: unknown, key: K) => T) =>
+    Object.fromEntries(Object.entries(record(raw)).map(([key, value]) => {
+      if (!Object.hasOwn(keys, key)) invalid();
+      return [key, parse(value, key as K)];
+    })) as Partial<Record<K, T>>;
+  const activities = entries(value.activities, activityRows, (raw, key) => {
+    const row = record(raw);
+    return { count: amount(row.count, key === "adrien" || key === "manon" ? 31 : 60), price: option(row.price),
+      included: option(row.included), wallet: option(row.wallet) };
+  });
+  if (value.workShared === true && (activities.adrien?.count ?? 0) + (activities.manon?.count ?? 0) > 3) invalid();
+  const rawProducts = Object.entries(record(value.products));
+  if (rawProducts.length > 35) invalid();
+  const products = Object.fromEntries(rawProducts.map(([key, raw]) => {
+    const row = record(raw);
+    if (typeof row.state !== "string" || !Object.hasOwn(stockStates, row.state)
+      || row.format !== undefined && (typeof row.format !== "string" || row.format.length > 65)) invalid();
+    const builtIn = Object.hasOwn(productRows, key);
+    if (!builtIn && !/^product:[0-9a-f-]{36}$/iu.test(key)) invalid();
+    const custom = builtIn ? undefined : record(row.custom);
+    if (custom && (typeof custom.label !== "string" || !custom.label.trim() || custom.label.trim().length > 65
+      || (custom.post !== "groceries" && custom.post !== "other-leisure"))) invalid();
+    if (row.boughtOn !== undefined && (typeof row.boughtOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(row.boughtOn)
+      || new Date(row.boughtOn).toJSON()?.slice(0, 10) !== row.boughtOn)) invalid();
+    return [key, { state: row.state as StockState, price: option(row.price), included: option(row.included),
+      ...(typeof row.format === "string" && { format: row.format.trim() }),
+      ...(typeof row.boughtOn === "string" && { boughtOn: row.boughtOn }),
+      ...(custom && { custom: { label: String(custom.label).trim(), post: custom.post } }) }];
+  })) as ActivityPlan["products"];
+  const people = amount(dieze.people, 20);
+  if (!people) invalid();
+  const extra = value.extra === undefined ? undefined : record(value.extra);
+  const destinations = extra ? record(extra.destinations) : {};
+  const scenario = extra && { resources: amount(extra.resources), destinations: {
+    clothes: amount(destinations.clothes), friends: amount(destinations.friends), reserve: amount(destinations.reserve),
+    saving: amount(destinations.saving),
+  }, ...(typeof extra.goalId === "string" && /^[0-9a-f-]{36}$/iu.test(extra.goalId) && { goalId: extra.goalId }) };
+  return { activities, products, workShared: bool(value.workShared),
+    dieze: { people, supplies: option(dieze.supplies), drinks: option(dieze.drinks), ride: option(dieze.ride), uber: bool(dieze.uber) },
+    margin: { clothes: amount(margin.clothes), friends: amount(margin.friends) }, ...(scenario && { extra: scenario }) };
+}
+
+export function activityCost(key: ActivityKey, plan: ActivityPlan, facts: ActivityPlanFacts, basis: "central" | "prudent") {
+  const row = plan.activities[key], count = row?.count ?? 0;
+  const meal = key === "adrien" || key === "manon" ? facts.meals[key] : undefined;
+  const used = meal?.used ?? 0;
+  const remaining = Math.max(0, count - used);
+  let low = row?.price ?? facts.prices[key], high = low;
+  if (key === "delivery") { low = 3000; high = 4500; }
+  if (key === "dieze") {
+    const { people, supplies, drinks, uber, ride } = plan.dieze;
+    const priced = supplies !== undefined && drinks !== undefined && (!uber || ride !== undefined);
+    const extras = (supplies ?? 0) + people * (drinks ?? 0) + (uber ? ride ?? 0 : 0);
+    low = priced ? people * 1500 + extras : undefined;
+    high = priced ? people * 2000 + extras : undefined;
+  }
+  const known = low !== undefined && high !== undefined;
+  const unit = known ? basis === "prudent" ? high! : Math.round((low! + high!) / 2) : 0;
+  const cost = remaining * unit;
+  const baseline = row ? row.included ?? meal?.included ?? 0 : 0;
+  const covered = Math.min(cost, baseline);
+  const replacesMealForecast = !!row && !!meal && row.included === undefined && known;
+  const delta = cost - (replacesMealForecast ? baseline : covered);
+  const wallet = row?.wallet ?? meal?.wallet;
+  const walletPart = wallet === undefined || !known ? undefined : Math.min(unit, wallet) * remaining;
+  return { known, used, remaining, low, high, unit, cost, covered, additional: cost - covered, delta, walletPart,
+    separate: replacesMealForecast ? cost : cost - covered,
+    bankPart: walletPart === undefined ? undefined : cost - walletPart };
+}
+
+export function productReading(key: InventoryKey, plan: ActivityPlan) {
+  return productRows[key as ProductKey] ?? plan.products[key]?.custom;
+}
+
+export function productCost(key: InventoryKey, plan: ActivityPlan, facts: ActivityPlanFacts) {
+  const row = plan.products[key], price = row?.price ?? facts.prices[key as ProductKey];
+  const cost = row?.state === "buy" ? price ?? 0 : 0;
+  const covered = Math.min(cost, row?.included ?? 0);
+  return { price, cost, covered, additional: cost - covered };
+}
+
+export function plannedBudget(plan: ActivityPlan | undefined, facts: ActivityPlanFacts, basis: "central" | "prudent") {
+  const byPost: Partial<Record<AllocationPost, { cost: number; additional: number; separate: number }>> = {};
+  const add = (post: AllocationPost, cost: number, additional: number, separate = additional) => {
+    const current = byPost[post] ?? { cost: 0, additional: 0, separate: 0 };
+    byPost[post] = { cost: current.cost + cost, additional: current.additional + additional, separate: current.separate + separate };
+  };
+  const unpriced: string[] = [];
+  if (!plan) return { byPost, unpriced };
+  for (const key of Object.keys(plan.activities) as ActivityKey[]) {
+    const amount = activityCost(key, plan, facts, basis);
+    if (amount.remaining && !amount.known) unpriced.push(activityRows[key].label);
+    if (key === "dieze" && plan.dieze.uber && amount.known) {
+      const ride = (plan.dieze.ride ?? 0) * amount.remaining;
+      add("activities", amount.cost - ride, Math.max(0, amount.delta - ride));
+      add("vehicle", ride, Math.min(ride, amount.delta));
+    } else add(activityRows[key].post, amount.cost, amount.delta, amount.separate);
+  }
+  for (const key of Object.keys(plan.products) as InventoryKey[]) {
+    const product = productReading(key, plan);
+    if (!product) continue;
+    const amount = productCost(key, plan, facts);
+    if (plan.products[key]?.state === "buy" && amount.price === undefined) unpriced.push(product.label);
+    add(product.post, amount.cost, amount.additional);
+  }
+  add("other-leisure", plan.margin.clothes, plan.margin.clothes);
+  add("activities", plan.margin.friends, plan.margin.friends);
+  return { byPost, unpriced };
+}
+
+export function activityFloors(facts: AllocationFacts, plan: ActivityPlan | undefined, basis: "central" | "prudent") {
+  if (!plan) return facts;
+  const { byPost } = plannedBudget(plan, facts.activityPlan ?? emptyActivityFacts(), basis);
+  const posts = { ...facts.posts };
+  for (const key of Object.keys(byPost) as AllocationPost[]) {
+    const row = facts.posts[key], amount = byPost[key]!;
+    posts[key] = { ...row, floor: Math.max(row.floor + Math.max(0, amount.additional), row.engaged + amount.separate, amount.cost) };
+  }
+  return { ...facts, posts };
+}
+
+export const consumablesHref = (month?: string) => month ? "/consommables?month=" + encodeURIComponent(month) : "/consommables";

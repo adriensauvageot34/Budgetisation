@@ -9,7 +9,11 @@ import { savingsGoalRef } from "@/domain/phase2/savings-goals";
 import { allocationPosts, allocationReference, allocationTargets, seedAllocation, type AllocationDraft, type AllocationFacts,
   type AllocationSource, type SavedAllocation } from "@/domain/phase2/month-allocation";
 import { allocationCashReading, type AllocationInsights } from "@/domain/phase2/month-allocation-insights";
-import { readMonthInputs } from "./month-inputs";
+import { objectiveSavingsReservations, readMonthInputs } from "./month-inputs";
+import { readSavingsGoalSummaries } from "./savings-goals";
+import { objectiveActivityFacts } from "./objective-activity-facts";
+import { loadGlobalV2PersonaEditorialReadModel } from "@/server/query/global-v2-production-loader";
+import { emptyActivityPlan, type ActivityPlan, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { readPlanningMonthForecast } from "./month-planning-read";
 import { createMonthSourceCache } from "./month-source-cache";
@@ -38,11 +42,14 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     throw new TypeError("ALLOCATION_MONTH_CLOSED");
   const client = createCanonicalReadClient();
   const cache = createMonthSourceCache(supabase, context, month);
-  const [direct, stored, expenses] = await Promise.all([
+  const [direct, stored, expenses, savingsGoals, profiles, templates] = await Promise.all([
     readPlanningMonthForecast(client, householdId, month,
       readMonthPredictionEvidence(client, householdId, month, false, { asOfDate: today, timezone, cache }), "full", cache),
     readMonthInputs(supabase, householdId, month, {}),
     readPlannedExpenses(supabase, householdId, month),
+    readSavingsGoalSummaries(supabase, householdId),
+    loadGlobalV2PersonaEditorialReadModel().catch(() => undefined),
+    allocationTemplates(auth, month).catch(() => []),
   ]);
   const effective = await monthlyEffectiveSimulation(supabase, householdId, month,
     { forecast: direct, monthInputs: stored.inputs, externalIntents: expenses, asOfDate: today });
@@ -98,13 +105,18 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     return [key, (ownershipKeys[key] ?? [key]).some(ref => owned.has(ref))
       ? { ...row, floor: Math.max(row.floor, row.estimate) } : row];
   })) as AllocationFacts["posts"];
-  const fixed = cents(journey.amounts.fixed), savings = cents(journey.amounts.savings);
+  const saved = stored.inputs.decision!.allocation;
+  const objectiveIds = new Set(objectiveSavingsReservations(saved).map(row => row.id));
+  const savingsItems = plan?.savingsAllocations.items ?? [];
+  const projectedSavings = savingsItems.filter(item => objectiveIds.has(item.id)).reduce((sum, item) => sum + cents(item.amount), 0);
+  const fixed = cents(journey.amounts.fixed), totalSavings = cents(journey.amounts.savings);
+  const savings = Math.max(0, totalSavings - projectedSavings);
   const central = evaluation.economicKnown && journey.amounts.resources !== null && journey.amounts.margin !== null
     ? cents(journey.amounts.resources) : null;
   const low = scenario.planningReference.resourceRange?.low;
   const prudent = central === null || low == null ? null : Math.min(central, cents(low));
   const protectedOther = central === null ? 0 : Math.max(0,
-    central - cents(journey.amounts.margin) - fixed - savings - allocationPosts.reduce((sum, key) => sum + posts[key].estimate, 0));
+    central - cents(journey.amounts.margin) - fixed - totalSavings - allocationPosts.reduce((sum, key) => sum + posts[key].estimate, 0));
   const sources: AllocationSource[] = [];
   for (const card of cards) {
     if (card.context.cancelledAt || card.context.noExpense || card.context.savingsFunding || card.context.project?.unpricedComponents?.length
@@ -112,7 +124,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     const covered = cents(card.observedMatch?.observedEconomic ?? card.grossCost);
     if (covered > 0) sources.push({ id: "card:" + card.id, label: card.title, covered, engaged: covered, kind: "outing" });
   }
-  const reservations = Map.groupBy(plan?.savingsAllocations.items ?? [], item => item.annualGoalRef ?? item.id);
+  const reservations = Map.groupBy(savingsItems.filter(item => !objectiveIds.has(item.id)), item => item.annualGoalRef ?? item.id);
   for (const [id, items] of reservations) {
     const covered = items.reduce((sum, item) => sum + cents(item.amount), 0);
     if (covered > 0) sources.push({ id: id.startsWith(savingsGoalRef) ? id : "saving:" + id,
@@ -122,19 +134,33 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
     .map(card => ({ id: "card:" + card.id, label: card.title,
       cents: Math.max(0, cents(card.grossCost)), date: card.plannedDate }));
   const facts: AllocationFacts = { central, prudent, fixed, savings, protectedOther, posts, sources, trackedCards,
+    activityPlan: objectiveActivityFacts(evidence, prediction, observed, savingsGoals, profiles),
     partial: !!prediction?.currentImportsMissing || !!plan?.resources.some(item => item.amount === null)
       || cards.some(card => !!card.context.project?.unpricedComponents?.length) };
-  // Compare only inputs that affect the draft's budget and links on apply.
-  const revision = plannerDigest([month, stored.updatedAt, JSON.parse(JSON.stringify(facts))]);
   const settings = stored.inputs.decision!;
-  const saved = settings.allocation;
+  const defaults: ActivityPlan["products"] = {};
+  for (const template of templates) {
+    for (const [key, row] of Object.entries(template.products ?? {})) {
+      const product = key as InventoryKey;
+      if (!row || defaults[product]) continue;
+      const { included: _coveredLastMonth, ...reference } = row;
+      defaults[product] = { ...reference, state: row.state === "buy" ? "soon" : row.state };
+    }
+  }
+  const draft = saved ?? seedAllocation(facts, settings.categoryTargets, settings.goal);
+  const products = { ...defaults, ...draft.activityPlan?.products };
+  const extra = settings.conditionalIncome === undefined ? draft.activityPlan?.extra : settings.conditionalIncome ?? undefined;
+  const readyDraft = Object.keys(products).length || draft.activityPlan || extra
+    ? { ...draft, activityPlan: { ...emptyActivityPlan(), ...draft.activityPlan, products, extra } } : draft;
+  // Compare the values used to draft and validate the month.
+  const revision = plannerDigest([month, stored.updatedAt, JSON.parse(JSON.stringify(facts)), JSON.parse(JSON.stringify(defaults))]);
   const cashPath = monthCashPath(scenario);
   const payday = plan?.bankCash.incomeOccurrences.filter(item => item.state === "EXPECTED" && item.date && item.date >= today)
     .map(item => item.date!).sort()[0] ?? null;
   const insights: AllocationInsights = { today, history: allocationObservedHistory(evidence, today),
     cash: allocationCashReading(cashPath, today, payday) };
-  return { facts, revision, saved, draft: saved ?? seedAllocation(facts, settings.categoryTargets, settings.goal),
-    insights, stored, supabase, householdId, userId: session.user.id, today, owned, assertCurrent: effective.assertCurrent };
+  return { facts, revision, saved, draft: readyDraft, templates, insights, stored, supabase, householdId, userId: session.user.id,
+    today, owned, assertCurrent: effective.assertCurrent };
 }
 
 function allocationObservedHistory(evidence: MonthPredictionEvidence | undefined, today: string): AllocationInsights["history"] {
@@ -171,7 +197,8 @@ export async function allocationTemplates(auth: Awaited<ReturnType<typeof getBoo
   if (error) throw error;
   return (data ?? []).flatMap(row => {
     const allocation = parseMonthDecisionSettings(row.payload?.decision).allocation;
-    return allocation ? [{ month: row.target_month.slice(0, 7), minimum: allocation.minimum, envelopes: allocation.envelopes }] : [];
+    return allocation ? [{ month: row.target_month.slice(0, 7), minimum: allocation.minimum, envelopes: allocation.envelopes,
+      products: allocation.activityPlan?.products }] : [];
   });
 }
 
