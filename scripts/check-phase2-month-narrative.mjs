@@ -377,7 +377,9 @@ assert.match(html, /Voiture, travail et activités<\/button>/u);
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-work-manon" } }),
   /data-goal-comparison="work-manon".*data-month-goal-progress="work-manon".*href="\/objectifs\?month=2026-10"/u);
-assert.doesNotMatch(renderStory({ scenario: sampleScenario, initialFocus: { row: "groceries" } }), /data-month-goal-editor|Montant cible/u);
+const openGroceryGoal = renderStory({ scenario: sampleScenario, settings: monthlyGoals, initialFocus: { row: "groceries" } });
+assert.doesNotMatch(openGroceryGoal, /data-month-goal-editor|Montant cible/u);
+assert.match(openGroceryGoal, /data-budget-step="groceries"[^>]+data-row-open="true".*data-month-goal="groceries"/u);
 const { allocationBalance, allocationPosts, allocationTargets, changeEnvelope, changeProject,
   readAllocationAmount, rebalanceAllocation, seedAllocation, parseAllocationDraft, parseSavedAllocation } =
   require("../src/domain/phase2/month-allocation.ts");

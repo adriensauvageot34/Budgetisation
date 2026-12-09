@@ -431,7 +431,6 @@ button.budgetRow:hover { background: #f2e6f9; }
 .budgetLabel svg { flex: none; color: var(--budget-accent); transition: rotate var(--budget-reveal) var(--budget-ease); }
 .budgetRow[aria-expanded="true"] .budgetLabel svg { rotate: 180deg; }
 .budgetPost small { display: block; color: var(--budget-muted); font-size: .69rem; }
-.budgetPost .setBudgetGoal { color: #694686; font-weight: 720; }
 .budgetCost, .budgetLeft, .budgetCommitment { text-align: end; font-variant-numeric: tabular-nums; }
 .budgetCost { color: #513a67; font-weight: 730; }
 .budgetLeft {
@@ -488,7 +487,7 @@ button.budgetRow:hover { background: #f2e6f9; }
   .budgetPost .statusSet[data-status-compact] { inline-size: auto; margin-block-start: 0; }
 }
 @media (min-width: 900px) and (min-height: 570px) {
-  .atom[data-density="1"] .budgetPost small:not(.setBudgetGoal) { display: none; }
+  .atom[data-density="1"] .budgetPost small { display: none; }
 }
 @media (max-width: 530px) {
   .column[data-budget-reading] { --reading-columns: minmax(0, 1fr) 5.1rem 5.4rem; --reading-gap: 3px; }

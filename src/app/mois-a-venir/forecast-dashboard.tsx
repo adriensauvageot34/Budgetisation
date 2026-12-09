@@ -34,7 +34,6 @@ export type ForecastRow = {
   engaged?: ForecastEvidence | null;
   readout?: ReactNode;
   goal?: MonthGoalReading;
-  goalAction?: boolean;
   goalGroup?: MonthGoalGroup;
   illustration?: ClayIconName;
   choice?: { group: keyof typeof choiceGroups; action: string; state?: "estimated" | "protected" | "unknown" | "available" };
@@ -270,8 +269,7 @@ function ForecastBudgetEntry({ row, step, open }: { row: ForecastRow; step: Fore
       <span>
         <span className={styles.budgetLabel}>{row.label}{row.detail && <ChevronDown size={12} aria-hidden />}</span>
         {row.note && <small>{row.note}</small>}
-        {!open && goal && (goal.target !== null ? <MonthGoalBadge goal={goal} showProjected={!goal.actual && projected.amount !== goal.projected} />
-          : row.goalAction && <small className={styles.setBudgetGoal}>Fixer un objectif</small>)}
+        {goal && <MonthGoalBadge goal={goal} showProjected={!goal.actual && projected.amount !== goal.projected} />}
         {!open && row.budgetMode !== "current" && row.evidence && projected.amount === step.amount &&
           <ForecastStatuses evidence={row.evidence} compact labelsOnly />}
       </span>
