@@ -32,7 +32,7 @@ export function AllocationProposals({ facts, draft, pending, onChoose }: {
         <strong>{proposal.label}</strong>
         <small>{proposal.changes.slice(0, 3).map(change =>
           <span key={change.key}>{change.label} <b>{signed(change.delta)}</b></span>)}
-          {proposal.changes.length > 3 && <span>+ {proposal.changes.length - 3} autres ajustements</span>}
+          {proposal.changes.length > 3 && <span>+ {proposal.changes.length - 3} {proposal.changes.length === 4 ? "autre ajustement" : "autres ajustements"}</span>}
         </small>
         <b data-negative={result.free !== null && result.free < 0 || undefined}>
           {result.belowFloor.length || result.badProjects.length ? "Engagements à couvrir" : result.free !== null && result.free < 0
@@ -110,7 +110,7 @@ export function AllocationEnvelopeInsights({ month, selected, facts, draft, insi
         <div className={styles.insightPeriods}>{history.map(sample => <div key={sample.month}>
           <small>{monthLabel(sample.month)}</small><b>{eur(sample.cents)}</b>
         </div>)}</div>
-        <small className={styles.note}>Avec une cible de {eur(row.cents)}, {fit} mois sur {history.length} auraient tenu dans l’enveloppe.</small>
+        <small className={styles.note}>Cible de {eur(row.cents)} · {fit} mois sur {history.length} dans l’enveloppe</small>
       </> : <small className={styles.note}>Historique comparable à compléter pour cette enveloppe.</small>}
     </section>
     {weeks && <section className={styles.insight} aria-label="Rythme de dépenses">

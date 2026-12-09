@@ -300,11 +300,11 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
       <div className={styles.inline}>Budget <AmountInput cents={value.cents} name="Budget du projet" disabled={value.locked} onCommit={cents => setValue(current => ({ ...current, cents }))} /></div>
       <LockButton locked={value.locked} label={value.label || "le projet"} onToggle={() => setValue({ ...value, locked: !value.locked })} />
     </div>
-    <label>Financement<select value={from ?? ""} onChange={event => setFrom(event.currentTarget.value as AllocationPost || undefined)}>
+    <label className={styles.projectChoice}>Financement<select value={from ?? ""} onChange={event => setFrom(event.currentTarget.value as AllocationPost || undefined)}>
       <option value="">Utiliser la marge puis répartir</option>
       {allocationPosts.filter(key => !draft.envelopes[key].locked).map(key => <option key={key} value={key}>Prendre sur {allocationLabels[key]}</option>)}
     </select></label>
-    <label>{value.kind === "outing" ? "Rattacher une carte du mois" : "Rattacher un versement déjà prévu"}
+    <label className={styles.projectChoice}>{value.kind === "outing" ? "Rattacher une carte du mois" : "Rattacher un versement déjà prévu"}
       <select value="" disabled={value.locked || value.links.length >= 12} onChange={event => {
         const id = event.currentTarget.value;
         const linked = { ...value, links: [...value.links, id] };
