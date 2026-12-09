@@ -89,7 +89,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   function undo() {
     const prior = history.at(-1);
     if (!prior) return;
-    setMovement(previous => ({ from: draft, id: (previous?.id ?? 0) + 1 }));
+    if (JSON.stringify(prior) === JSON.stringify(initial)) {
+      setMovement(undefined);
+      setFocus(current => current === "draft" ? null : current);
+    } else setMovement(previous => ({ from: draft, id: (previous?.id ?? 0) + 1 }));
     setDraft(prior);
     setHistory(items => items.slice(0, -1));
     setMessage("");
@@ -111,6 +114,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   }
   const changes = allocationChanges(facts, initial, draft);
   const latest = movement ? allocationChanges(facts, movement.from, draft) : [];
+  const adjustmentCount = changes.length || latest.length;
   const deltas = new Map(latest.map(change => [change.key, change.delta]));
   const target = movement?.gesture?.post;
   const recipient = target && (deltas.get(target) ?? 0) > 0 ? target : undefined;
@@ -228,7 +232,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           </BriefSection>
           {(latest.length > 0 || changes.length > 0) && <BriefSection id="draft" title="Dans le brouillon" focus={focus} onFocus={toggleFocus}
             summary={original.remainder !== null && balance.remainder !== null && original.remainder !== balance.remainder
-              ? <>{eur(original.remainder)} → <b>{eur(balance.remainder)}</b></> : (changes.length || latest.length) + " ajustements"}>
+              ? <>{eur(original.remainder)} → <b>{eur(balance.remainder)}</b></>
+              : adjustmentCount + (adjustmentCount === 1 ? " ajustement" : " ajustements")}>
             <div className={styles.draftChanges} id={movementDetailId} data-brief-level="2">
               {latest.length > 0 && <div><small>Dernier mouvement</small><ChangeList changes={latest} /></div>}
               {changes.length > 0 && <div><small>Depuis le départ</small><ChangeList changes={changes} /></div>}
