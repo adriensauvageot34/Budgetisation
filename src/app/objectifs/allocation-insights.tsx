@@ -12,94 +12,92 @@ import { composerCalendarHref, forecastWindowMonths } from "@/app/mois-a-venir/m
 import { monthLabel, plannedDayLabel } from "@/app/mois-a-venir/composer/display";
 import { previewFollowingAllocation } from "./actions";
 import { eur, signed } from "./allocation-gauges";
+import { BriefSection, type BriefFocus } from "./allocation-brief";
 import styles from "./allocation.module.css";
 
 const amountOrUnknown = (c: number | null) => c === null ? "À confirmer" : eur(c);
 
-export function AllocationProposals({ facts, draft, pending, onChoose }: {
-  facts: AllocationFacts; draft: AllocationDraft; pending: boolean; onChoose: (draft: AllocationDraft) => void;
-}) {
-  const proposals = allocationProposals(facts, draft);
-  if (!proposals.length) return null;
-  return <section className={styles.insight} aria-label="Propositions d’arbitrage">
-    <h3>{proposals.length > 1 ? "Deux façons d’équilibrer le mois" : "Une façon d’ajuster le mois"}</h3>
-    <div className={styles.insightGrid}>{proposals.map(proposal => {
-      const { result } = proposal;
-      return <button type="button" className={styles.proposal} key={proposal.strategy} disabled={pending}
-        onClick={() => onChoose(proposal.next)}>
-        <strong>{proposal.label}</strong>
-        <small>{proposal.changes.slice(0, 3).map(change =>
-          <span key={change.key}>{change.label} <b>{signed(change.delta)}</b></span>)}
-          {proposal.changes.length > 3 && <span>+ {proposal.changes.length - 3} {proposal.changes.length === 4 ? "autre ajustement" : "autres ajustements"}</span>}
-        </small>
-        <b data-negative={result.free !== null && result.free < 0 || undefined}>
-          {result.belowFloor.length || result.badProjects.length ? "Engagements à couvrir" : result.free !== null && result.free < 0
-            ? eur(-result.free) + " à libérer" : amountOrUnknown(result.remainder) + " de reste"}
-        </b>
-        <span className={styles.proposalAction}>Essayer dans le brouillon →</span>
-      </button>;
-    })}</div>
-  </section>;
-}
-
-export function AllocationContextCards({ month, facts, draft, saved, cash, pending, onUseBasis, onSelect }: {
+export function AllocationContextCards({ month, facts, draft, saved, cash, pending, focus, onFocus, onChoose, onUseBasis, onSelect }: {
   month: string; facts: AllocationFacts; draft: AllocationDraft; saved: SavedAllocation | null; cash?: AllocationCashReading;
-  pending: boolean; onUseBasis: (basis: AllocationDraft["basis"]) => void;
+  pending: boolean; focus: BriefFocus | null; onFocus: (id: BriefFocus) => void;
+  onChoose: (draft: AllocationDraft) => void; onUseBasis: (basis: AllocationDraft["basis"]) => void;
   onSelect: (post: AllocationPost) => void;
 }) {
+  const balance = allocationBalance(facts, draft);
+  const proposals = allocationProposals(facts, draft);
   const flex = allocationFlexibility(facts, draft);
   const adjustable = flex.filter(row => row.room > 0);
+  const firstRoom = adjustable[0];
   const drift = allocationDrift(facts, saved?.reference, saved?.basis ?? draft.basis);
-  function envelopeLink(key: string, label: string) {
+  const comparisons = (["central", "prudent"] as const).map(basis => ({
+    basis, result: allocationBalance(facts, { ...draft, basis }).remainder,
+  }));
+  const summary = balance.free === null ? "Ressources à confirmer" : balance.free < 0
+    ? eur(-balance.free) + " à libérer" : balance.belowFloor.length || balance.badProjects.length ? "Engagements à couvrir" : "Budget équilibré";
+  function envelopeLink(key: string, label: string, amount?: number) {
     const post = allocationPosts.find(post => post === key);
-    return post ? <button className={styles.scenarioAction} type="button" onClick={() => onSelect(post)}>{label}</button> : label;
+    const body = <>{label}{amount !== undefined && <b>{eur(amount)}</b>}</>;
+    return post ? <button className={styles.briefLink} type="button" onClick={() => onSelect(post)}>{body}</button> : <span>{body}</span>;
   }
   return <>
-    {drift.length > 0 && <details className={styles.insightDetails} name="allocation-reading" data-attention>
-      <summary>Quelque chose a changé <span>{drift.length} {drift.length === 1 ? "écart" : "écarts"} depuis la validation</span></summary>
-      <ul className={styles.insightRail} tabIndex={0} aria-label="Écarts depuis la validation">{drift.map(row => <li key={row.key}>
+    <BriefSection id="offers" title="Équilibrer le mois" summary={<b data-negative={balance.free !== null && balance.free < 0 || undefined}>{summary}</b>}
+      focus={focus} onFocus={onFocus} priority={140}>
+      {proposals.length ? <div className={styles.offerRows} data-brief-level="2">
+        {proposals.map(({ strategy, label, changes, result, next }) => {
+          const outcome = result.belowFloor.length || result.badProjects.length ? "Engagements à couvrir"
+            : result.free !== null && result.free < 0 ? eur(-result.free) + " encore à libérer" : amountOrUnknown(result.remainder) + " de reste";
+          return <button type="button" key={strategy} className={styles.offerRow} onClick={() => onChoose(next)} disabled={pending}
+            aria-label={label + " · " + outcome + " · essayer dans le brouillon"}>
+            <strong>{label}</strong><b>{outcome} <span aria-hidden>↗</span></b>
+            <small data-brief-level="3">{changes.slice(0, 3).map(row => row.label + " " + signed(row.delta)).join(" · ")}
+              {changes.length > 3 && " · +" + (changes.length - 3) + " autres"}</small>
+          </button>;
+        })}
+      </div> : <small className={styles.note} data-brief-level="2">
+        {balance.free === null ? "Complète les revenus dans les Prévisions." : balance.free >= 0
+          ? "Tu peux encore déplacer les montants depuis les jauges." : "Les protections laissent trop peu de marge pour équilibrer."}
+      </small>}
+    </BriefSection>
+    <BriefSection id="resources" title="Si les revenus baissent" focus={focus} onFocus={onFocus} priority={108}>
+      <div className={styles.resourcesStrip} role="group" aria-label="Reste comparé avec les mêmes enveloppes">
+        {comparisons.map(({ basis, result }) => <button key={basis} type="button" aria-pressed={draft.basis === basis}
+          aria-label={(basis === "central" ? "Centrale" : "Prudente") + " · " + amountOrUnknown(result)
+            + (draft.basis === basis ? " · hypothèse utilisée" : " · utiliser et rééquilibrer")}
+          disabled={pending || facts[basis] === null} onClick={() => draft.basis !== basis && onUseBasis(basis)}>
+          <span>{basis === "central" ? "Centrale" : "Prudente"}</span>
+          <b data-negative={result !== null && result < 0 || undefined}>{amountOrUnknown(result)}</b>
+        </button>)}
+      </div>
+      <small className={styles.note} data-brief-level="3">Ce qui resterait avec les mêmes enveloppes.</small>
+    </BriefSection>
+    <BriefSection id="room" title="Ce que tu peux réduire" focus={focus} onFocus={onFocus} priority={96}
+      summary={firstRoom ? <><span data-brief-level="2">{adjustable.length} {adjustable.length === 1 ? "enveloppe ajustable" : "enveloppes ajustables"}</span>
+        <span data-brief-compact>{firstRoom.label} <b>{eur(firstRoom.room)}</b></span></> : "Enveloppes protégées ou au plancher"}>
+      {firstRoom && <ul className={styles.roomRows} data-brief-level="2">{adjustable.slice(0, 3).map(row => <li key={row.key}>
+        {envelopeLink(row.key, row.label, row.room)}
+        <i aria-hidden style={{ width: (100 * row.room / firstRoom.room) + "%" }} />
+      </li>)}</ul>}
+      {focus === "room" && <ul className={styles.insightRail} tabIndex={0} aria-label="Limites des enveloppes">{flex.map(row => <li key={row.key}>
+        {envelopeLink(row.key, row.label, row.room)}
+        <small>{row.locked ? "Verrouillé · " : ""}plancher {eur(row.floor)}</small>
+      </li>)}</ul>}
+    </BriefSection>
+    {cash && <BriefSection id="cash" title={cash.payday ? "Avant la prochaine paie" : "Point bas du compte"}
+      focus={focus} onFocus={onFocus} priority={69}
+      summary={cash.point ? <><b>{amountOrUnknown(cash.point.cents)}</b> · {plannedDayLabel(cash.point.date)}</> : "Solde à confirmer"}>
+      <div className={styles.cashLine} data-brief-level="2">
+        <small>{cash.point ? (cash.payday ? "Paie attendue le " + plannedDayLabel(cash.payday) : cash.estimatedDates ? "Dates de débit estimées" : "Solde bancaire projeté")
+          : cash.missing[0] ?? "Solde bancaire ou dates de débit à confirmer"}</small>
+        <Link href={composerCalendarHref(month)}>Calendrier ↗</Link>
+      </div>
+      {!cash.point && cash.missing.length > 1 && <small className={styles.note} data-brief-level="3">{cash.missing.slice(1).join(" · ")}</small>}
+    </BriefSection>}
+    {drift.length > 0 && <BriefSection id="drift" title="Depuis la dernière validation" focus={focus} onFocus={onFocus}
+      summary={drift[0]!.label + " · " + (drift[0]!.delta === 0 ? "à vérifier" : signed(drift[0]!.delta))}>
+      <ul className={styles.insightRail} tabIndex={0} aria-label="Écarts depuis la validation" data-brief-level="2">{drift.map(row => <li key={row.key}>
         <span>{envelopeLink(row.key, row.label)}{row.detail && <small>{row.detail}</small>}</span><b>{row.delta === 0 ? "—" : signed(row.delta)}</b>
       </li>)}</ul>
-    </details>}
-    <section className={styles.scenarios} aria-label="Test avec des ressources plus basses">
-      <h3>Et si les ressources sont plus basses ?</h3>
-      <dl className={styles.insightGrid}>
-        {(["central", "prudent"] as const).map(basis => {
-          const result = allocationBalance(facts, { ...draft, basis });
-          return <div key={basis} data-active={draft.basis === basis || undefined}>
-            <dt>{basis === "central" ? "Centrale" : "Prudente"}</dt>
-            <dd data-negative={result.remainder !== null && result.remainder < 0 || undefined}>{amountOrUnknown(result.remainder)}</dd>
-            <dd>{draft.basis === basis ? <small>Hypothèse utilisée</small> : facts[basis] !== null &&
-              <button type="button" className={styles.scenarioAction} disabled={pending} onClick={() => onUseBasis(basis)}>
-                Utiliser l’hypothèse {basis === "central" ? "centrale" : "prudente"} <span aria-hidden>→</span>
-              </button>}</dd>
-          </div>;
-        })}
-      </dl>
-      <small className={styles.note}>Reste en fin de mois avec les mêmes enveloppes.</small>
-    </section>
-    <details className={styles.insightDetails} name="allocation-reading">
-      <summary>Ce qui peut encore bouger <span>{adjustable.length} {adjustable.length === 1 ? "montant ajustable" : "montants ajustables"}</span></summary>
-      {adjustable.length > 0 && <ul className={styles.insightList}>{adjustable.slice(0, 3).map(row => <li key={row.key}>
-        <span>{envelopeLink(row.key, row.label)}<small>{row.engaged > 0 ? eur(row.engaged) + " engagés · " : ""}plancher {eur(row.floor)}</small></span>
-        <b>{eur(row.room)} ajustables</b>
-      </li>)}</ul>}
-      {flex.length > 0 && <details className={styles.insightDetails}>
-        <summary>Toutes les limites</summary>
-        <ul className={styles.insightRail} tabIndex={0} aria-label="Limites des enveloppes">{flex.map(row => <li key={row.key}>
-          <span>{row.label}<small>{row.locked ? "Verrouillé · " : ""}plancher {eur(row.floor)}</small></span><b>{eur(row.room)}</b>
-        </li>)}</ul>
-      </details>}
-    </details>
-    {cash && <details className={styles.insightDetails} name="allocation-reading">
-      <summary>Point bas {cash.payday ? "avant la prochaine paie" : "du compte"}
-        <span>{cash.point ? amountOrUnknown(cash.point.cents) : "À confirmer"}</span>
-      </summary>
-      {cash.point ? <p>{plannedDayLabel(cash.point.date)}{cash.payday && <> · Paie attendue le {plannedDayLabel(cash.payday)}</>}.
-        {cash.estimatedDates && <> Certaines dates de débit sont estimées.</>}</p>
-        : <p>{cash.missing.length ? cash.missing.join(" · ") : "Solde bancaire ou dates de débit à confirmer."}</p>}
-      <Link href={composerCalendarHref(month)}>Ouvrir le calendrier →</Link>
-    </details>}
+    </BriefSection>}
   </>;
 }
 
@@ -149,8 +147,7 @@ export function AllocationProjectComparison({ month, today, facts, draft, projec
   const currentDate = month === today.slice(0, 7) && isForecastDate(today) ? today : month + "-01";
   const [first, setFirst] = useState(currentDate);
   const [second, setSecond] = useState(next + "-01");
-  return <details className={styles.insightDetails}>
-    <summary>Comparer deux dates <span>{eur(additional)} à financer</span></summary>
+  return <section className={styles.projectComparison} aria-label="Comparer deux dates">
     <div className={styles.insightGrid}>
       <label>{monthLabel(month)}<input type="date" min={currentDate} max={monthEnd(month)} value={first}
         onChange={event => setFirst(event.currentTarget.value)} /></label>
@@ -170,7 +167,7 @@ export function AllocationProjectComparison({ month, today, facts, draft, projec
     {comparison && !comparison.data && <small role="status">Le budget du mois suivant est à confirmer.</small>}
     {!validNext && <small>Les prévisions du mois suivant sont à établir.</small>}
     <small className={styles.note}>Impact sur la fin du mois choisi. Les montants déjà rattachés restent sur leur mois.</small>
-  </details>;
+  </section>;
 }
 
 function monthEnd(month: string) {

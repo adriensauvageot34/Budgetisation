@@ -468,8 +468,10 @@ assert.equal((allocationHtml.match(/<meter /gu) ?? []).length, allocationPosts.l
 assert.doesNotMatch(allocationHtml, /type="range"/u);
 for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs",
   "Augmenter Courses alimentaires de 5 €", "Baisser Courses alimentaires de 5 €", "Reste prévu en fin de mois",
-  "Ce qui peut encore bouger", "Et si les ressources sont plus basses ?", "Fourchette estimée"])
+  "Ce que tu peux réduire", "Si les revenus baissent", "Projets et cagnottes", "Fourchette estimée"])
   assert(allocationHtml.includes(label));
+assert.match(allocationHtml, /data-adaptive-region=""[^>]+data-objective-module="resources"/u);
+assert.doesNotMatch(allocationHtml, /<details|aria-label="Détail des objectifs"/u);
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);
 const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },
   initialFocus: { row: "planned" } });
