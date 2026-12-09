@@ -11,6 +11,7 @@ import { maximumCustomProducts, productCost, productReading, stockStates,
 import { allocationLabels } from "@/domain/phase2/month-allocation";
 import type { ConsumableReceipt } from "@/domain/phase2/consumable-tracking";
 import { ProductTracking } from "./consumables-tracking";
+import { consumableArtFraming } from "./consumable-art-framing";
 import { Price } from "./allocation-planning";
 import { eur } from "./allocation-gauges";
 import shared from "./allocation.module.css";
@@ -171,49 +172,53 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
           const quantity = option?.quantity ?? 1;
           return <article key={key} className={styles.card} data-product={key} data-stock={state} data-planned={planned || undefined}
             data-selected={active || undefined} aria-label={label}>
-            <button type="button" className={styles.cardHead} aria-expanded={active} aria-controls={active ? detailId : undefined}
-              data-product-trigger="" onClick={() => { setStockMenu(undefined); if (active) closeDetails(); else onSelect(key); }}>
-              <Image className={styles.productArt} src={art} alt="" width={100} height={100} unoptimized draggable={false} />
-              <span className={styles.title}>
-                <strong>{label}</strong>
-                {person && <span className={styles.person}><Image src={"/api/persona-portrait/" + person.toLowerCase()}
-                  width={19} height={19} alt="" unoptimized onError={event => { event.currentTarget.hidden = true; }} />{person}</span>}
-                {referenceName && <span className={styles.reference}>{referenceName}</span>}
-              </span>
-              <ChevronDown size={16} aria-hidden />
-            </button>
-            <div className={styles.cardStatus}>
-              <div className={styles.stock} onBlur={event => {
-                if (!event.currentTarget.contains(event.relatedTarget)) setStockMenu(undefined);
-              }} onKeyDown={event => {
-                if (event.key === "Escape" && stockMenu === key) {
-                  event.stopPropagation();
-                  event.currentTarget.querySelector("button")?.focus();
-                  setStockMenu(undefined);
-                }
-              }}>
-                <button type="button" className={styles.stockButton} disabled={pending}
-                  aria-label={`État du stock · ${label} · ${stockStates[state]}`} aria-expanded={stockMenu === key}
-                  onClick={() => setStockMenu(stockMenu === key ? undefined : key)}>
-                  <i aria-hidden />{stockOptions[state]}<ChevronDown size={12} aria-hidden />
-                </button>
-                {stockMenu === key && <div className={styles.stockChoices} role="group" aria-label={"Choisir le stock · " + label}>
-                  {(Object.keys(stockOptions) as StockObservation["state"][]).map(choice =>
-                    <button type="button" aria-pressed={state === choice} key={choice} onClick={event => {
-                      onObserve(key, { ...observation, state: choice, custom: option?.custom ?? observation?.custom });
-                      event.currentTarget.parentElement?.parentElement?.querySelector("button")?.focus();
-                      setStockMenu(undefined);
-                    }}>{stockStates[choice]}</button>)}
-                </div>}
+            <div className={styles.cardSummary}>
+              <button type="button" className={styles.cardHead} aria-expanded={active} aria-controls={active ? detailId : undefined}
+                data-product-trigger="" onClick={() => { setStockMenu(undefined); if (active) closeDetails(); else onSelect(key); }}>
+                <span className={styles.artFrame} aria-hidden="true">
+                  <Image className={styles.productArt} src={art} alt="" width={140} height={140} unoptimized draggable={false}
+                    style={{ transform: consumableArtFraming[art] }} />
+                </span>
+                <span className={styles.title}>
+                  <strong>{label}</strong>
+                  {person && <span className={styles.person}><Image src={"/api/persona-portrait/" + person.toLowerCase()}
+                    width={19} height={19} alt="" unoptimized onError={event => { event.currentTarget.hidden = true; }} />{person}</span>}
+                </span>
+                <ChevronDown size={16} aria-hidden />
+              </button>
+              <div className={styles.cardStatus}>
+                <div className={styles.stock} onBlur={event => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setStockMenu(undefined);
+                }} onKeyDown={event => {
+                  if (event.key === "Escape" && stockMenu === key) {
+                    event.stopPropagation();
+                    event.currentTarget.querySelector("button")?.focus();
+                    setStockMenu(undefined);
+                  }
+                }}>
+                  <button type="button" className={styles.stockButton} disabled={pending}
+                    aria-label={`État du stock · ${label} · ${stockStates[state]}`} aria-expanded={stockMenu === key}
+                    onClick={() => setStockMenu(stockMenu === key ? undefined : key)}>
+                    <i aria-hidden />{stockOptions[state]}<ChevronDown size={12} aria-hidden />
+                  </button>
+                  {stockMenu === key && <div className={styles.stockChoices} role="group" aria-label={"Choisir le stock · " + label}>
+                    {(Object.keys(stockOptions) as StockObservation["state"][]).map(choice =>
+                      <button type="button" aria-pressed={state === choice} key={choice} onClick={event => {
+                        onObserve(key, { ...observation, state: choice, custom: option?.custom ?? observation?.custom });
+                        event.currentTarget.parentElement?.parentElement?.querySelector("button")?.focus();
+                        setStockMenu(undefined);
+                      }}>{stockStates[choice]}</button>)}
+                  </div>}
+                </div>
+                <span className={styles.cardPrice}>{amount.price === undefined ? "Prix inconnu" : <b>{eur(amount.price)}</b>}</span>
+                {planned && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Réachat{quantity > 1 && " ×" + quantity}</span>}
+                {!!option?.receipts?.length && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Acheté</span>}
+                {(observation?.openedOn || observation?.spares !== undefined) && <span className={styles.stockTag}>
+                  {observation.openedOn && "Entamé"}{observation.openedOn && observation.spares !== undefined && " · "}
+                  {observation.spares !== undefined && observation.spares + " d’avance"}
+                </span>}
+                {!planned && uncertain && <span className={styles.uncertain}>Référence à confirmer</span>}
               </div>
-              <span className={styles.cardPrice}>{amount.price === undefined ? "Prix inconnu" : <b>{eur(amount.price)}</b>}</span>
-              {planned && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Réachat{quantity > 1 && " ×" + quantity}</span>}
-              {!!option?.receipts?.length && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Acheté</span>}
-              {(observation?.openedOn || observation?.spares !== undefined) && <span className={styles.stockTag}>
-                {observation.openedOn && "Entamé"}{observation.openedOn && observation.spares !== undefined && " · "}
-                {observation.spares !== undefined && observation.spares + " d’avance"}
-              </span>}
-              {!planned && uncertain && <span className={styles.uncertain}>Référence à confirmer</span>}
             </div>
             {active && <div className={styles.detail} id={detailId}>
               <div className={styles.evidence}>

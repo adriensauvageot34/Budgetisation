@@ -548,14 +548,16 @@ assert.equal(allocatedReview.groceries.initialTarget, "240.00");
 assert.equal(allocatedReview.groceries.target, "205.00", "Applied targets are readable even for Plan-owned categories");
 const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspace.tsx");
 const { ConsumablesPlanner } = require("../src/app/objectifs/consumables-planner.tsx");
-const inventoryHtml = renderToStaticMarkup(React.createElement(ConsumablesPlanner, {
+const inventoryProps = {
   plan: emptyActivityPlan(), facts: { ...emptyActivityFacts(), references: { mascara: { names: ["Mascara de test"], price: 2500 } } },
   stock: {}, jump: 0, pending: false, month: "2026-10", today: "2026-10-14", onChange() {}, onSelect() {}, onObserve() {}, onPurchase() {},
-}));
+};
+const inventoryHtml = renderToStaticMarkup(React.createElement(ConsumablesPlanner, inventoryProps));
 assert.equal((inventoryHtml.match(/<article /gu) ?? []).length, Object.keys(productRows).length);
-assert.match(inventoryHtml, /Mascara de test/u);
 assert.match(inventoryHtml, /Référence à confirmer/u);
 assert.match(inventoryHtml, /Stock à vérifier/u);
+assert.doesNotMatch(inventoryHtml, /Mascara de test/u);
+assert.match(renderToStaticMarkup(React.createElement(ConsumablesPlanner, { ...inventoryProps, selected: "mascara" })), /Mascara de test/u);
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
     templates:[], revision:"fixture" })));

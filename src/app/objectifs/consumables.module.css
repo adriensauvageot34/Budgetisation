@@ -69,7 +69,8 @@
   align-items: start;
 }
 .card {
-  display: grid; align-content: start; min-width: 0; min-height: 112px; padding: 7px 9px; gap: 4px;
+  --art: 88px;
+  display: grid; align-content: start; min-width: 0; padding: 7px 9px; gap: 5px;
   border: 1px solid var(--edge); border-radius: 11px; background: #fffcffcc;
   scroll-margin-block: 72px 15px;
   transition: background-color 170ms, border-color 170ms, box-shadow 170ms;
@@ -77,20 +78,27 @@
 .card:hover { border-color: #c3a9d8; }
 .card[data-planned] { border-color: #b698d0; background: #f8effc; }
 .card[data-selected] { border-color: #956bb2; background: #fcf7ff; box-shadow: 0 4px 14px #59406919; }
-.cardHead {
-  display: grid; grid-template-columns: var(--art, 56px) minmax(0, 1fr) 16px; gap: 7px; align-items: center;
-  margin: 0; padding: 0; min-width: 0; border: 0; background: none; color: var(--ink); text-align: start; cursor: pointer;
+.cardSummary {
+  position: relative; display: grid; align-content: center; gap: 5px; min-height: var(--art);
+  min-width: 0; padding-inline-start: calc(var(--art) + 6px);
 }
-.productArt { width: var(--art, 56px); height: var(--art, 56px); object-fit: contain; }
+.cardHead {
+  display: grid; grid-template-columns: minmax(0, 1fr) 13px; gap: 4px; align-items: start;
+  margin: 0; padding: 2px 0; min-width: 0; border: 0; background: none; color: var(--ink); text-align: start; cursor: pointer;
+}
+.artFrame {
+  position: absolute; inset-inline-start: 0; inset-block-start: 50%; translate: 0 -50%;
+  display: block; width: var(--art); height: var(--art); overflow: clip; cursor: pointer;
+}
+.productArt { display: block; width: 100%; height: 100%; object-fit: contain; }
 .title { display: grid; gap: 3px; align-content: center; min-width: 0; overflow-wrap: anywhere; }
 .title strong { font-size: .84rem; line-height: 1.16; }
 .person { display: flex; gap: 4px; align-items: center; color: var(--muted); font-size: .71rem; }
 .person img { width: 17px; height: 17px; object-fit: cover; border-radius: 50%; }
-.reference { color: var(--muted); font-size: .69rem; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .cardHead > svg { color: var(--accent); transition: transform 170ms; }
 .cardHead[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .cardStatus { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px; font-size: .73rem; }
-.cardPrice { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cardPrice { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cardPrice b { color: var(--ink); }
 .stock { position: relative; }
 .stockButton {
@@ -110,11 +118,12 @@
 .stockChoices button:is([aria-pressed="true"], :hover) { background: #f0e2f9; }
 .uncertain { flex-basis: 100%; color: #76541d; font-size: .67rem; }
 .plannedTag { display: inline-flex; align-items: center; gap: 3px; color: #683d8b; font-size: .71rem; font-weight: 720; }
-.grid[data-focused] .card:not([data-selected]) { --art: 36px; min-height: 70px; padding: 5px 7px; }
-.grid[data-focused] .card:not([data-selected]) :is(.person, .reference, .uncertain) { display: none; }
-.card[data-selected] { --art: 81px; min-height: auto; padding: 10px 12px; }
+.grid[data-focused] .card:not([data-selected]) { --art: 60px; padding: 5px 7px; }
+.grid[data-focused] .card:not([data-selected]) :is(.person, .uncertain) { display: none; }
+.card[data-selected] { --art: 118px; padding: 8px 12px; }
 .card[data-selected] .title strong { font-size: 1rem; }
-.card[data-selected] .reference { display: none; }
+.card[data-selected] .cardStatus { justify-content: flex-start; }
+.card[data-selected] .cardPrice { margin-inline-start: 4px; }
 .detail {
   display: grid; gap: 9px; min-width: 0; border-block-start: 1px solid var(--edge); padding-block-start: 8px;
   animation: detail-in 170ms ease-out;
@@ -133,6 +142,10 @@
 @container (min-width: 676px) {
   .grid[data-focused] { --compact-row: 78px; grid-auto-rows: minmax(var(--compact-row), auto); }
   .grid[data-focused] .card[data-selected] { grid-row: span var(--detail-rows, 4); }
+}
+@container (max-width: 447px) {
+  .card { --art: 72px; }
+  .card[data-selected] { --art: 92px; }
 }
 
 .sidebar {
