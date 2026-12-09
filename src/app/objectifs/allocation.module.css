@@ -230,9 +230,10 @@
   .sideContent:has(> .insightDetails[name="allocation-reading"][open]) .scenarios > small { display: none; }
   .studio:not([data-view="impact"]) .gauge,
   .studio:has(.sideContent > details[name="allocation-reading"][open]) .gauge { height: clamp(45px, 8.8dvh, 74px); }
-  .projectForm:has(> .insightDetails[open]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .projectForm:has(> .insightDetails[open]) > :not(.projectChoice) { grid-column: 1 / -1; }
-  .projectForm .projectChoice, .projectForm .projectChoice select { min-width: 0; }
+  .projectForm:has(> .insightDetails[open]) { grid-template-columns: minmax(0, .87fr) minmax(0, 1.13fr); gap: 4px 6px; }
+  .projectForm:has(> .insightDetails[open]) > :not(.projectName, .projectBudget, .projectChoice) { grid-column: 1 / -1; }
+  .projectForm:has(> .insightDetails[open]) > .projectName { align-self: center; }
+  .projectForm :is(.projectName, .projectBudget, .projectChoice, .projectChoice select) { min-width: 0; }
 }
 @media (min-width: 1750px) {
   .envelopes { grid-template-columns: repeat(8, minmax(0, 1fr)); }

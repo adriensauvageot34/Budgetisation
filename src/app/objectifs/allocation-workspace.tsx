@@ -254,7 +254,7 @@ function ProjectEditor({ month, today, cash, project, facts, draft, pending, onC
     if (complete && !pending && (project || draft.projects.length < maximumProjects))
       onCommit({ ...value, id: value.id || crypto.randomUUID(), label: value.label.trim() }, from);
   }}>
-    <label htmlFor={labelId}>Nom du projet<input id={labelId} maxLength={70} value={value.label} required
+    <label className={styles.projectName} htmlFor={labelId}>Nom du projet<input id={labelId} maxLength={70} value={value.label} required
       placeholder="Week-end à Fontès" onChange={event => setValue({ ...value, label: event.currentTarget.value })} /></label>
     <div className={styles.projectBudget} data-locked={value.locked || undefined}>
       <label>Type<select value={value.kind} disabled={value.locked} onChange={event => setValue({ ...value, kind: event.currentTarget.value as AllocationProject["kind"], links: [] })}>
