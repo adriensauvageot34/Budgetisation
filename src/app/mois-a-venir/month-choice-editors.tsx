@@ -2,35 +2,34 @@
 import { MonthSavingEditor } from "./month-saving-editor";
 import { LockKeyhole } from "lucide-react";
 import { useState } from "react";
+import Link from "next/link";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import type { MonthControlModel } from "./month-control-center";
 import { useMonthLocalFocus } from "./month-control-focus";
 import { ControlFormFields } from "./currency-stepper";
 import { updateMonthInputs } from "./actions";
 import { controlMoney as money, controlMonth } from "@/domain/phase2/month-control-display";
 import { relativeAmountDraft } from "@/domain/phase2/month-choice-ui-draft";
-import { LocalChoiceScreen, ChoiceTile, RelativeAmountControl, PercentStepper, TargetGauge, primary, secondary } from "./month-choice-controls";
+import { LocalChoiceScreen, ChoiceTile, RelativeAmountControl, PercentStepper, primary, secondary } from "./month-choice-controls";
 import material from "./month-material.module.css";
 import styles from "./month-control-center.module.css";
 type Category = MonthControlModel["categoryControls"][number];
 type Saving = MonthControlModel["savings"][number];
 
+function ObjectiveDestination({ model, title }: { model: MonthControlModel; title: string }) {
+  const { openEntity } = useMonthLocalFocus();
+  return <LocalChoiceScreen title={title} backLabel="Piloter mon mois" back={() => openEntity("pilot")}>
+    <Link className={primary} href={goalsHref(model.targetMonth)}>Ouvrir les objectifs du mois</Link>
+  </LocalChoiceScreen>;
+}
+
 export function TargetFocus({ model, category }: { model: MonthControlModel; category: Category }) {
-  const { openEntity } = useMonthLocalFocus(), [amount, setAmount] = useState(category.target ?? category.forecast), [clearing, setClearing] = useState(false);
-  return <form action={updateMonthInputs} className={styles.choiceForm} data-control-focus={`category:${category.key}`} data-after-save="pilot"><ControlFormFields month={model.targetMonth} intent={clearing ? "clear-category-target" : "save-category-target"} values={{ categoryKey: category.key }} />
-    <LocalChoiceScreen title={category.label} backLabel="Retour à Piloter mon mois" subtitle={`Prévision actuelle ≈ ${money(category.forecast)}`} back={() => openEntity("pilot")} footer={<><button type="button" className={styles.textAction} onClick={() => openEntity("pilot")}>Précédent</button><button className={primary}>{clearing ? "Confirmer le retrait" : "Enregistrer le budget cible"}</button></>}>
-      {clearing ? <p>Retirer ce budget cible pour ce mois ?</p> : <><RelativeAmountControl reference={category.forecast} initial={amount} name="categoryTarget" label="Votre budget cible" onChange={setAmount} /><div className={styles.targetComparison}><TargetGauge forecast={category.forecast} realized={category.realized} target={amount} /><p>{model.reliability.importsMissing === false ? "Réalisé" : "Réel observé"} {money(category.realized, true)}{model.reliability.importsMissing !== false && " · À consolider"}{category.capabilities.adjustability === "FIXED" && " · Suivi uniquement"}</p></div></>}
-      {category.target !== null && <button className={styles.textAction} type="button" onClick={() => setClearing(!clearing)}>{clearing ? "Garder le budget cible" : "Retirer ce budget cible"}</button>}
-    </LocalChoiceScreen></form>;
+  return <ObjectiveDestination model={model} title={category.label} />;
 }
 export function GoalFocus({ model }: { model: MonthControlModel }) {
-  const { openEntity } = useMonthLocalFocus(), [clearing, setClearing] = useState(false);
-  const reference = Number(model.projectionSummary.economic?.central) > 0 ? model.projectionSummary.economic!.central : "0.00", [amount, setAmount] = useState(model.settings.goal ?? reference);
-  return <form action={updateMonthInputs} className={styles.choiceForm} data-control-focus="global-goal" data-after-save="pilot"><ControlFormFields month={model.targetMonth} intent={clearing ? "clear-month-goal" : "save-month-goal"} />
-    <LocalChoiceScreen title="Votre objectif de fin de mois" backLabel="Piloter mon mois" subtitle={`Fin de mois estimée ${money(model.projectionSummary.economic?.central)}`} back={() => openEntity("pilot")} footer={<><button type="button" className={styles.textAction} onClick={() => openEntity("pilot")}>Précédent</button><button className={primary}>{clearing ? "Confirmer le retrait" : "Enregistrer l’objectif"}</button></>}>
-      {clearing ? <p>Retirer l’objectif pour ce mois ?</p> : <><div className={styles.goalWorkbench}><div><span>Projection actuelle</span><strong>{money(reference)}</strong><span>{Number(amount) > Number(reference) ? "Marge nécessaire" : "Objectif atteint"}</span><strong>{money(Math.abs(Number(amount) - Number(reference)).toFixed(2))}</strong></div><label className={styles.exactLabel}>Objectif (€)<input autoFocus className={material.field} name="monthGoal" type="number" min="0" step="0.01" required value={amount} onChange={event => setAmount(event.target.value)} /><span className={styles.quickChoices}>{[5,10,20].map(percent => <button type="button" key={percent} className={styles.smallChoice} onClick={() => setAmount(relativeAmountDraft(reference,percent))}>+{percent} %</button>)}</span></label></div></>}
-      {model.settings.goal !== null && <button className={styles.textAction} type="button" onClick={() => setClearing(!clearing)}>{clearing ? "Garder l’objectif" : "Retirer l’objectif"}</button>}
-    </LocalChoiceScreen></form>;
+  return <ObjectiveDestination model={model} title="Objectif de fin de mois" />;
 }
+
 export function AdjustmentFocus({ model, category }: { model: MonthControlModel; category: Category }) {
   const { openEntity } = useMonthLocalFocus();
   const setting = model.settings.assumptions[category.key], reference = model.habitualControls.find(row => row.key === category.key)?.reducibleRemaining ?? category.reducibleRemaining;

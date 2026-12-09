@@ -156,7 +156,7 @@ export function ForecastHeaderPopover({ label, value, children, outcome = false,
     <summary data-forecast-outcome={outcome || undefined}><span>{label}</span>{value && <strong aria-live={outcome ? "polite" : undefined}>{value}</strong>}{caption && <small>{caption}</small>}<ChevronDown size={12} aria-hidden /></summary>
     <div className={styles.snapshotPopover} onClick={event => {
       const target = event.target as Element;
-      if (target.closest("a, button") && !target.closest("[data-month-goal-editor], [data-forecast-preserve]"))
+      if (target.closest("a, button") && !target.closest("[data-forecast-preserve]"))
         event.currentTarget.parentElement?.removeAttribute("open");
     }}>{children}</div>
   </details>;

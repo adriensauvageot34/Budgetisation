@@ -27,6 +27,7 @@ export type MonthGoalRange = Readonly<{ low: string; central: string; high: stri
 export type MonthGoalReading = {
   key: MonthGoalKey;
   target: string | null;
+  initialTarget?: string;
   projected: string | null;
   /** Positive means room under a spending target or above the closing floor. */
   headroom: string | null;

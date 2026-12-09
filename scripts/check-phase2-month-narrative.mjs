@@ -376,7 +376,51 @@ assert.match(html, /data-forecast-module="month-goals".*Objectifs du mois.*data-
 assert.match(html, /Voiture, travail et activités<\/button>/u);
 const sampleScenario = deriveMonthScenario(live, inputs, null, "2026-10-01");
 assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-work-manon" } }),
-  /data-goal-comparison="work-manon".*data-month-goal-editor="work-manon"/u);
+  /data-goal-comparison="work-manon".*data-month-goal-progress="work-manon".*href="\/objectifs\?month=2026-10"/u);
+assert.doesNotMatch(renderStory({ scenario: sampleScenario, initialFocus: { row: "groceries" } }), /data-month-goal-editor|Montant cible/u);
+const { allocationBalance, allocationPosts, allocationTargets, changeEnvelope, changeProject,
+  readAllocationAmount, rebalanceAllocation, seedAllocation, parseAllocationDraft, parseSavedAllocation } =
+  require("../src/domain/phase2/month-allocation.ts");
+const allocationFacts = { central: 200000, prudent: 194000, fixed: 50000, savings: 100000, protectedOther: 15000, partial: false,
+  posts: Object.fromEntries(allocationPosts.map(key => [key, { estimate: 0, engaged: 0, floor: 0 }])),
+  sources: [{ id: "card:linked", label: "Billets", covered: 2500, engaged: 2500, kind: "outing" }] };
+allocationFacts.posts.groceries = { estimate: 24000, engaged: 7500, floor: 20000 };
+allocationFacts.posts.activities = { estimate: 6000, engaged: 2000, floor: 0 };
+allocationFacts.posts["tobacco-vape"] = { estimate: 2000, engaged: 2000, floor: 0 };
+const allocation = seedAllocation(allocationFacts, {}, null);
+assert.equal(allocationBalance(allocationFacts, allocation).free, 3000);
+const shifted = changeEnvelope(allocationFacts, allocation, "groceries", 29500);
+assert.equal(shifted.envelopes.activities.cents, 3500);
+assert.equal(allocationBalance(allocationFacts, shifted).remainder, 0);
+const locked = structuredClone(allocation);
+locked.envelopes.activities.locked = true;
+assert.equal(changeEnvelope(allocationFacts, locked, "groceries", 29500).envelopes.activities.cents, 6000);
+assert.equal(allocationBalance(allocationFacts, changeEnvelope(allocationFacts, locked, "groceries", 29500)).free, -2500);
+const newProject = { id: "project:one", label: "Sortie", kind: "outing", cents: 4500, locked: true, links: ["card:linked"] };
+const projectDraft = changeProject(allocationFacts, allocation, newProject, "activities");
+assert.equal(projectDraft.envelopes.activities.cents, 4000);
+assert.equal(allocationBalance(allocationFacts, projectDraft).projectTotal, 2000);
+assert.equal(allocationBalance(allocationFacts, projectDraft).free, 3000);
+assert.equal(allocationTargets(allocationFacts, projectDraft).activities, 6000);
+const cautious = rebalanceAllocation(allocationFacts, { ...projectDraft, basis: "prudent", minimum: 2500 });
+assert.deepEqual(cautious.projects, projectDraft.projects);
+assert.equal(cautious.envelopes.groceries.cents, 20500);
+assert.equal(allocationBalance(allocationFacts, cautious).free, 0);
+assert.equal(readAllocationAmount("12,03"), 1203);
+assert.equal(readAllocationAmount("12.034"), null);
+assert.deepEqual(parseAllocationDraft(cautious), cautious);
+assert.throws(() => parseAllocationDraft({ ...cautious, projects: [newProject, { ...newProject, id: "project:other" }] }), /ALLOCATION_DUPLICATE/u);
+const opening = { date: "2026-10-01", targets: allocationTargets(allocationFacts, projectDraft) };
+const savedAllocation = parseSavedAllocation({ ...cautious, opening, updatedOn: "2026-10-02" });
+assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
+assert.equal(projectRealizedGoalPosts({ ...withoutTarget, categoryTargets: { groceries: "205.00" }, allocation: savedAllocation }, [], true).groceries.initialTarget, "240.00");
+const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspace.tsx");
+const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
+  React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
+    templates:[], revision:"fixture" })));
+assert.equal((allocationHtml.match(/type="range"/gu) ?? []).length, allocationPosts.length);
+for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs"])
+  assert(allocationHtml.includes(label));
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);
 const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },
   initialFocus: { row: "planned" } });

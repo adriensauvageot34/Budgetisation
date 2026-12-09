@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import type { MonthControlModel } from "./month-control-center";
 import type { previewMonthControlCenter } from "./actions";
 import type { MonthChoiceOperation } from "@/domain/phase2/month-choice-contract";
 import { controlMoney as money, controlMonth } from "@/domain/phase2/month-control-display";
 import { useMonthLocalFocus } from "./month-control-focus";
 import { LocalChoiceScreen, primary } from "./month-choice-controls";
-import { ControlFormFields } from "./currency-stepper";
-import { updateMonthInputs } from "./actions";
 import material from "./month-material.module.css";
 import { MonthPreviewStatus } from "./month-preview-status";
 import { pilotCandidates } from "./month-pilot-scenario";
@@ -39,15 +39,15 @@ export function MonthPilotEditor({ model, category, trial, operations, pending, 
     if (Number(value) === Number(category.forecast)) reset();
     else if (/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value)) replaceDraft({ kind: "CATEGORY", categoryKey: category.key, strategy: "TEST_AMOUNT", amount: value, ...(testOrigin ? { testOrigin } : {}) });
   };
-  const targetForm = (value: string, label: string) => <form action={updateMonthInputs} data-after-save={`pilot:category:${category.key}`}><ControlFormFields month={model.targetMonth} intent="save-category-target" values={{ categoryKey: category.key, categoryTarget: value }} /><button className={styles.textAction} disabled={!model.editable || pending || !category.capabilities.targetAllowed}>{label}</button></form>;
+  const targetLink = model.editable && category.capabilities.targetAllowed && <Link className={styles.textAction} href={goalsHref(model.targetMonth)}>Régler dans Objectifs</Link>;
   const changed = !!op || !!error;
-  const footer = changed ? <><button type="button" className={styles.textAction} onClick={() => { reset(); setError(null); setAmount(category.forecast); }}>{operations.length > 1 ? `Retirer ${category.label} du scénario` : "Annuler le test"}</button>{fresh && tested && Number(tested.forecast) !== Number(category.target ?? -1) && Number(tested.forecast) !== Number(category.forecast) && targetForm(tested.forecast, category.target === null ? `Définir ${money(tested.forecast)} comme cible` : `Remplacer la cible par ${money(tested.forecast)}`)}<button type="button" className={primary} disabled={!fresh || !trial?.applicable} onClick={apply}>{operations.length > 1 ? `Appliquer les ${operations.length} changements` : `Appliquer à ${controlMonth(model.targetMonth)}`}</button></> : undefined;
+  const footer = changed ? <><button type="button" className={styles.textAction} onClick={() => { reset(); setError(null); setAmount(category.forecast); }}>{operations.length > 1 ? `Retirer ${category.label} du scénario` : "Annuler le test"}</button>{fresh && tested && Number(tested.forecast) !== Number(category.target ?? -1) && Number(tested.forecast) !== Number(category.forecast) && targetLink}<button type="button" className={primary} disabled={!fresh || !trial?.applicable} onClick={apply}>{operations.length > 1 ? `Appliquer les ${operations.length} changements` : `Appliquer à ${controlMonth(model.targetMonth)}`}</button></> : undefined;
   const shortcut = (label: string, value: string | null | undefined) => value !== null && value !== undefined && Number(value) !== Number(amount) && Number(value) >= Number(category.irreversibleFloor) && !blocked && category.capabilities.adjustability === "ADJUSTABLE" ? <button type="button" className={styles.contextShortcut} aria-label={`Tester ${label.toLowerCase()} : ${money(value)}`} onClick={() => commit(value)}>{label}<strong>{money(value)}</strong></button> : <span>{label}<strong>{value === null || value === undefined ? "—" : money(value)}</strong></span>;
   return <LocalChoiceScreen kind="pilot-category" title={category.label} backLabel="Piloter mon mois" back={() => openEntity("pilot")} footer={footer}>
     <div className={styles.categoryContextBand}>
       {shortcut("Habituel", model.habitualControls.find(row => row.key === category.key)?.forecast)}
       <div>{shortcut("Prévu ce mois", category.forecast)}{model.settings.assumptions[category.key] && <small>Ajusté</small>}</div>
-      <div>{shortcut("Cible", category.target)}{category.target === null && !op && !error && targetForm(category.forecast, "+ Définir une cible")}</div>
+      <div>{shortcut("Cible", category.target)}{category.target === null && !op && !error && targetLink}</div>
       <span>Déjà dépensé<strong>{money(category.realized, true)} observés</strong>{model.reliability.importsMissing !== false && <small>À consolider</small>}</span>
     </div>
     <div className={styles.pilotInteraction} data-pilot-category={category.key}>

@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Target } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { type MonthGoalReading, type MonthGoalTrial } from "@/domain/phase2/month-goal-tracking";
 import { forecastExtraAmount } from "@/domain/phase2/forecast-extra";
-import { previewGoalOuting, saveTrackedMonthGoal, tryTrackedMonthGoal } from "./month-goal-actions";
+import { previewGoalOuting } from "./month-goal-actions";
 import { ForecastJump, useForecastTrialResult } from "./forecast-decision";
 import { MonthGoalComparison } from "@/components/layout/month-goal-comparison";
 import { goalMoney, goalGapLabel } from "./month-goal-display";
@@ -17,52 +16,17 @@ export function ForecastGoalComparison({ reading }: { reading: MonthGoalReading 
   return <MonthGoalComparison reading={trial?.target === reading.target ? trial : reading} />;
 }
 
-export function MonthGoalEditor({ month, label, reading, mode, actionRow, compact = false }: {
-  month: string; label: string; reading: MonthGoalReading; mode: "edit" | "trial" | "read";
-  actionRow?: string; compact?: boolean;
-}) {
-  const router = useRouter();
-  const appliedTrial = useForecastTrialResult();
-  const [pending, start] = useTransition();
-  const [amount, setAmount] = useState(reading.target ?? "");
-  const [message, setMessage] = useState("");
-  const [trial, setTrial] = useState<MonthGoalReading>();
-  const active = appliedTrial?.goals?.[reading.key];
-  const current = trial ?? (active?.target === reading.target ? active : undefined) ?? reading;
-  const isEnd = current.key === "end";
+export function MonthGoalProgress({ reading }: { reading: MonthGoalReading }) {
+  const active = useForecastTrialResult()?.goals?.[reading.key];
+  const current = active && active.target === reading.target ? active : reading;
   const facts = [
     [current.actual ? "Observé" : "Observé dans les imports", current.observed],
     ["Confirmé par vous", current.confirmedByUser], ["Sur des cartes prévues", current.planned],
     ["Réservé, à vérifier", current.reserved], ["Encore estimé", current.estimated],
   ].filter((entry): entry is [string, string] => typeof entry[1] === "string" && Number(entry[1]) !== 0);
 
-  function apply(value: string | null) {
-    start(async () => {
-      setMessage("");
-      if (mode === "trial") {
-        const result = value === null ? undefined : await tryTrackedMonthGoal(reading, value);
-        setTrial(result ?? undefined);
-        if (value !== null && !result) setMessage("Vérifie le montant saisi.");
-        if (value === null) setAmount("");
-        return;
-      }
-      const result = await saveTrackedMonthGoal(month, reading.key, value);
-      setMessage(result.ok ? "Objectif enregistré." : result.message);
-      if (result.ok) {
-        if (value === null) setAmount("");
-        router.refresh();
-      }
-    });
-  }
-
-  return <section className={styles.goal} data-month-goal-editor={current.key} data-compact={compact || undefined} aria-label={label}>
-    <strong className={styles.title}><Target size={15} aria-hidden />{label}</strong>
-    {!compact && (current.target !== null || mode === "trial") && <dl className={styles.totals}>
-      <div><dt>{isEnd ? "Budget après épargne" : reading.actual ? "Dépensé" : "Prévu sur le mois"}</dt><dd>{goalMoney(current.projected)}</dd></div>
-      {current.target !== null && <div><dt>{isEnd ? "Minimum à garder" : "Objectif"}</dt><dd>{goalMoney(current.target)}</dd></div>}
-      {current.target !== null && <div data-over={Number(current.headroom) < 0 || undefined}><dt>{current.partial ? "Écart provisoire" : "Écart à l’objectif"}</dt><dd>{goalGapLabel(current)}</dd></div>}
-    </dl>}
-    {!compact && current.target !== null && !current.actual && facts.length > 0 && <dl className={styles.facts}>
+  return <section className={styles.goal} data-month-goal-progress={current.key} aria-label="Suivi de l’objectif">
+    {facts.length > 0 && <dl className={styles.facts}>
       {facts.map(([text, value]) => <div key={text}><dt>{text}</dt><dd>{goalMoney(value)}</dd></div>)}
     </dl>}
     {current.target !== null && !current.actual && current.remainingAllowance != null && <small>
@@ -74,24 +38,6 @@ export function MonthGoalEditor({ month, label, reading, mode, actionRow, compac
     {current.commuteFuel && <small>
       Trajets domicile-travail de Manon · {goalMoney(current.commuteFuel.low)} à {goalMoney(current.commuteFuel.high)} de carburant estimé, compris dans Voiture.
     </small>}
-    {reading.comparable && mode !== "read" && <div className={styles.reference}>
-      <small>Repère habituel {goalMoney(reading.comparable.low)} à {goalMoney(reading.comparable.high)}</small>
-      <button type="button" onClick={() => setAmount(reading.comparable!.central)}>Choisir {goalMoney(reading.comparable.central)}</button>
-    </div>}
-    {mode !== "read" && <form className={styles.form} onSubmit={event => {
-      event.preventDefault();
-      if (amount.trim() && !pending) apply(amount);
-    }}>
-      <label>{isEnd ? "Montant à garder" : "Montant cible"} <span><input inputMode="decimal" value={amount} maxLength={12}
-        onChange={event => setAmount(event.target.value)} /> €</span></label>
-      <button type="submit" disabled={pending || !amount.trim()}>{mode === "trial" ? "Comparer" : "Enregistrer"}</button>
-      {(mode === "trial" ? trial : reading.target !== null) && <button type="button" disabled={pending} onClick={() => apply(null)}>Retirer</button>}
-    </form>}
-    {mode === "trial" && <small>Essai rétrospectif · objectif temporaire.</small>}
-    {message && <small role="status">{message}</small>}
-    {actionRow && Number(current.headroom) < 0 && <div className={styles.reference}>
-      <ForecastJump row={actionRow}>Voir ce qui peut bouger</ForecastJump>
-    </div>}
   </section>;
 }
 

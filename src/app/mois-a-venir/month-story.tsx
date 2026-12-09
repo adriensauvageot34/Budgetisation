@@ -15,7 +15,7 @@ import { economicObservationIdentity, economicObservations } from "@/server/phas
 import { matchesForecastCategory } from "@/server/phase2/remaining-month-forecast";
 import type { EconomicReferenceEntry, StatisticalComponent } from "@/server/phase2/month-reference";
 import type { ReactNode } from "react";
-import { ForecastGoalComparison, MonthGoalEditor } from "./month-goal-controls";
+import { ForecastGoalComparison, MonthGoalProgress } from "./month-goal-controls";
 import { ResourceEditor } from "./resource-editor";
 import { PlannedExpensesControl } from "./planned-expenses-control";
 import type { PlannedExpenseCard } from "./planned-expenses-projection";
@@ -50,6 +50,7 @@ import { summarizeCardTracking, trackPlannedCards } from "@/server/phase2/card-t
 import { bankExpenseTotal, estimatedMonthSpending } from "@/server/phase2/forecast-spending-summary";
 import { projectForecastLeisureDetail } from "@/server/phase2/forecast-leisure-detail";
 import { isAdditionalMonthGoalPost } from "@/domain/phase2/month-goal-tracking";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { ForecastLeisureTiles } from "./forecast-leisure-detail";
 import styles from "./forecast-dashboard.module.css";
 
@@ -438,7 +439,10 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
       id: "goal-" + goal.key, label: goal.key,
       goalGroup: isAdditionalMonthGoalPost(goal.key) ? "additional" : "main",
       readout: <ForecastGoalComparison key={goal.key} reading={goal} />,
-      detail: readOnly && !simulation ? undefined : <MonthGoalEditor key={goal.key} month={targetMonth} label="Objectif du poste" reading={goal} mode={monthGoals.mode} />,
+      detail: <>
+        <MonthGoalProgress reading={goal} />
+        {!readOnly && <Link href={goalsHref(targetMonth)}>Régler dans Objectifs</Link>}
+      </>,
     })),
   });
   if (minimum) right.push({

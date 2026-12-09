@@ -17,7 +17,7 @@ import { readMonthGoalReview } from "@/server/phase2/read-month-goals";
 import { withRealizedBudgetGoalAmounts } from "@/server/phase2/month-goals";
 import { readForecastReview } from "@/server/phase2/forecast-review";
 import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
-import { forecastFocusHref } from "../../forecast-links";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { day, forecastMoney } from "../../forecast-budget";
 import { monthLabel } from "../../composer/display";
 import { realizedBudgetReading } from "@/features/history-v2/realized-budget-reading";
@@ -66,9 +66,9 @@ export default async function ComposerBalancePage({
   );
 
   return <ComposerBalanceDashboard key={month} month={month} initialState={initialState} budgetReading={budgetReading} savings={savings}
-    livret={livret} goals={withRealizedBudgetGoalAmounts(goals, budgetReading.rows)}
+    livret={livret} goals={withRealizedBudgetGoalAmounts(goals, budgetReading.rows, budgetReading.basis)}
     goalsAction={followingMonth >= currentMonth && forecastWindowMonths.includes(followingMonth) && <Link
-      href={forecastFocusHref(followingMonth, { row: "goal-groceries" })} prefetch={false}>
+      href={goalsHref(followingMonth)} prefetch={false}>
       Ouvrir les objectifs de {monthLabel(followingMonth).toLocaleLowerCase("fr-FR")} <span aria-hidden>→</span>
     </Link>}
     toolbarClassName={styles.compactToolbar}
@@ -89,7 +89,7 @@ export default async function ComposerBalancePage({
             <dt>{row.label}</dt><dd>{forecastMoney(row.planned)} prévus · {forecastMoney(row.actual)} constatés · <b>{Number(row.gap) > 0 ? "+" : ""}{forecastMoney(row.gap)}</b></dd>
             {Number(row.gap) > 0 && row.largest && <small>Plus gros achat constaté · {row.largest.label} · {forecastMoney(row.largest.amount)}</small>}
             {forecastWindowMonths.includes(nextForecastMonth(month)) && ["groceries", "tobacco-vape", "household-restaurants"].includes(row.key) &&
-              <Link href={forecastFocusHref(nextForecastMonth(month), { row: row.key === "household-restaurants" ? "leisure" : row.key })}>Revoir l’objectif du mois suivant</Link>}
+              <Link href={goalsHref(nextForecastMonth(month))}>Revoir l’objectif du mois suivant</Link>}
           </div>)}</dl>
       </div>} />;
 }

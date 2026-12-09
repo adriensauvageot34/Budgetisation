@@ -49,6 +49,8 @@ async function mutateMonthInputs(form: FormData, controlCenter = false): Promise
     {forecast:directForecast,monthInputs:stored.inputs,externalIntents:expenses,asOfDate:planningDate(household.timezone)});
   const forecast=effective.forecast,current:MonthInputs=monthInputsSchema.parse(effective.inputs);
   const intent = field(form, "intent");
+  if (current.decision?.allocation && ["save-month-goal", "clear-month-goal", "save-category-target", "clear-category-target", "save-reserve"].includes(intent))
+    throw new TypeError("MONTH_ALLOCATION_MANAGED");
   if (["update-declared-savings", "remove-declared-outflow"].includes(intent)) {
     const saving = current.declaredOutflows.find(item => item.id === field(form, "outflowId"));
     if (!saving || saving.adjustability === "PROTECTED") throw new TypeError("MONTH_CHOICE_SAVINGS_PROTECTED_OR_UNKNOWN");

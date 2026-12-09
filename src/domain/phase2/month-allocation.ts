@@ -1,0 +1,202 @@
+import { monthGoalPosts, type MonthGoalKey } from "./month-goal-tracking";
+
+export const allocationLabels = {
+  groceries: monthGoalPosts.groceries,
+  "tobacco-vape": monthGoalPosts["tobacco-vape"],
+  vehicle: monthGoalPosts.vehicle,
+  "work-adrien": monthGoalPosts["work-adrien"],
+  "work-manon": monthGoalPosts["work-manon"],
+  "household-restaurants": monthGoalPosts["household-restaurants"],
+  activities: monthGoalPosts.activities,
+  "other-leisure": "Autres achats et loisirs",
+} as const;
+export type AllocationPost = keyof typeof allocationLabels;
+export const allocationPosts = Object.keys(allocationLabels) as AllocationPost[];
+export const allocationExpression = /^[0-9]{1,9}(?:[.,][0-9]{1,2})?$/u;
+export const maximumAllocation = 99_999_999_999;
+export const maximumProjects = 12;
+
+export type AllocationEnvelope = { cents: number; floor: number; locked: boolean; priority: "first" | "normal" | "last" };
+export type AllocationProject = { id: string; label: string; kind: "outing" | "savings"; cents: number;
+  locked: boolean; links: string[] };
+export type AllocationDraft = {
+  minimum: number; basis: "central" | "prudent";
+  envelopes: Record<AllocationPost, AllocationEnvelope>;
+  projects: AllocationProject[];
+};
+export type AllocationCheckpoint = { date: string; targets: Partial<Record<MonthGoalKey, number>> };
+export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; updatedOn: string };
+export type AllocationSource = { id: string; label: string; covered: number; engaged: number; kind: AllocationProject["kind"] };
+export type AllocationFacts = {
+  central: number | null; prudent: number | null;
+  fixed: number; savings: number; protectedOther: number;
+  partial: boolean;
+  posts: Record<AllocationPost, { estimate: number; engaged: number; floor: number; low?: number; high?: number }>;
+  sources: AllocationSource[];
+};
+
+const isPost = (key: string): key is AllocationPost => Object.hasOwn(allocationLabels, key);
+const object = (raw: unknown): Record<string, unknown> => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("ALLOCATION_INVALID");
+  return raw as Record<string, unknown>;
+};
+const cents = (raw: unknown): number => {
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0 || raw > maximumAllocation)
+    throw new TypeError("ALLOCATION_AMOUNT_INVALID");
+  return raw;
+};
+const lock = (raw: unknown): boolean => {
+  if (typeof raw !== "boolean") throw new TypeError("ALLOCATION_LOCK_INVALID");
+  return raw;
+};
+const id = (raw: unknown): string => {
+  if (typeof raw !== "string" || !/^[a-z0-9:-]{1,96}$/iu.test(raw)) throw new TypeError("ALLOCATION_ID_INVALID");
+  return raw;
+};
+export const allocationDecimal = (c: number) => (c / 100).toFixed(2);
+export function readAllocationAmount(value: string) {
+  if (!allocationExpression.test(value)) return null;
+  const [whole, fraction = ""] = value.replace(",", ".").split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+export function parseAllocationDraft(raw: unknown): AllocationDraft {
+  const input = object(raw), envelopes = object(input.envelopes);
+  if (input.basis !== "central" && input.basis !== "prudent" || Object.keys(envelopes).some(key => !isPost(key)))
+    throw new TypeError("ALLOCATION_INVALID");
+  const rows = allocationPosts.map(key => {
+    const row = object(envelopes[key]);
+    if (row.priority !== "first" && row.priority !== "normal" && row.priority !== "last")
+      throw new TypeError("ALLOCATION_PRIORITY_INVALID");
+    return [key, { cents: cents(row.cents), floor: cents(row.floor), locked: lock(row.locked), priority: row.priority }];
+  });
+  if (!Array.isArray(input.projects) || input.projects.length > maximumProjects) throw new TypeError("ALLOCATION_PROJECTS_INVALID");
+  const projects = input.projects.map(raw => {
+    const row = object(raw);
+    if (row.kind !== "outing" && row.kind !== "savings" || typeof row.label !== "string" || !row.label.trim()
+      || row.label.trim().length > 70 || !Array.isArray(row.links) || row.links.length > 12)
+      throw new TypeError("ALLOCATION_PROJECT_INVALID");
+    return { id: id(row.id), label: row.label.trim(), kind: row.kind, cents: cents(row.cents),
+      locked: lock(row.locked), links: row.links.map(id) } satisfies AllocationProject;
+  });
+  const links = projects.flatMap(row => row.links);
+  if (new Set(projects.map(row => row.id)).size !== projects.length || new Set(links).size !== links.length)
+    throw new TypeError("ALLOCATION_DUPLICATE");
+  return { basis: input.basis, minimum: cents(input.minimum), envelopes: Object.fromEntries(rows) as AllocationDraft["envelopes"], projects };
+}
+
+export function parseSavedAllocation(raw: unknown): SavedAllocation {
+  const input = object(raw), opening = object(input.opening);
+  const date = (value: unknown) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) throw new TypeError("ALLOCATION_DATE_INVALID");
+    return value;
+  };
+  const keys = [...allocationPosts, "leisure", "end"];
+  const targets = Object.fromEntries(Object.entries(object(opening.targets)).map(([key, value]) => {
+    if (!keys.includes(key)) throw new TypeError("ALLOCATION_FIRST_TARGET_INVALID");
+    return [key, cents(value)];
+  }));
+  return { ...parseAllocationDraft(input), updatedOn: date(input.updatedOn), opening: { date: date(opening.date), targets } };
+}
+
+export const envelopeFloor = (facts: AllocationFacts, key: AllocationPost, row: AllocationEnvelope) =>
+  Math.max(row.floor, facts.posts[key].floor, facts.posts[key].engaged);
+export function projectAllocation(facts: AllocationFacts, project: AllocationProject) {
+  const links = facts.sources.filter(link => link.kind === project.kind && project.links.includes(link.id));
+  const covered = links.reduce((sum, link) => sum + link.covered, 0);
+  const engaged = links.reduce((sum, link) => sum + link.engaged, 0);
+  return { covered, engaged, additional: Math.max(0, project.cents - covered) };
+}
+
+export function allocationBalance(facts: AllocationFacts, draft: AllocationDraft) {
+  const resources = facts[draft.basis];
+  const allocated = allocationPosts.reduce((sum, key) => sum + draft.envelopes[key].cents, 0);
+  const projectTotal = draft.projects.reduce((sum, project) => sum + projectAllocation(facts, project).additional, 0);
+  const remainder = resources === null ? null : resources - facts.fixed - facts.savings - facts.protectedOther - allocated - projectTotal;
+  return { resources, allocated, projectTotal, remainder, free: remainder === null ? null : remainder - draft.minimum,
+    belowFloor: allocationPosts.filter(key => draft.envelopes[key].cents < envelopeFloor(facts, key, draft.envelopes[key])),
+    badProjects: draft.projects.filter(project => project.cents < projectAllocation(facts, project).engaged),
+  };
+}
+
+const preferredOrder: readonly AllocationPost[] = [
+  "other-leisure", "household-restaurants", "activities", "tobacco-vape", "groceries", "vehicle", "work-adrien", "work-manon",
+];
+const order = { first: 0, normal: 1, last: 2 } as const;
+
+/** Adjust only the available part of unlocked envelopes, keeping all amounts in cents. */
+export function rebalanceAllocation(facts: AllocationFacts, draft: AllocationDraft, options: {
+  edited?: AllocationPost | string; from?: AllocationPost; transfer?: number;
+} = {}): AllocationDraft {
+  const envelopes = { ...draft.envelopes };
+  function reduce(key: AllocationPost, wanted: number) {
+    const row = envelopes[key];
+    if (row.locked || key === options.edited) return 0;
+    const amount = Math.min(wanted, Math.max(0, row.cents - envelopeFloor(facts, key, row)));
+    if (amount > 0) envelopes[key] = { ...row, cents: row.cents - amount };
+    return amount;
+  }
+  if (options.from && options.transfer) reduce(options.from, options.transfer);
+  const balance = allocationBalance(facts, { ...draft, envelopes });
+  let gap = Math.max(0, -(balance.free ?? 0));
+  for (const key of preferredOrder.toSorted((a, b) => order[envelopes[a].priority] - order[envelopes[b].priority])) {
+    if (!gap) break;
+    gap -= reduce(key, gap);
+  }
+  const projects = draft.projects.map(project => {
+    if (!gap || project.locked || project.id === options.edited) return project;
+    const { covered, engaged } = projectAllocation(facts, project);
+    const reduction = Math.min(gap, Math.max(0, project.cents - Math.max(covered, engaged)));
+    gap -= reduction;
+    return reduction ? { ...project, cents: project.cents - reduction } : project;
+  });
+  return { ...draft, envelopes, projects };
+}
+
+export function changeEnvelope(facts: AllocationFacts, draft: AllocationDraft, key: AllocationPost, amount: number) {
+  const row = draft.envelopes[key];
+  if (row.locked) return draft;
+  const next = { ...draft, envelopes: { ...draft.envelopes,
+    [key]: { ...row, cents: Math.max(amount, envelopeFloor(facts, key, row)) } } };
+  return next.envelopes[key].cents > row.cents ? rebalanceAllocation(facts, next, { edited: key }) : next;
+}
+
+export function changeProject(facts: AllocationFacts, draft: AllocationDraft, project: AllocationProject, from?: AllocationPost) {
+  const previous = draft.projects.find(row => row.id === project.id);
+  const coverage = projectAllocation(facts, project);
+  const next = { ...project, cents: Math.max(project.cents, coverage.engaged) };
+  const projects = previous ? draft.projects.map(row => row === previous ? next : row) : [...draft.projects, next];
+  const increase = projectAllocation(facts, next).additional - (previous ? projectAllocation(facts, previous).additional : 0);
+  return increase > 0 ? rebalanceAllocation(facts, { ...draft, projects }, { edited: project.id, from, transfer: increase })
+    : { ...draft, projects };
+}
+
+export function allocationTargets(facts: AllocationFacts, draft: AllocationDraft): Partial<Record<MonthGoalKey, number>> {
+  const costs = draft.envelopes;
+  const activityProjects = draft.projects.filter(row => row.kind === "outing")
+    .reduce((sum, row) => sum + projectAllocation(facts, row).additional, 0);
+  const activities = costs.activities.cents + activityProjects;
+  return { groceries: costs.groceries.cents, "tobacco-vape": costs["tobacco-vape"].cents, vehicle: costs.vehicle.cents,
+    "work-adrien": costs["work-adrien"].cents, "work-manon": costs["work-manon"].cents,
+    "household-restaurants": costs["household-restaurants"].cents, activities,
+    leisure: activities + costs["other-leisure"].cents + costs["household-restaurants"].cents, end: draft.minimum };
+}
+
+export function seedAllocation(facts: AllocationFacts, lastTargets: Readonly<Record<string, string>>, end: string | null): AllocationDraft {
+  const priority = (key: AllocationPost) => ["groceries", "vehicle", "work-adrien", "work-manon"].includes(key) ? "last" : "first";
+  const envelopes = Object.fromEntries(allocationPosts.map(key => {
+    const fact = facts.posts[key];
+    const target = readAllocationAmount(lastTargets[key] ?? "");
+    return [key, { cents: Math.max(target ?? fact.estimate, fact.floor, fact.engaged), floor: 0,
+      priority: priority(key), locked: false }];
+  })) as AllocationDraft["envelopes"];
+  const combined = readAllocationAmount(lastTargets.leisure ?? "");
+  if (combined !== null && lastTargets.activities === undefined && lastTargets["household-restaurants"] === undefined) {
+    const available = Math.max(0, combined - envelopes["household-restaurants"].cents - envelopes.activities.cents);
+    const other = envelopes["other-leisure"];
+    other.cents = Math.max(available, envelopeFloor(facts, "other-leisure", other));
+  }
+  return { basis: "central", minimum: readAllocationAmount(end ?? "") ?? 0, envelopes, projects: [] };
+}
+
+export const goalsHref = (month?: string) => month ? "/objectifs?month=" + encodeURIComponent(month) : "/objectifs";

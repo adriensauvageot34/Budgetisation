@@ -1,0 +1,134 @@
+import "server-only";
+
+import Big from "big.js";
+import { createCanonicalReadClient } from "@/server/canonical/client";
+import { getBootstrapSession } from "@/server/bootstrap/context";
+import { forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
+import { plannerDigest } from "@/domain/phase2/planner/json";
+import { savingsGoalRef } from "@/domain/phase2/savings-goals";
+import { allocationPosts, allocationTargets, seedAllocation, type AllocationDraft, type AllocationFacts,
+  type AllocationSource, type SavedAllocation } from "@/domain/phase2/month-allocation";
+import { readMonthInputs } from "./month-inputs";
+import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
+import { readPlanningMonthForecast } from "./month-planning-read";
+import { createMonthSourceCache } from "./month-source-cache";
+import { readMonthPredictionEvidence } from "./month-prediction-evidence";
+import { planningDate } from "./planning-date";
+import { monthlyEffectiveSimulation } from "./planner/monthly-simulation-runtime";
+import { readPlannedExpenses } from "./planned-expenses";
+import { projectPlannedExpenseCards } from "./planned-expense-cards";
+import { categoryForecastEvidence, presentBudgetJourney, presentMinimumMonth, type ForecastEvidence } from "./forecast-budget-presentation";
+import { planGoalFacts, projectForecastGoals } from "./month-goals";
+import { projectForecastLeisureDetail } from "./forecast-leisure-detail";
+
+const cents = (value: string | null | undefined) => value == null ? 0 : Number(new Big(value).times(100).round(0).toString());
+const committed = (e?: ForecastEvidence) => Math.max(0, cents(e?.paid) + cents(e?.laterPaid) + cents(e?.planned) + cents(e?.pending));
+
+export async function allocationContext(auth: Awaited<ReturnType<typeof getBootstrapSession>>, month: string) {
+  const { context, session } = auth;
+  const household = context.household;
+  if (!household || !forecastWindowMonths.includes(month)) throw new TypeError("ALLOCATION_MONTH_INVALID");
+  const { householdId, timezone } = household, { supabase } = session;
+  const today = planningDate(timezone);
+  if (month < today.slice(0, 7) || context.periods.some(period => period.month === month + "-01" && period.isClosed))
+    throw new TypeError("ALLOCATION_MONTH_CLOSED");
+  const client = createCanonicalReadClient();
+  const cache = createMonthSourceCache(supabase, context, month);
+  const [direct, stored, expenses] = await Promise.all([
+    readPlanningMonthForecast(client, householdId, month,
+      readMonthPredictionEvidence(client, householdId, month, false, { asOfDate: today, timezone, cache }), "full", cache),
+    readMonthInputs(supabase, householdId, month, {}),
+    readPlannedExpenses(supabase, householdId, month),
+  ]);
+  const effective = await monthlyEffectiveSimulation(supabase, householdId, month,
+    { forecast: direct, monthInputs: stored.inputs, externalIntents: expenses, asOfDate: today });
+  const forecast = effective.forecast;
+  const evaluation = effective.evaluate();
+  const scenario = evaluation.scenario, plan = scenario.economicPlan;
+  const prediction = scenario.spendingPrediction ?? plan?.narrative.prediction;
+  const cards = projectPlannedExpenseCards(effective.expenses, today, scenario.observationMatches);
+  const evidence = forecast.predictionEvidence;
+  const observed = evidence?.currentEconomicEntries.filter(row => row.date.startsWith(month) && row.date <= today) ?? [];
+  const journey = presentBudgetJourney(scenario, forecast.referencePlan, cards);
+  const goals = projectForecastGoals({ month, settings: stored.inputs.decision, prediction, reference: forecast.referencePlan, cards,
+    observed, margin: journey.amounts.margin, controlled: effective.ownership.categoryKeys, partial: !!prediction?.currentImportsMissing,
+    goalPlan: evaluation.preview ? planGoalFacts(evaluation.preview) : undefined, journey,
+    history: evidence?.history.economicEntries, completeMonths: evidence?.completeMonths,
+    activityReference: { closedMonths: evidence?.history.closedMonths ?? evidence?.completeMonths ?? [],
+      leisure: projectForecastLeisureDetail(evidence, month, today, observed, cards) },
+  });
+  const restaurantCategories = prediction?.optional.filter(row => row.key === "household-restaurants") ?? [];
+  const restaurant = restaurantCategories[0];
+  const restaurantCommitted = committed(categoryForecastEvidence(restaurantCategories, cards));
+  const activity = goals.activities;
+  const nonRestaurantCommitted = Math.max(0, committed(journey.evidence?.leisure) - restaurantCommitted);
+  const activitiesCommitted = Math.min(nonRestaurantCommitted,
+    Math.max(0, cents(activity?.observed) + cents(activity?.planned) + cents(activity?.reserved)));
+  // Split the leisure provision once. Charges outside it stay in the protected remainder.
+  const leisure = Math.max(0, cents(journey.amounts.leisure));
+  const restaurants = Math.min(leisure, cents(restaurant?.projectedMonth.central ?? goals["household-restaurants"]?.projected));
+  const activities = Math.min(leisure - restaurants, cents(activity?.projected));
+  const minimum = presentMinimumMonth(scenario, cards);
+  const groceryFloor = cents(minimum?.rows.find(row => row.key === "groceries")?.amount);
+  const posts = Object.fromEntries(allocationPosts.map(key => {
+    if (key === "household-restaurants") return [key, { estimate: restaurants, engaged: restaurantCommitted, floor: 0,
+      low: restaurant && cents(restaurant.projectedMonth.low), high: restaurant && cents(restaurant.projectedMonth.high) }];
+    if (key === "activities") return [key, { estimate: activities, engaged: activitiesCommitted, floor: 0,
+      low: activity?.estimatedRange && cents(activity.estimatedRange.low), high: activity?.estimatedRange && cents(activity.estimatedRange.high) }];
+    if (key === "other-leisure") return [key, { estimate: leisure - restaurants - activities,
+      engaged: nonRestaurantCommitted - activitiesCommitted, floor: 0 }];
+    const reading = goals[key], range = journey.postRanges?.[key];
+    return [key, { estimate: Math.max(0, cents(journey.amounts[key])),
+      engaged: committed(journey.evidence?.[key]),
+      floor: key === "groceries" ? groceryFloor : key === "vehicle" ? cents(prediction?.fuelUse?.commute?.low) : 0,
+      low: range?.low == null ? undefined : cents(range.low), high: range?.high == null ? undefined : cents(range.high),
+      ...(reading?.estimatedRange && !range ? { low: cents(reading.estimatedRange.low), high: cents(reading.estimatedRange.high) } : {}),
+    }];
+  })) as AllocationFacts["posts"];
+  const fixed = cents(journey.amounts.fixed), savings = cents(journey.amounts.savings);
+  const central = evaluation.economicKnown && journey.amounts.resources !== null && journey.amounts.margin !== null
+    ? cents(journey.amounts.resources) : null;
+  const low = scenario.planningReference.resourceRange?.low;
+  const prudent = central === null || low == null ? null : Math.min(central, cents(low));
+  const protectedOther = central === null ? 0 : Math.max(0,
+    central - cents(journey.amounts.margin) - fixed - savings - allocationPosts.reduce((sum, key) => sum + posts[key].estimate, 0));
+  const sources: AllocationSource[] = [];
+  for (const card of cards) {
+    if (card.context.cancelledAt || card.context.noExpense || card.context.savingsFunding || card.context.project?.unpricedComponents?.length
+      || !(card.familyKey === "outing" || card.familyKey === "activity" || card.familyKey === "food" && card.subtypeKey === "restaurant")) continue;
+    const covered = cents(card.observedMatch?.observedEconomic ?? card.grossCost);
+    if (covered > 0) sources.push({ id: "card:" + card.id, label: card.title, covered, engaged: covered, kind: "outing" });
+  }
+  const reservations = Map.groupBy(plan?.savingsAllocations.items ?? [], item => item.annualGoalRef ?? item.id);
+  for (const [id, items] of reservations) {
+    const covered = items.reduce((sum, item) => sum + cents(item.amount), 0);
+    if (covered > 0) sources.push({ id: id.startsWith(savingsGoalRef) ? id : "saving:" + id,
+      label: items[0]!.label, covered, engaged: covered, kind: "savings" });
+  }
+  const facts: AllocationFacts = { central, prudent, fixed, savings, protectedOther, posts, sources,
+    partial: !!prediction?.currentImportsMissing || !!plan?.resources.some(item => item.amount === null)
+      || cards.some(card => !!card.context.project?.unpricedComponents?.length) };
+  // Compare only inputs that affect the draft's budget and links on apply.
+  const revision = plannerDigest([month, stored.updatedAt, JSON.parse(JSON.stringify(facts))]);
+  const settings = stored.inputs.decision!;
+  const saved = settings.allocation;
+  return { facts, revision, saved, draft: saved ?? seedAllocation(facts, settings.categoryTargets, settings.goal),
+    stored, supabase, householdId, userId: session.user.id, today, assertCurrent: effective.assertCurrent };
+}
+
+export async function allocationTemplates(auth: Awaited<ReturnType<typeof getBootstrapSession>>, month: string) {
+  const household = auth.context.household;
+  const previous = forecastWindowMonths.filter(key => key < month).map(key => key + "-01");
+  if (!household || !previous.length) return [];
+  const { data, error } = await auth.session.supabase.from("phase2_month_inputs").select("target_month,payload")
+    .eq("household_id", household.householdId).in("target_month", previous).order("target_month", { ascending: false });
+  if (error) throw error;
+  return (data ?? []).flatMap(row => {
+    const allocation = parseMonthDecisionSettings(row.payload?.decision).allocation;
+    return allocation ? [{ month: row.target_month.slice(0, 7), minimum: allocation.minimum, envelopes: allocation.envelopes }] : [];
+  });
+}
+
+export function savedAllocation(facts: AllocationFacts, draft: AllocationDraft, existing: SavedAllocation | undefined, today: string): SavedAllocation {
+  return { ...draft, opening: existing?.opening ?? { date: today, targets: allocationTargets(facts, draft) }, updatedOn: today };
+}

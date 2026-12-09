@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ChartNoAxesCombined, ChevronDown, Landmark, WalletCards } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, Landmark, Target, WalletCards } from "lucide-react";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { SignOutButton } from "@/features/auth/sign-out-button";
 import { useProductRuntime } from "@/components/runtime";
 import { JULY_COMPOSER_MONTH, JULY_V2_HREF } from "@/domain/phase2/planner/realized-month-entry";
@@ -31,6 +32,13 @@ function AnalysisNavigation({ pathname, returning = false, onNavigate }: {
   </Link>;
 }
 
+function ObjectivesNavigation({ selected, onNavigate }: { selected: boolean; onNavigate: (event: { preventDefault(): void }, href: string) => void }) {
+  const month = useSearchParams().get("month");
+  const href = goalsHref(month && isWorkspaceMonth(month) ? month : undefined);
+  return <Link href={href} prefetch={false} aria-current={selected ? "page" : undefined}
+    onNavigate={event => onNavigate(event, href)}><Target size={17} aria-hidden /> Objectifs</Link>;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -50,6 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const composer = pathname === "/mois-a-venir/composer";
   const globalAnalysis = pathname === globalAnalysisHref;
   const cagnottes = pathname === "/cagnottes";
+  const objectives = pathname === "/objectifs";
   const glass = plannedMonth && !composerBalance;
   const compactWorkspace = composer || composerCalendar || plannedMonth;
 
@@ -75,7 +84,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={composer ? `${styles.clayShell} grid h-dvh grid-rows-[auto_minmax(0,1fr)]` : glass ? `${styles.clayShell} ${scene.shell} ${styles.forecastShell}`
         : globalAnalysis ? `${styles.clayShell} ${styles.globalShell}`
           : composerBalance ? `${styles.clayShell} ${styles.balanceShell}`
-          : cagnottes ? styles.clayShell
+          : cagnottes || objectives ? styles.clayShell
           : composerCalendar ? `${styles.clayShell} ${styles.calendarShell}` : "min-h-screen"}>
       {glass && <div data-planned-background className={scene.background} aria-hidden="true" />}
       <header data-planned-header={glass ? "" : undefined} className={glass ? scene.header : "border-b border-[var(--color-border)] bg-white"}>
@@ -101,6 +110,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <nav className={styles.logoDropdown} aria-label="Centre de contrôle">
             <Link href="/cagnottes" prefetch={false} aria-current={cagnottes ? "page" : undefined}
               onNavigate={event => navigateFromMenu(event, "/cagnottes")}><WalletCards size={17} aria-hidden /> Cagnottes</Link>
+            <Suspense fallback={<Link href="/objectifs"><Target size={17} aria-hidden /> Objectifs</Link>}>
+              <ObjectivesNavigation selected={objectives} onNavigate={navigateFromMenu} />
+            </Suspense>
             <Suspense fallback={<Link href={globalAnalysisHref} onNavigate={event => navigateFromMenu(event, globalAnalysisHref)}><ChartNoAxesCombined size={17} aria-hidden /> Analyse globale</Link>}>
               <AnalysisNavigation pathname={pathname} onNavigate={navigateFromMenu} />
             </Suspense>
@@ -124,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ref={compactWorkspace ? undefined : setBackgroundRoot}
         data-composer-app-shell={composer ? "" : undefined}
         className={composer ? "min-h-0 min-w-0 overflow-hidden bg-[#fdfcfb] px-3 pb-4 pt-2 sm:px-6"
-          : cagnottes ? "min-w-0 px-4 py-4 sm:px-7"
+          : cagnottes || objectives ? "min-w-0 px-4 py-4 sm:px-7"
           : globalAnalysis ? styles.globalMain : composerCalendar ? styles.calendarMain : composerBalance ? styles.balanceMain : historyV2
           ? "py-6"
           : pathname === "/mois-a-venir"

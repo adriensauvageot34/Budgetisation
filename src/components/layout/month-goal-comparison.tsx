@@ -60,7 +60,10 @@ export function MonthGoalComparison({ reading }: { readonly reading: MonthGoalRe
     {scope && <span className={styles.context}>{scope}</span>}
     <span className={styles.footer}>
       {target === null ? <span>{actual ? "Aucun objectif fixé" : "Fixer un objectif"}</span> : <>
-        <span><i className={styles.targetKey} aria-hidden="true" />{goalLabel} <b>{goalMoney(target)}</b></span>
+        <span><i className={styles.targetKey} aria-hidden="true" />{actual && reading.initialTarget && reading.initialTarget !== target
+          ? "Objectif révisé" : goalLabel} <b>{goalMoney(target)}</b></span>
+        {actual && reading.initialTarget && reading.initialTarget !== target &&
+          <span>Au départ <b>{goalMoney(reading.initialTarget)}</b></span>}
         {targetPosition && <span className={styles.position}>{targetPosition}</span>}
         <span className={styles.status} data-goal-state={tone}>{partial && headroom !== null ? "Provisoire · " : ""}{goalGapLabel(reading)}</span>
       </>}

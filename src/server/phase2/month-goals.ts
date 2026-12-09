@@ -15,6 +15,7 @@ import { forecastHistorySlot, historicalMonthRange, monthlyLeisureKey } from "./
 import { realizedPostForObservation } from "./realized-expense-categorization";
 import { projectForecastLeisureDetail, type ForecastLeisureDetail } from "./forecast-leisure-detail";
 import { projectPlannedExpenseCards } from "./planned-expense-cards";
+import { allocationDecimal } from "@/domain/phase2/month-allocation";
 
 const zero = "0.00";
 type GoalCard = Pick<PlannedExpense, "familyKey" | "subtypeKey" | "status" | "context" | "costItems"> & {
@@ -104,16 +105,22 @@ export function projectRealizedGoalPosts(settings: MonthDecisionSettings, entrie
       ? [...Map.groupBy(related, row => row.merchant || row.subcategory)].map(([label, costs]) => ({ label, amount: sumEconomic(costs) }))
         .sort((a, b) => new Big(b.amount).cmp(a.amount)).slice(0, 2) : undefined;
     rows[key] = goalReading(key, target, observed, { observed: observed ?? undefined, contributors,
+      initialTarget: settings.allocation?.opening.targets[key] === undefined
+        ? undefined : allocationDecimal(settings.allocation.opening.targets[key]),
       comparable: history && realizedGoalComparable(key, history, matches),
       partial: partial || related.some(r => r.amountStatus === "PARTIAL"), actual: true });
   }
-  if (includeUnset || settings.goal !== null) rows.end = goalReading("end", settings.goal, margin, { actual: true, partial });
+  if (includeUnset || settings.goal !== null) rows.end = goalReading("end", settings.goal, margin, {
+    actual: true, partial, initialTarget: settings.allocation?.opening.targets.end === undefined
+      ? undefined : allocationDecimal(settings.allocation.opening.targets.end),
+  });
   return rows;
 }
 
 export function withRealizedBudgetGoalAmounts(report: MonthGoalReport, posts: readonly {
   key: string; amount: { status: string; value?: string }; noClassifiedExpense?: true;
-}[]): MonthGoalReport {
+  rest?: { status: string; value?: string };
+}[], basis?: "income" | "expenses"): MonthGoalReport {
   const result = { ...report };
   for (const post of posts) {
     if (!isAdditionalMonthGoalPost(post.key)) continue;
@@ -121,7 +128,14 @@ export function withRealizedBudgetGoalAmounts(report: MonthGoalReport, posts: re
     if (!reading) continue;
     const amount = post.noClassifiedExpense ? null : post.amount.value ?? null;
     result[post.key] = goalReading(post.key, reading.target, amount, {
-      actual: true, partial: post.amount.status !== "KNOWN", observed: amount ?? undefined, comparable: reading.comparable,
+      actual: true, partial: post.amount.status !== "KNOWN", observed: amount ?? undefined,
+      comparable: reading.comparable, initialTarget: reading.initialTarget,
+    });
+  }
+  const end = report.end, rest = posts.find(post => post.key === "total")?.rest;
+  if (end?.target != null && basis === "income" && rest?.value !== undefined) {
+    result.end = goalReading("end", end.target, rest.value, {
+      actual: true, partial: rest.status !== "KNOWN", initialTarget: end.initialTarget,
     });
   }
   return result;

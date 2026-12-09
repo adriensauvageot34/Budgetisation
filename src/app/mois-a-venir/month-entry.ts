@@ -1,6 +1,7 @@
 import { isArchivedRealizedMonth, isImportedRealizedMonth, JULY_COMPOSER_MONTH, realizedComposerHref } from "@/domain/phase2/planner/realized-month-entry";
 import { addDays, addMonths, parseLocalDate, parseYearMonth } from "@/core/time";
 import type { BootstrapAnalysisPeriod } from "@/server/bootstrap/types";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 
 const forecastStart = parseYearMonth("2026-08");
 const forecastEnd = parseYearMonth("2027-12");
@@ -38,6 +39,7 @@ export function globalAnalysisEntryHref(month = "") {
 }
 
 export function workspacePeriodHref(period: string, pathname: string, currentMonth?: string) {
+  if (pathname === "/objectifs" && isWorkspaceMonth(period)) return goalsHref(period);
   const realized = isArchivedRealizedMonth(period) || period === JULY_COMPOSER_MONTH;
   if (pathname === "/mois-a-venir/composer/bilan" && (currentMonth === undefined
     ? realized : isWorkspaceMonth(period) && period < currentMonth)) return composerBalanceHref(period);

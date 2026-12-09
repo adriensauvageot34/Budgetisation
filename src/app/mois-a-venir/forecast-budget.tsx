@@ -13,9 +13,9 @@ import { previewForecastExtra } from "./forecast-extra-action";
 import type { CardTrackingSummary } from "@/server/phase2/card-tracking";
 import type { ForecastRange } from "@/server/phase2/month-forecast";
 import type { MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { composerKanbanHref } from "./month-entry";
 import styles from "./forecast-dashboard.module.css";
-import { MonthGoalEditor } from "./month-goal-controls";
 import { ForecastDetailViews } from "./forecast-detail-views";
 
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -49,19 +49,16 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
   const leisureRange = forecastLeisureRange(journey.amounts, journey.postRanges);
   function row(id: ForecastStage): ForecastRow {
     const { label, icon, anchor } = stageLabels[id];
-    const goal = id === "groceries" || id === "tobacco-vape" || id === "leisure" ? goals?.report[id] : undefined;
-    const showGoal = goals && goal && (goals.mode !== "read" || goal.target !== null);
+    const goal = id === "groceries" || id === "tobacco-vape" || id === "leisure" || id === "vehicle"
+      || id === "work-adrien" || id === "work-manon" ? goals?.report[id] : undefined;
     const step = steps.find(step => step.id === id);
     const evidence = id === "leisure" ? forecastLeisureEvidence(journey) : journey.evidence?.[id];
     const range = id === "leisure" ? leisureRange : journey.postRanges?.[id];
-    const goalEditor = showGoal ? <MonthGoalEditor month={goals.month} label="Objectif du poste" reading={goal} mode={goals.mode}
-      actionRow={modulating ? id === "leisure" ? "margin" : id === "groceries" ? "modulation-daily" : "modulation-estimates" : undefined} /> : undefined;
     const detail = id === "leisure" ? <ForecastDetailViews views={[
       { id: "ranges", label: "Fourchettes", content: details.leisureRanges },
       { id: "estimates", label: "Estimations et titres-restaurant", content: details.leisure },
       { id: "projects", label: "Cartes du mois", content: details.projects },
-      { id: "goal", label: "Objectif", content: goalEditor },
-    ]} /> : <>{goalEditor}{details[id]}</>;
+    ]} /> : details[id];
     return { id, aliases: id === "leisure" ? ["projects"] : id === "resources" ? ["benefit-ticket"] : undefined,
       label: labels[id] ?? (id === "optional" && specific ? "Autres achats et dépenses" : label),
       anchor: id === "optional" && specific ? undefined : id === "essential" && journey.amounts.vehicle !== undefined ? undefined : anchor,
@@ -69,8 +66,8 @@ export function budgetModules(journey: BudgetJourney, notes: Partial<Record<Fore
       budgetMode: readingMode, engaged: readingMode === "current" && id !== "resources" ? forecastEngaged(evidence) : undefined,
       note: range && range.low !== null && range.high !== null && range.low !== range.high
         ? `Prévu · ${forecastMoney(range.low)} à ${forecastMoney(range.high)}` : notes[id],
-      evidence, evidenceTotal: step?.amount ?? journey.amounts[id], goal, goalAction: goals?.mode === "edit",
-      detail: id === "leisure" || goalEditor || details[id] ? detail : undefined };
+      evidence, evidenceTotal: step?.amount ?? journey.amounts[id], goal,
+      detail };
   }
   const work = (["work-adrien", "work-manon"] as const).filter(id => id in journey.amounts);
   return [
@@ -105,8 +102,7 @@ export function ForecastBudgetSummary({ month, cutoff, journey, decision, cash, 
       resourceNames={resources} resourcesEditable={!archived} unpriced={decision.unpriced} reserved={decision.reserved}
       goal={goals?.report.end}
       goalEditable={goals?.mode === "edit"}
-      goalEditor={goals?.report.end && (goals.mode !== "read" || goals.report.end.target !== null) && <MonthGoalEditor month={month}
-        label="Objectif de fin de mois" reading={goals.report.end} mode={goals.mode} compact />}
+      goalEditor={goals?.mode === "edit" && <Link href={goalsHref(month)}>Régler le minimum dans Objectifs</Link>}
       preserveForecast={!archived && !simulation && <PreserveForecastButton targetMonth={month} />}
       restaurant={decision.restaurantEstimate} action={{ id: "margin", label: "Tester un montant" }}
       overview={<>

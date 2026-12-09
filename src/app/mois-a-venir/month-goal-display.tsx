@@ -2,7 +2,7 @@ import { Target } from "lucide-react";
 import Link from "next/link";
 import { monthGoalPosts, type MonthGoalReading, type MonthGoalReport } from "@/domain/phase2/month-goal-tracking";
 import styles from "./month-goals.module.css";
-import { forecastFocusHref } from "./forecast-links";
+import { goalsHref } from "@/domain/phase2/month-allocation";
 import { monthLabel } from "./composer/display";
 import { MonthGoalComparison, goalMoney, goalGapLabel } from "@/components/layout/month-goal-comparison";
 export { goalMoney, goalGapLabel };
@@ -39,6 +39,6 @@ export function MonthGoalHistory({ months, currentMonth }: { months: readonly { 
     <div>{months.length ? months.map(({ month, report }) => <MonthGoalReview key={month} report={report} title={monthLabel(month)}
       action={<Link href={`/historique/${month}?view=balance`}>Voir le bilan</Link>} />)
       : <small>Aucun objectif enregistré sur les mois clôturés.</small>}
-    <Link href={forecastFocusHref(currentMonth, { row: "groceries" })}>Fixer un objectif pour {monthLabel(currentMonth)}</Link></div>
+    <Link href={goalsHref(currentMonth)}>Fixer un objectif pour {monthLabel(currentMonth)}</Link></div>
   </details>;
 }

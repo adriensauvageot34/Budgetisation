@@ -1,4 +1,5 @@
 import { categoryDecisionCapabilities, isDecisionCategoryKey, type CategoryDecisionCapabilities } from "./month-choice-contract";
+import { parseSavedAllocation, type SavedAllocation } from "./month-allocation";
 
 /** Compatibility keys for old v1 JSON; new decisions use published capabilities. */
 export const FORECAST_CATEGORY_KEYS = ["groceries", "tobacco-vape", "manon-work-mobility", "adrien-work-meals",
@@ -6,7 +7,8 @@ export const FORECAST_CATEGORY_KEYS = ["groceries", "tobacco-vape", "manon-work-
 export type ForecastCategoryKey = typeof FORECAST_CATEGORY_KEYS[number];
 export type MonthForecastAssumption = Readonly<{ mode: "LOWER" | "HIGHER" | "CUSTOM"; amount?: string; scope?: "FUTURE" }>;
 export type MonthDecisionSettings = Readonly<{ version: "month-decision@v2";
-  assumptions: Readonly<Record<string, MonthForecastAssumption>>; goal: string | null; categoryTargets: Readonly<Record<string, string>> }>;
+  assumptions: Readonly<Record<string, MonthForecastAssumption>>; goal: string | null; categoryTargets: Readonly<Record<string, string>>;
+  allocation?: SavedAllocation }>;
 export const defaultMonthDecisionSettings = (): MonthDecisionSettings => ({ version: "month-decision@v2", assumptions: {}, goal: null, categoryTargets: {} });
 export const decisionAmount = (v: unknown): string => {
   if (typeof v !== "string" || !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/u.test(v)) throw new TypeError("MONTH_DECISION_AMOUNT_INVALID");
@@ -16,7 +18,7 @@ export function parseMonthDecisionSettings(raw: unknown): MonthDecisionSettings 
   if (raw === undefined) return defaultMonthDecisionSettings();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("MONTH_DECISION_INVALID");
   const value=raw as Record<string,unknown>;
-  if (!["month-decision@v1", "month-decision@v2"].includes(String(value.version)) || Object.keys(value).some(k=>!["version","assumptions","goal","categoryTargets"].includes(k))
+  if (!["month-decision@v1", "month-decision@v2"].includes(String(value.version)) || Object.keys(value).some(k=>!["version","assumptions","goal","categoryTargets","allocation"].includes(k))
     || !value.assumptions || typeof value.assumptions !== "object" || Array.isArray(value.assumptions)) throw new TypeError("MONTH_DECISION_INVALID");
   const assumptions: Record<string,MonthForecastAssumption>={};
   if (Object.keys(value.assumptions).length > 30) throw new TypeError("MONTH_ASSUMPTION_INVALID");
@@ -36,7 +38,8 @@ export function parseMonthDecisionSettings(raw: unknown): MonthDecisionSettings 
   const targets = Object.entries(rawTargets);
   if (targets.length > 30 || targets.some(([key]) => !isDecisionCategoryKey(key))) throw new TypeError("MONTH_CATEGORY_TARGET_INVALID");
   return { version: "month-decision@v2", assumptions, categoryTargets: Object.fromEntries(targets.map(([key, amount]) => [key, decisionAmount(amount)])),
-    goal: value.goal === null ? null : decisionAmount(value.goal) };
+    goal: value.goal === null ? null : decisionAmount(value.goal),
+    ...(value.allocation === undefined ? {} : { allocation: parseSavedAllocation(value.allocation) }) };
 }
 
 /** Server resolution authorizes references after structural JSON parsing. */
