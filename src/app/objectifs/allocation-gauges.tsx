@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, LockKeyhole, LockKeyholeOpen, Pencil } from "lucide-react";
 import { ClayIcon, type ClayIconName } from "@/components/layout/clay-icon";
@@ -78,10 +79,38 @@ export function LockButton({ locked, label, onToggle, disabled }: { locked: bool
   </button>;
 }
 
-export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransfer, selected, pending, onAdjust, onLock, onSelect }: {
+export function FrozenGauge({ label, cents, scale, icon, href }: {
+  label: string; cents: number; scale: number; icon: ClayIconName; href?: string;
+}) {
+  const max = Math.max(1, scale);
+  return <article className={styles.envelope} data-locked="" data-frozen="" aria-label={label}>
+    <div className={styles.envelopeHead}>
+      <div className={styles.envelopeTitle}>
+        <ClayIcon name={icon} size={29} /><strong>{label}</strong>
+      </div>
+      <span className={styles.frozenLock} title="Montant protégé"><LockKeyhole size={15} aria-hidden /></span>
+    </div>
+    <meter className="sr-only" aria-label={"Jauge " + label} aria-valuetext={eur(cents) + " · figée"} min={0} max={max} value={cents} />
+    <div className={styles.gauge} aria-hidden><div className={styles.track}>
+      <div className={styles.filled} style={{ height: cents / max * 100 + "%" }}><i className={styles.liquidSurface} /></div>
+    </div></div>
+    <strong className={styles.frozenAmount}>{eur(cents)}</strong>
+    <small className={styles.envelopeReference}>{href ? <Link href={href}>Figée · Cagnotte</Link> : "Montant figé"}</small>
+  </article>;
+}
+
+export function MiniGauge({ amount, ceiling }: { amount: number | null; ceiling: number }) {
+  const level = amount === null ? 0 : Math.min(100, 100 * amount / Math.max(1, ceiling));
+  return <span className={styles.miniGauge} aria-hidden>
+    {amount === null ? "?" : <span className={styles.miniFill} style={{ height: level + "%" }} />}
+  </span>;
+}
+
+export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransfer, selected, pending, onAdjust, onLock, onSelect, detailId }: {
   post: AllocationPost; row: AllocationEnvelope; initial: AllocationEnvelope; facts: AllocationFacts; delta: number;
   receivesTransfer: boolean; selected: boolean; pending: boolean;
   onAdjust: (cents: number, step?: boolean) => void; onLock: () => void; onSelect: () => void;
+  detailId?: string;
 }) {
   const fact = facts.posts[post], visual = visuals[post], name = allocationLabels[post];
   const floor = envelopeFloor(facts, post, row);
@@ -99,7 +128,8 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransf
     data-direction={delta > 0 ? "up" : delta < 0 ? "down" : undefined} data-under={row.cents < floor || undefined}>
     <div className={styles.envelopeHead}>
       <button type="button" className={styles.envelopeTitle} aria-label={"Régler " + name}
-        aria-pressed={selected} title={name} onClick={onSelect}>
+        aria-expanded={detailId ? selected : undefined} aria-controls={selected ? detailId : undefined}
+        aria-pressed={detailId ? undefined : selected} title={name} onClick={onSelect}>
         <span className={styles.illustration} aria-hidden>
           <ClayIcon name={visual.icon} size={29} />
           {visual.portrait && <Image src={"/api/persona-portrait/" + visual.portrait} width={29} height={29}
@@ -112,7 +142,8 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransf
     <meter className="sr-only" aria-label={"Jauge " + name} aria-valuetext={eur(row.cents) +
       (row.locked ? " · verrouillée" : "") + (floor ? " · plancher " + eur(floor) : "")}
       min={0} max={Math.max(scale, row.cents)} value={row.cents} />
-    <div className={styles.gauge} aria-hidden>
+    <button type="button" className={styles.gauge + " " + styles.gaugeTrigger} tabIndex={-1}
+      aria-label={"Ouvrir " + name} aria-expanded={detailId ? selected : undefined} onClick={onSelect}>
       <div className={styles.track}>
         <div className={styles.filled} style={{ height: level(row.cents) }}>
           <i className={styles.liquidSurface} />
@@ -120,7 +151,7 @@ export function EnvelopeGauge({ post, row, initial, facts, delta, receivesTransf
       </div>
       {range && <i className={styles.reference} style={{ bottom: level(range[0]), top: "calc(100% - " + level(range[1]) + ")" }} />}
       {floor > 0 && <i className={styles.floor} style={{ bottom: level(floor) }} />}
-    </div>
+    </button>
     <div className={styles.envelopeControls}>
       <div className={styles.priceStack}>
         <AmountButton cents={row.cents} name={"Montant " + name} disabled={disabled} onCommit={onAdjust} keyboardStep={step} />

@@ -547,6 +547,7 @@ const allocatedReview = projectRealizedGoalPosts({ ...withoutTarget, allocation:
 assert.equal(allocatedReview.groceries.initialTarget, "240.00");
 assert.equal(allocatedReview.groceries.target, "205.00", "Applied targets are readable even for Plan-owned categories");
 const { AllocationWorkspace } = require("../src/app/objectifs/allocation-workspace.tsx");
+const { EnvelopeActivities } = require("../src/app/objectifs/allocation-planning.tsx");
 const { ConsumablesPlanner } = require("../src/app/objectifs/consumables-planner.tsx");
 const inventoryProps = {
   plan: emptyActivityPlan(), facts: { ...emptyActivityFacts(), references: { mascara: { names: ["Mascara de test"], price: 2500 } } },
@@ -561,13 +562,22 @@ assert.match(renderToStaticMarkup(React.createElement(ConsumablesPlanner, { ...i
 const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:router},
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
     templates:[], revision:"fixture" })));
-assert.equal((allocationHtml.match(/<meter /gu) ?? []).length, allocationPosts.length);
+assert.equal((allocationHtml.match(/<meter /gu) ?? []).length, allocationPosts.length + 2);
 assert.doesNotMatch(allocationHtml, /type="range"/u);
 for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs",
   "Augmenter Courses alimentaires de 5 €", "Baisser Courses alimentaires de 5 €", "Reste prévu en fin de mois",
   "Ce que tu peux réduire", "Si les revenus baissent", "Projets et cagnottes", "Fourchette estimée",
-  "Activités et habitudes", "Marge à répartir", "Consommables", "Uber Eats à deux"])
+  "Charges fixes", "Épargne Voyage", "Montant figé", "Marge à répartir", "Consommables"])
   assert(allocationHtml.includes(label));
+assert.doesNotMatch(allocationHtml, /data-objective-module="activities"/u);
+const activityProps = { plan: dateNight, facts: habitFacts, basis: "prudent", parentAmount: 16000, pending: false, onChange() {} };
+const renderEnvelope = post => renderToStaticMarkup(React.createElement(EnvelopeActivities, { ...activityProps, post }));
+assert.match(renderEnvelope("activities"), /<article .*Soirée au Dièze/u);
+assert.match(renderEnvelope("activities"), /Fontès/u);
+assert.match(renderEnvelope("activities"), /Voiture et carburant.*17,00/u);
+assert.match(renderEnvelope("vehicle"), /Soirée au Dièze/u);
+assert.match(renderEnvelope("household-restaurants"), /Uber Eats à deux/u);
+assert.match(renderEnvelope("other-leisure"), /Vêtements/u);
 assert.match(allocationHtml, /data-adaptive-region=""[^>]+data-objective-module="resources"/u);
 assert.doesNotMatch(allocationHtml, /<details|aria-label="Détail des objectifs"/u);
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);

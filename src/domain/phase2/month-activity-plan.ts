@@ -185,6 +185,20 @@ export function activityCost(key: ActivityKey, plan: ActivityPlan, facts: Activi
     bankPart: walletPart === undefined ? undefined : cost - walletPart };
 }
 
+export function activityContributions(key: ActivityKey, plan: ActivityPlan, amount: ReturnType<typeof activityCost>) {
+  if (key === "dieze" && plan.dieze.uber && amount.known) {
+    const ride = (plan.dieze.ride ?? 0) * amount.remaining;
+    const rideAdditional = Math.min(ride, amount.delta);
+    return [
+      { post: "activities" as const, cost: amount.cost - ride, additional: amount.delta - rideAdditional },
+      { post: "vehicle" as const, cost: ride, additional: rideAdditional },
+    ];
+  }
+  return [{ post: activityRows[key].post, cost: amount.cost, additional: amount.delta, separate: amount.separate }];
+}
+
+export const activityMarginPosts = { clothes: "other-leisure", friends: "activities" } as const;
+
 export function productReading(key: InventoryKey, plan: ActivityPlan): Consumable | undefined {
   if (Object.hasOwn(productRows, key)) return productRows[key as ProductKey];
   const custom = plan.products[key]?.custom;
@@ -231,11 +245,9 @@ export function plannedBudget(plan: ActivityPlan | undefined, facts: ActivityPla
   for (const key of Object.keys(plan.activities) as ActivityKey[]) {
     const amount = activityCost(key, plan, facts, basis);
     if (amount.remaining && !amount.known) unpriced.push(activityRows[key].label);
-    if (key === "dieze" && plan.dieze.uber && amount.known) {
-      const ride = (plan.dieze.ride ?? 0) * amount.remaining;
-      add("activities", amount.cost - ride, Math.max(0, amount.delta - ride));
-      add("vehicle", ride, Math.min(ride, amount.delta));
-    } else add(activityRows[key].post, amount.cost, amount.delta, amount.separate);
+    for (const part of activityContributions(key, plan, amount)) {
+      add(part.post, part.cost, part.additional, "separate" in part ? part.separate : undefined);
+    }
   }
   for (const key of Object.keys(plan.products) as InventoryKey[]) {
     const product = productReading(key, plan);
@@ -247,8 +259,9 @@ export function plannedBudget(plan: ActivityPlan | undefined, facts: ActivityPla
       if (!receipt.link) add(product.post, receipt.total, Math.max(0, receipt.total - receipt.covered));
     }
   }
-  add("other-leisure", plan.margin.clothes, plan.margin.clothes);
-  add("activities", plan.margin.friends, plan.margin.friends);
+  for (const key of ["clothes", "friends"] as const) {
+    add(activityMarginPosts[key], plan.margin[key], plan.margin[key]);
+  }
   return { byPost, unpriced };
 }
 

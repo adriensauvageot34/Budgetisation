@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, useTransition } from "react";
+import { useId, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { AudioWaveform, LockKeyhole, Plus, Undo2 } from "lucide-react";
 import { ClayIcon } from "@/components/layout/clay-icon";
 import { adjustAllocationEnvelope, allocationBalance, allocationLabels, allocationPosts, changeActivityPlan, changeEnvelope, changeProject,
@@ -14,22 +14,24 @@ import { activityFloors, activityRows, emptyActivityFacts, emptyActivityPlan, ex
 import { readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
 import { allocationChanges, type AllocationInsights } from "@/domain/phase2/month-allocation-insights";
+import { savingsGoalRef } from "@/domain/phase2/savings-goals";
 import { applyMonthAllocation } from "./actions";
 import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectComparison } from "./allocation-insights";
-import { AmountButton, EnvelopeGauge, LockButton, eur, signed } from "./allocation-gauges";
+import { AmountButton, EnvelopeGauge, FrozenGauge, LockButton, eur, signed } from "./allocation-gauges";
 import { MovementSummary, TransferPaths } from "./allocation-motion";
 import { BriefSection, useAllocationBrief, type BriefFocus } from "./allocation-brief";
-import { ActivityPlanner, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
+import { EnvelopeActivities, ConsumablesSummary, MarginPlanner } from "./allocation-planning";
 import styles from "./allocation.module.css";
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
 type EnvelopeGesture = { post: AllocationPost; direction: 1 | -1; at: number; step: boolean };
 type DraftMovement = { from: AllocationDraft; gesture?: EnvelopeGesture; id: number };
 const repeatInterval = 700;
-const briefOrder: readonly (BriefFocus | null)[] = [null, "activities", "margin", "consumables", "offers", "resources", "room",
+const briefOrder: readonly (BriefFocus | null)[] = [null, "margin", "consumables", "offers", "resources", "room",
   "cash", "envelope", "projects", "draft", "drift", "template"];
 const noActivityPlan = emptyActivityPlan();
 const noActivityFacts = emptyActivityFacts();
+const expandablePosts = new Set<AllocationPost>(["vehicle", "work-adrien", "work-manon", "household-restaurants", "activities", "other-leisure"]);
 
 export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights }: {
   month: string; facts: AllocationFacts; initial: AllocationDraft; saved: SavedAllocation | null; revision: string;
@@ -42,7 +44,10 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const [waves, setWaves] = useState(true);
   const grid = useRef<HTMLDivElement>(null);
   const movementDetailId = useId();
+  const gaugeDetailId = useId();
   const [focus, setFocus] = useState<BriefFocus | null>(null);
+  const [gaugeFocus, setGaugeFocus] = useState<AllocationPost>();
+  const drawerHeading = useRef<HTMLHeadingElement>(null);
   const headingMetrics = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLDivElement>(null);
   const briefColumn = useAllocationBrief(briefOrder.indexOf(focus), headingMetrics, footer);
@@ -58,7 +63,6 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const planFacts = facts.activityPlan ?? noActivityFacts;
   const planned = plannedBudget(plan, planFacts, draft.basis);
   const floors = activityFloors(facts, plan, draft.basis);
-  const plannedCount = Object.values(plan.activities).reduce((sum, item) => sum + (item?.count ?? 0), 0);
   const restocks = Object.values(plan.products).filter(item => item?.state === "buy").length;
   const conditionalInvalid = plan.extra && (extraIncomeTotal(plan.extra) > plan.extra.resources
     || plan.extra.destinations.saving > 0 && !plan.extra.goalId);
@@ -72,6 +76,9 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const projects = draft.projects.filter(row => !row.marginGoal);
   const activeProject = projects.find(row => row.id === projectId);
   const template = templates.find(row => row.month === templateMonth);
+  useLayoutEffect(() => {
+    if (gaugeFocus) drawerHeading.current?.focus();
+  }, [gaugeFocus]);
 
   function update(next: AllocationDraft, gesture?: EnvelopeGesture) {
     setAdjustmentNote("");
@@ -141,6 +148,23 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     setSelected(key);
     setFocus("envelope");
   }
+  function closeGauge() {
+    if (gaugeFocus) grid.current?.querySelector<HTMLButtonElement>(
+      '[data-allocation-row="' + gaugeFocus + '"] button[aria-controls]')?.focus({ preventScroll: true });
+    setGaugeFocus(undefined);
+  }
+  function selectGauge(key: AllocationPost) {
+    if (!expandablePosts.has(key)) {
+      setGaugeFocus(undefined);
+      if (focus === "envelope" && selected === key) setFocus(null);
+      else showEnvelope(key);
+      return;
+    }
+    if (gaugeFocus === key) { closeGauge(); return; }
+    setSelected(key);
+    setFocus(null);
+    setGaugeFocus(key);
+  }
   function toggleFocus(id: BriefFocus) {
     setFocus(current => current === id ? null : id);
   }
@@ -188,8 +212,12 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
   const selectedFact = floors.posts[selected];
   const budgetState = balance.free === null ? "unknown" : balance.free < 0 ? "gap" : balance.free === 0 ? "even" : "surplus";
   const reservedProjects = draft.projects.filter(project => project.kind === "savings" && project.locked);
-  const travel = facts.sources.find(source => source.kind === "savings" && /\bvoyage\b/iu.test(source.label)
-    && source.covered <= facts.savings);
+  const travelIds = new Set(planFacts.savings.filter(goal => goal.travel).map(goal => savingsGoalRef + goal.id));
+  const travel = Math.min(facts.savings, facts.sources.filter(source =>
+    source.kind === "savings" && (travelIds.has(source.id) || /\bvoyage\b/iu.test(source.label)))
+    .reduce((sum, source) => sum + source.covered, 0));
+  const otherSavings = facts.savings - travel;
+  const frozenScale = Math.max(travel, facts.fixed);
   const locked = allocationPosts.filter(key => draft.envelopes[key].locked).length;
   return <div className={styles.studio} data-view={focus ?? "overview"} data-waves={waves ? "on" : "off"}
     data-has-movement={latest.length > 0 || undefined} data-has-transfer={showsPath || undefined}>
@@ -208,7 +236,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
     </div>
 
     <div className={styles.columns}>
-      <section className={styles.panel} aria-labelledby="allocation-envelopes">
+      <section className={styles.panel} data-gauge-focus={gaugeFocus || undefined} aria-labelledby="allocation-envelopes">
         <div className={styles.sectionHeading}><h2 id="allocation-envelopes">Enveloppes du mois</h2>
           <div className={styles.envelopeToolbar}>
             {locked > 0 && <span>{locked} {locked === 1 ? "verrouillée" : "verrouillées"}</span>}
@@ -218,10 +246,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           </div>
         </div>
         <div className={styles.protected}>
-          <span><LockKeyhole size={13} aria-hidden /> Charges fixes <b>{eur(facts.fixed)}</b></span>
-          <span><ClayIcon name="savings" size={18} />
-            <Link href="/cagnottes">{travel?.covered === facts.savings ? "Épargne Voyage" : "Épargne réservée"}</Link>
-            <b>{eur(facts.savings)}</b>{travel && travel.covered < facts.savings && <> · dont Voyage {eur(travel.covered)}</>}</span>
+          {otherSavings > 0 && <span><ClayIcon name="savings" size={18} />
+            <Link href="/cagnottes">Autre épargne réservée</Link> <b>{eur(otherSavings)}</b></span>}
           {reservedProjects.length > 0 && <button className={styles.protectedProjects} type="button" onClick={() => {
             const first = reservedProjects[0]!;
             if (first.marginGoal) setFocus("margin");
@@ -233,14 +259,33 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           detailId={movementDetailId} onDetails={() => toggleFocus("draft")} />
         <div className={styles.gaugeField}>
           <TransferPaths grid={grid} recipient={recipient} donors={donors} movementId={movement?.id ?? 0} />
-          <div className={styles.envelopes} ref={grid}>{allocationPosts.map(key =>
+          <div className={styles.envelopes} ref={grid}>
+          <FrozenGauge label="Charges fixes" cents={facts.fixed} scale={frozenScale} icon="housing" />
+          <FrozenGauge label="Épargne Voyage" cents={travel} scale={frozenScale} icon="travel" href="/cagnottes" />
+          {allocationPosts.map(key =>
           <EnvelopeGauge key={key} post={key} row={draft.envelopes[key]} initial={initial.envelopes[key]} facts={floors}
-            delta={deltas.get(key) ?? 0} pending={pending} selected={focus === "envelope" && selected === key}
+            delta={deltas.get(key) ?? 0} pending={pending} selected={gaugeFocus === key || !gaugeFocus && focus === "envelope" && selected === key}
+            detailId={expandablePosts.has(key) ? gaugeDetailId : undefined}
             receivesTransfer={showsPath && recipient === key} onAdjust={(value, step) => adjust(key, value, step)}
             onLock={() => editEnvelope(key, { locked: !draft.envelopes[key].locked })}
-            onSelect={() => focus === "envelope" && selected === key ? setFocus(null) : showEnvelope(key)} />)}
+            onSelect={() => selectGauge(key)} />)}
           </div>
         </div>
+        {gaugeFocus && <section id={gaugeDetailId} className={styles.gaugeDrawer} aria-labelledby={gaugeDetailId + "-title"}
+          onKeyDown={event => {
+            if (event.key === "Escape") { event.preventDefault(); closeGauge(); }
+          }}>
+          <div className={styles.activityDetailHead}>
+            <h3 id={gaugeDetailId + "-title"} tabIndex={-1} ref={drawerHeading}>{allocationLabels[gaugeFocus]}</h3>
+            <div className={styles.gaugeDrawerActions}>
+              <button type="button" className={styles.secondary} onClick={() => showEnvelope(gaugeFocus)}>Plancher et priorité</button>
+              <button type="button" className={styles.secondary} onClick={closeGauge}>Replier</button>
+            </div>
+          </div>
+          <EnvelopeActivities key={gaugeFocus} post={gaugeFocus} plan={plan} facts={planFacts} basis={draft.basis}
+            parentAmount={draft.envelopes[gaugeFocus].cents} pending={pending} onChange={next => editPlan(next)} />
+          {adjustmentNote && <small className={styles.warning}>{adjustmentNote}</small>}
+        </section>}
         <div className={styles.gaugeLegend} aria-label="Légende des jauges">
           <span><i data-symbol="target" aria-hidden /> Objectif</span>
           <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
@@ -250,11 +295,6 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
 
       <aside className={styles.workspaceAside} aria-label="Piloter le mois">
         <div className={styles.briefColumn} ref={briefColumn} data-brief-focused={focus ?? undefined}>
-          <BriefSection id="activities" title="Activités et habitudes" summary={plannedCount ? plannedCount + " prévues" : "Trajets, repas et sorties"}
-            focus={focus} onFocus={toggleFocus} priority={99}>
-            <ActivityPlanner plan={plan} facts={planFacts} basis={draft.basis}
-              pending={pending} onChange={next => editPlan(next)} active={focus === "activities"} />
-          </BriefSection>
           <BriefSection id="margin" title="Marge à répartir"
             summary={balance.free === null ? "À confirmer" : balance.free < 0 ? eur(-balance.free) + " à libérer"
               : <b>{eur(balance.free)} libres</b>}

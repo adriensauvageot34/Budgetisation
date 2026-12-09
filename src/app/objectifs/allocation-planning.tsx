@@ -4,15 +4,14 @@ import Link from "next/link";
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { ClayIcon } from "@/components/layout/clay-icon";
-import { activityCost, activityRows, consumablesHref, emptyExtraIncome, extraIncomeTotal, productReading,
-  type ActivityKey, type ActivityPlan, type ActivityPlanFacts, type InventoryKey, type MarginKey,
+import { activityContributions, activityCost, activityMarginPosts, activityRows, consumablesHref, emptyExtraIncome, extraIncomeTotal, productReading,
+  type ActivityKey, type ActivityOption, type ActivityPlan, type ActivityPlanFacts, type InventoryKey, type MarginKey,
 } from "@/domain/phase2/month-activity-plan";
-import { maximumProjects, readAllocationAmount, type AllocationDraft, type AllocationProject } from "@/domain/phase2/month-allocation";
-import { LockButton, eur } from "./allocation-gauges";
+import { allocationLabels, maximumProjects, readAllocationAmount, type AllocationDraft, type AllocationPost, type AllocationProject } from "@/domain/phase2/month-allocation";
+import { LockButton, MiniGauge, eur } from "./allocation-gauges";
 import styles from "./allocation.module.css";
 
 const icons = { fontes: "car", servian: "car", loop: "car", adrien: "profiles", manon: "profiles", dieze: "activity", delivery: "delivery" } as const;
-const activityKeys = Object.keys(activityRows) as ActivityKey[];
 const destinations = { clothes: "Vêtements", friends: "Sortie entre amis", reserve: "Réserve", saving: "Cagnotte" } as const;
 
 export function Price({ label, cents, disabled, onChange }: { label: string; cents?: number; disabled: boolean; onChange: (value: number) => void }) {
@@ -51,76 +50,144 @@ function Count({ label, value, max, disabled, onChange, min = 0 }: {
   </div>;
 }
 
-export function ActivityPlanner({ plan, facts, basis, pending, onChange, active }: {
-  plan: ActivityPlan; facts: ActivityPlanFacts; basis: AllocationDraft["basis"]; pending: boolean;
-  onChange: (plan: ActivityPlan) => void; active: boolean;
+const activitiesByEnvelope: Partial<Record<AllocationPost, readonly ActivityKey[]>> = {
+  activities: ["dieze", "fontes", "servian", "loop"],
+  vehicle: ["fontes", "servian", "loop"],
+  "work-adrien": ["adrien"],
+  "work-manon": ["manon"],
+  "household-restaurants": ["delivery"],
+};
+
+export function EnvelopeActivities({ post, plan, facts, basis, parentAmount, pending, onChange }: {
+  post: AllocationPost; plan: ActivityPlan; facts: ActivityPlanFacts; basis: AllocationDraft["basis"];
+  parentAmount: number; pending: boolean; onChange: (plan: ActivityPlan) => void;
 }) {
-  const [selected, select] = useState<ActivityKey>("fontes");
-  const option = plan.activities[selected] ?? { count: 0 };
-  const selectedCost = activityCost(selected, plan, facts, basis);
-  const meal = selected === "adrien" || selected === "manon";
+  const [selected, select] = useState<ActivityKey | "clothes" | "friends">();
+  const manual = post === activityMarginPosts.clothes ? "clothes" : post === activityMarginPosts.friends ? "friends" : undefined;
+  const keys = activitiesByEnvelope[post] ?? [];
+  const visible = post === "vehicle" && plan.dieze.uber && (plan.activities.dieze?.count ?? 0) > 0
+    ? [...keys, "dieze" as const] : keys;
+  const options = visible.map(key => {
+    const amount = activityCost(key, plan, facts, basis);
+    return { key, amount, count: plan.activities[key]?.count ?? 0, parts: activityContributions(key, plan, amount) };
+  });
+  const active = options.filter(row => row.count > 0);
+  const available = options.filter(row => row.count === 0);
   const sharedCount = (plan.activities.adrien?.count ?? 0) + (plan.activities.manon?.count ?? 0);
   const totalUsed = facts.meals.adrien.used + facts.meals.manon.used;
-  const update = (key: ActivityKey, fields: Partial<typeof option>) => onChange({
-    ...plan, activities: { ...plan.activities, [key]: { count: 0, ...plan.activities[key], ...fields } },
-  });
-  return <div className={styles.planContent} data-allocation-focus-body="" hidden={!active}>
-    <div className={styles.activityGrid}>{activityKeys.map(key => {
-      const { label, unit } = activityRows[key];
-      const cost = activityCost(key, plan, facts, basis);
-      const count = plan.activities[key]?.count ?? 0;
-      const work = key === "adrien" || key === "manon";
-      const isRange = cost.low !== cost.high && cost.low !== undefined && cost.high !== undefined;
-      return <div key={key} className={styles.activityTile} data-selected={selected === key || undefined}>
-        <button type="button" aria-pressed={selected === key} onClick={() => select(key)}>
-          <ClayIcon name={icons[key]} size={20} /><span><b>{label}</b>
-          <small>{work && count > 0 ? cost.used + " utilisés · " + (cost.used > count ? (cost.used - count) + " au-delà" : cost.remaining + " possibles")
-            : isRange ? eur(cost.low!) + " – " + eur(cost.high!) + " / " + unit
-            : cost.known ? eur(cost.unit) + " / " + unit : key === "dieze" ? "Billet 15–20 € · extras à chiffrer" : "Coût à chiffrer"}</small></span>
+  const selectedActivity = options.find(row => row.key === selected);
+
+  function update(key: ActivityKey, fields: Partial<ActivityOption>) {
+    onChange({ ...plan, activities: { ...plan.activities, [key]: { count: 0, ...plan.activities[key], ...fields } } });
+  }
+  function remove(key: ActivityKey) {
+    const { [key]: _removed, ...activities } = plan.activities;
+    onChange({ ...plan, activities });
+  }
+  function editManual(cents: number) {
+    if (manual) onChange({ ...plan, margin: { ...plan.margin, [manual]: cents } });
+  }
+  function countLimit(key: ActivityKey) {
+    return key === "adrien" || key === "manon"
+      ? plan.workShared ? 3 - sharedCount + (plan.activities[key]?.count ?? 0) : 31
+      : 60;
+  }
+
+  return <>
+    {(available.length > 0 || manual && plan.margin[manual] === 0) && <div className={styles.activityCatalog} aria-label="Activités et habitudes à ajouter">
+      {available.map(({ key, amount }) => {
+        const { label, unit, post: destination } = activityRows[key];
+        return <button type="button" className={styles.activityChoice} key={key} disabled={pending || countLimit(key) <= 0}
+          onClick={() => { select(key); update(key, { count: 1 }); }} aria-label={"Ajouter " + label}>
+          <ClayIcon name={icons[key]} size={27} />
+          <span><b>{label}</b><small>{amount.low !== undefined && amount.high !== undefined && amount.low !== amount.high
+            ? eur(amount.low) + " – " + eur(amount.high) + " / " + unit
+            : amount.known ? eur(amount.unit) + " / " + unit : key === "dieze" ? "Billet 15–20 € · extras à chiffrer" : "Coût à chiffrer"}</small>
+            {destination !== post && <small>Alimente {allocationLabels[destination]}</small>}</span>
+          <Plus size={15} aria-hidden />
+        </button>;
+      })}
+      {manual && plan.margin[manual] === 0 && <button type="button" className={styles.activityChoice} aria-pressed={selected === manual}
+        onClick={() => select(selected === manual ? undefined : manual)} disabled={pending}>
+        <ClayIcon name={manual === "clothes" ? "clothing" : "activity"} size={27} />
+        <span><b>{destinations[manual]}</b><small>Montant libre</small></span><Plus size={15} aria-hidden />
+      </button>}
+    </div>}
+    {(active.length > 0 || manual && plan.margin[manual] > 0) && <div className={styles.subGaugeGrid} aria-label="Sous-jauges prévues">
+      {active.map(({ key, amount, count, parts }) => <article className={styles.subGaugeTile} key={key}>
+        <button type="button" className={styles.subGaugeTrigger} aria-expanded={selected === key}
+          onClick={() => select(selected === key ? undefined : key)}>
+          <MiniGauge amount={amount.known ? parts.find(part => part.post === post)?.cost ?? amount.cost : null} ceiling={parentAmount} />
+          <span><b>{activityRows[key].label}</b>
+            <small>{amount.known ? eur(amount.cost) + " au total" : "Coût à chiffrer"}</small>
+            {parts.filter(part => part.cost > 0 || part.additional < 0).map(part => <small key={part.post}>
+              {allocationLabels[part.post]} <b>{eur(part.cost)}</b>{part.additional === 0 && part.cost > 0 && " · couvert"}
+            </small>)}</span>
+          <ChevronDown size={14} aria-hidden />
         </button>
-        <Count label={label} value={count} max={work ? plan.workShared ? 3 - sharedCount + count : 31 : 60}
-          disabled={pending} onChange={next => { select(key); update(key, { count: next }); }} />
-      </div>;
-    })}</div>
-    <div className={styles.planDetail} key={selected}>
-      <strong>{activityRows[selected].label}
-        {selectedCost.remaining > 0 && selectedCost.known && <span> · {eur(selectedCost.cost)} à prévoir</span>}</strong>
-      {selected === "dieze" ? <div className={styles.planFields}>
-        <Count label="Participants au Dièze" value={plan.dieze.people} max={20} min={1} disabled={pending}
-          onChange={people => onChange({ ...plan, dieze: { ...plan.dieze, people } })} />
-        <Price label="Bouteille et diluants · groupe" cents={plan.dieze.supplies} disabled={pending}
-          onChange={supplies => onChange({ ...plan, dieze: { ...plan.dieze, supplies } })} />
-        <Price label="Deux verres · par personne" cents={plan.dieze.drinks} disabled={pending}
-          onChange={drinks => onChange({ ...plan, dieze: { ...plan.dieze, drinks } })} />
-        <label className={styles.planCheck}><input type="checkbox" checked={plan.dieze.uber} disabled={pending}
-          onChange={event => onChange({ ...plan, dieze: { ...plan.dieze, uber: event.currentTarget.checked } })} /> Uber retour</label>
-        {plan.dieze.uber && <Price label="Uber retour · groupe" cents={plan.dieze.ride} disabled={pending}
-          onChange={ride => onChange({ ...plan, dieze: { ...plan.dieze, ride } })} />}
-      </div> : null}
+        <Count label={activityRows[key].label} value={count} min={1} max={countLimit(key)}
+          disabled={pending} onChange={next => update(key, { count: next })} />
+      </article>)}
+      {manual && plan.margin[manual] > 0 && <article className={styles.subGaugeTile}>
+        <button type="button" className={styles.subGaugeTrigger} aria-expanded={selected === manual}
+          onClick={() => select(selected === manual ? undefined : manual)}>
+          <MiniGauge amount={plan.margin[manual]} ceiling={parentAmount} />
+          <span><b>{destinations[manual]}</b><small>{eur(plan.margin[manual])} prévus</small></span><ChevronDown size={14} aria-hidden />
+        </button>
+      </article>}
+    </div>}
+    {manual && selected === manual && <div className={styles.planDetail}>
       <div className={styles.planFields}>
-        {selected !== "dieze" && selected !== "delivery" && <Price label={meal ? "Prix par déjeuner" : "Carburant par trajet"}
-          cents={option.price ?? facts.prices[selected]} disabled={pending} onChange={price => update(selected, { price })} />}
-        <Price label="Déjà prévu dans l’enveloppe" cents={option.included ?? (meal ? facts.meals[selected].included : 0)}
-          disabled={pending} onChange={included => update(selected, { included })} />
-        {meal && <>
-          <Price label={selected === "adrien" ? "Swile par déjeuner" : "Edenred par déjeuner"}
-            cents={option.wallet ?? facts.meals[selected].wallet} disabled={pending} onChange={wallet => update(selected, { wallet })} />
-          <button type="button" className={styles.secondary} disabled={pending || plan.workShared}
-            onClick={() => update(selected, { count: 3 })}>Limiter à 3</button>
-          <label className={styles.planCheck}><input type="checkbox" checked={plan.workShared} disabled={pending || !plan.workShared && sharedCount > 3}
-            onChange={event => onChange({ ...plan, workShared: event.currentTarget.checked })} /> Plafond commun de 3</label>
-        </>}
+        <Price label={destinations[manual] + " · montant prévu"} cents={plan.margin[manual] || undefined} disabled={pending} onChange={editManual} />
+        {plan.margin[manual] > 0 && <button type="button" className={styles.secondary} disabled={pending}
+          onClick={() => { editManual(0); select(undefined); }}>Retirer</button>}
       </div>
-      <small>{meal && plan.workShared && <>{totalUsed} utilisés sur 3 pour le couple · </>}
-        {selectedCost.walletPart !== undefined && selectedCost.bankPart !== undefined && selectedCost.remaining > 0 &&
-          <>{eur(selectedCost.walletPart)} en titres estimés · {eur(selectedCost.bankPart)} sur le compte · </>}
-        {selectedCost.known && (selectedCost.remaining > 0 || selectedCost.delta < 0)
-          ? <>{selectedCost.delta < 0 ? eur(-selectedCost.delta) + " libérés dans l’enveloppe"
-            : eur(selectedCost.delta) + " de plus dans le budget"}</>
-          : selected === "loop" ? "Compte ce week-end ici quand les deux visites partagent un trajet."
-          : "Indique la part que le budget couvre déjà."}</small>
-    </div>
-  </div>;
+    </div>}
+    {selectedActivity && (() => {
+      const { key, amount } = selectedActivity;
+      const option = plan.activities[key];
+      const meal = key === "adrien" || key === "manon";
+      return <div className={styles.planDetail} key={key}>
+        <div className={styles.activityDetailHead}><strong>{activityRows[key].label}</strong>
+          {option?.count ? <button type="button" className={styles.secondary} disabled={pending}
+            onClick={() => { remove(key); select(undefined); }}>Retirer</button> : null}
+        </div>
+        {key === "dieze" && <div className={styles.planFields}>
+          <Count label="Participants au Dièze" value={plan.dieze.people} max={20} min={1} disabled={pending}
+            onChange={people => onChange({ ...plan, dieze: { ...plan.dieze, people } })} />
+          <Price label="Bouteille et diluants · groupe" cents={plan.dieze.supplies} disabled={pending}
+            onChange={supplies => onChange({ ...plan, dieze: { ...plan.dieze, supplies } })} />
+          <Price label="Deux verres · par personne" cents={plan.dieze.drinks} disabled={pending}
+            onChange={drinks => onChange({ ...plan, dieze: { ...plan.dieze, drinks } })} />
+          <label className={styles.planCheck}><input type="checkbox" checked={plan.dieze.uber} disabled={pending}
+            onChange={event => onChange({ ...plan, dieze: { ...plan.dieze, uber: event.currentTarget.checked } })} /> Uber retour</label>
+          {plan.dieze.uber && <Price label="Uber retour · groupe" cents={plan.dieze.ride} disabled={pending}
+            onChange={ride => onChange({ ...plan, dieze: { ...plan.dieze, ride } })} />}
+        </div>}
+        <div className={styles.planFields}>
+          {key !== "dieze" && key !== "delivery" && <Price label={meal ? "Prix par déjeuner" : "Carburant par trajet"}
+            cents={option?.price ?? facts.prices[key]} disabled={pending} onChange={price => update(key, { price })} />}
+          <Price label="Déjà prévu dans l’enveloppe" cents={option?.included ?? (meal ? facts.meals[key].included : 0)}
+            disabled={pending} onChange={included => update(key, { included })} />
+          {meal && <>
+            <Price label={key === "adrien" ? "Swile par déjeuner" : "Edenred par déjeuner"}
+              cents={option?.wallet ?? facts.meals[key].wallet} disabled={pending} onChange={wallet => update(key, { wallet })} />
+            <button type="button" className={styles.secondary} disabled={pending || plan.workShared}
+              onClick={() => update(key, { count: 3 })}>Limiter à 3</button>
+            <label className={styles.planCheck}><input type="checkbox" checked={plan.workShared} disabled={pending || !plan.workShared && sharedCount > 3}
+              onChange={event => onChange({ ...plan, workShared: event.currentTarget.checked })} /> Plafond commun de 3</label>
+          </>}
+        </div>
+        <small>{meal && <>{plan.workShared ? totalUsed + " utilisés sur 3 pour le couple" : amount.used + " utilisés · " + amount.remaining + " encore prévus"} · </>}
+          {amount.walletPart !== undefined && amount.bankPart !== undefined && amount.remaining > 0 &&
+            <>{eur(amount.walletPart)} en titres estimés · {eur(amount.bankPart)} sur le compte · </>}
+          {amount.known && (amount.remaining > 0 || amount.delta < 0)
+            ? amount.delta < 0 ? eur(-amount.delta) + " libérés dans l’enveloppe" : eur(amount.delta) + " de plus dans le budget"
+            : key === "loop" ? "Compte ce week-end ici quand les deux visites partagent un trajet." : "Indique la part que le budget couvre déjà."}
+        </small>
+      </div>;
+    })()}
+  </>;
 }
 
 export function ConsumablesSummary({ plan, month }: { plan: ActivityPlan; month: string }) {
