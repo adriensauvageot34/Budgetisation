@@ -25,15 +25,26 @@ export type AllocationDraft = {
   projects: AllocationProject[];
 };
 export type AllocationCheckpoint = { date: string; targets: Partial<Record<MonthGoalKey, number>> };
-export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; targets: AllocationCheckpoint["targets"]; updatedOn: string };
+export type SavedAllocation = AllocationDraft & { opening: AllocationCheckpoint; targets: AllocationCheckpoint["targets"];
+  updatedOn: string; reference?: AllocationReference };
 export type AllocationSource = { id: string; label: string; covered: number; engaged: number; kind: AllocationProject["kind"] };
+export type AllocationTrackedCard = { id: string; label: string; cents: number; date: string | null };
 export type AllocationFacts = {
   central: number | null; prudent: number | null;
   fixed: number; savings: number; protectedOther: number;
   partial: boolean;
   posts: Record<AllocationPost, { estimate: number; engaged: number; floor: number; low?: number; high?: number }>;
   sources: AllocationSource[];
+  trackedCards?: AllocationTrackedCard[];
 };
+export type AllocationReference = Pick<AllocationFacts, "central" | "prudent" | "fixed" | "savings" | "protectedOther" | "sources" | "trackedCards">
+  & { engaged: Record<AllocationPost, number> };
+
+export function allocationReference(facts: AllocationFacts): AllocationReference {
+  const { central, prudent, fixed, savings, protectedOther, sources, trackedCards } = facts;
+  const engaged = Object.fromEntries(allocationPosts.map(key => [key, facts.posts[key].engaged])) as AllocationReference["engaged"];
+  return { central, prudent, fixed, savings, protectedOther, sources, engaged, ...(trackedCards && { trackedCards }) };
+}
 
 const isPost = (key: string): key is AllocationPost => Object.hasOwn(allocationLabels, key);
 const object = (raw: unknown): Record<string, unknown> => {
@@ -96,8 +107,35 @@ export function parseSavedAllocation(raw: unknown): SavedAllocation {
     if (!keys.includes(key)) throw new TypeError("ALLOCATION_FIRST_TARGET_INVALID");
     return [key, cents(value)];
   }));
+  const reference = input.reference === undefined ? undefined : parseAllocationReference(input.reference);
   return { ...parseAllocationDraft(input), updatedOn: date(input.updatedOn), targets: targets(input.targets ?? opening.targets),
-    opening: { date: date(opening.date), targets: targets(opening.targets) } };
+    opening: { date: date(opening.date), targets: targets(opening.targets) }, ...(reference && { reference }) };
+}
+
+function parseAllocationReference(raw: unknown): AllocationReference {
+  const row = object(raw), engaged = object(row.engaged);
+  const amount = (value: unknown) => value === null ? null : cents(value);
+  if (!Array.isArray(row.sources)) throw new TypeError("ALLOCATION_REFERENCE_INVALID");
+  const sources = row.sources.map((raw): AllocationSource => {
+    const source = object(raw);
+    if (typeof source.id !== "string" || typeof source.label !== "string" || source.kind !== "outing" && source.kind !== "savings")
+      throw new TypeError("ALLOCATION_REFERENCE_INVALID");
+    return { id: source.id, label: source.label, kind: source.kind, covered: cents(source.covered), engaged: cents(source.engaged) };
+  });
+  const trackedCards = row.trackedCards === undefined ? undefined : parseTrackedCards(row.trackedCards);
+  return { central: amount(row.central), prudent: amount(row.prudent), fixed: cents(row.fixed), savings: cents(row.savings),
+    protectedOther: cents(row.protectedOther), sources, ...(trackedCards && { trackedCards }),
+    engaged: Object.fromEntries(allocationPosts.map(key => [key, cents(engaged[key])])) as AllocationReference["engaged"] };
+}
+
+function parseTrackedCards(raw: unknown): AllocationTrackedCard[] {
+  if (!Array.isArray(raw)) throw new TypeError("ALLOCATION_REFERENCE_INVALID");
+  return raw.map(value => {
+    const row = object(value);
+    if (typeof row.id !== "string" || typeof row.label !== "string" || row.date !== null && typeof row.date !== "string")
+      throw new TypeError("ALLOCATION_REFERENCE_INVALID");
+    return { id: row.id, label: row.label, cents: cents(row.cents), date: row.date };
+  });
 }
 
 export const envelopeFloor = (facts: AllocationFacts, key: AllocationPost, row: AllocationEnvelope) =>
@@ -127,22 +165,44 @@ const order = { first: 0, normal: 1, last: 2 } as const;
 
 /** Adjust only the available part of unlocked envelopes, keeping all amounts in cents. */
 export function rebalanceAllocation(facts: AllocationFacts, draft: AllocationDraft, options: {
-  edited?: AllocationPost | string; from?: AllocationPost; transfer?: number;
+  edited?: AllocationPost | string; from?: AllocationPost; transfer?: number; strategy?: "protect-groceries" | "spread";
 } = {}): AllocationDraft {
   const envelopes = { ...draft.envelopes };
+  const room = (key: AllocationPost) => {
+    const row = envelopes[key];
+    return row.locked || key === options.edited || (key === "groceries" && options.strategy === "protect-groceries")
+      ? 0 : Math.max(0, row.cents - envelopeFloor(facts, key, row));
+  };
   function reduce(key: AllocationPost, wanted: number) {
     const row = envelopes[key];
-    if (row.locked || key === options.edited) return 0;
-    const amount = Math.min(wanted, Math.max(0, row.cents - envelopeFloor(facts, key, row)));
+    const amount = Math.min(wanted, room(key));
     if (amount > 0) envelopes[key] = { ...row, cents: row.cents - amount };
     return amount;
   }
   if (options.from && options.transfer) reduce(options.from, options.transfer);
   const balance = allocationBalance(facts, { ...draft, envelopes });
   let gap = Math.max(0, -(balance.free ?? 0));
-  for (const key of preferredOrder.toSorted((a, b) => order[envelopes[a].priority] - order[envelopes[b].priority])) {
-    if (!gap) break;
-    gap -= reduce(key, gap);
+  const ranked = preferredOrder.toSorted((a, b) => order[envelopes[a].priority] - order[envelopes[b].priority]);
+  if (options.strategy === "spread") {
+    for (const priority of ["first", "normal", "last"] as const) {
+      const adjustable = ranked.filter(key => envelopes[key].priority === priority && room(key) > 0);
+      const available = adjustable.reduce((sum, key) => sum + room(key), 0);
+      const target = Math.min(available, gap);
+      if (!target) continue;
+      const distributed = adjustable.reduce((sum, key) =>
+        sum + reduce(key, Number(BigInt(target) * BigInt(room(key)) / BigInt(available))), 0);
+      let centsLeft = target - distributed;
+      for (const key of adjustable) {
+        if (!centsLeft) break;
+        centsLeft -= reduce(key, 1);
+      }
+      gap -= target - centsLeft;
+    }
+  } else {
+    for (const key of ranked) {
+      if (!gap) break;
+      gap -= reduce(key, gap);
+    }
   }
   const projects = draft.projects.map(project => {
     if (!gap || project.locked || project.id === options.edited) return project;

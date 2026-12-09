@@ -380,7 +380,7 @@ assert.match(renderStory({ scenario: sampleScenario, initialFocus: { row: "goal-
 const openGroceryGoal = renderStory({ scenario: sampleScenario, settings: monthlyGoals, initialFocus: { row: "groceries" } });
 assert.doesNotMatch(openGroceryGoal, /data-month-goal-editor|Montant cible/u);
 assert.match(openGroceryGoal, /data-budget-step="groceries"[^>]+data-row-open="true".*data-month-goal="groceries"/u);
-const { allocationBalance, allocationPosts, allocationTargets, changeEnvelope, changeProject,
+const { allocationBalance, allocationPosts, allocationReference, allocationTargets, changeEnvelope, changeProject,
   readAllocationAmount, rebalanceAllocation, seedAllocation, parseAllocationDraft, parseSavedAllocation } =
   require("../src/domain/phase2/month-allocation.ts");
 const allocationFacts = { central: 200000, prudent: 194000, fixed: 50000, savings: 100000, protectedOther: 15000, partial: false,
@@ -415,6 +415,41 @@ assert.throws(() => parseAllocationDraft({ ...cautious, projects: [newProject, {
 const opening = { date: "2026-10-01", targets: allocationTargets(allocationFacts, projectDraft) };
 const savedAllocation = parseSavedAllocation({ ...cautious, opening, targets: allocationTargets(allocationFacts, cautious), updatedOn: "2026-10-02" });
 assert.deepEqual(parseMonthDecisionSettings({ ...withoutTarget, allocation: savedAllocation }).allocation, savedAllocation);
+const { allocationCashReading, allocationDrift, allocationFlexibility, allocationMonthComparison, allocationProposals,
+  allocationWeeklyPace, allocationWithoutProject, projectMonthCost } = require("../src/domain/phase2/month-allocation-insights.ts");
+const pressure = { ...projectDraft, basis: "prudent", minimum: 2500 };
+const proposedAllocations = allocationProposals(allocationFacts, pressure);
+assert.equal(proposedAllocations.length, 2);
+assert.equal(proposedAllocations[0].next.envelopes.groceries.cents, pressure.envelopes.groceries.cents);
+assert.equal(proposedAllocations[0].result.free, -3500);
+assert.equal(proposedAllocations[1].result.free, 0);
+assert.equal(proposedAllocations[1].next.envelopes.groceries.cents, 20500);
+assert.deepEqual(proposedAllocations[1].next.projects, pressure.projects);
+assert.equal(allocationFlexibility(allocationFacts, locked).find(row => row.key === "activities").room, 0);
+const laterFacts = { ...allocationFacts, central: 198000, fixed: 52000,
+  trackedCards: [{ id: "card:new", label: "Train", cents: 800, date: "2026-10-25" }] };
+const reference = allocationReference({ ...allocationFacts, trackedCards: [] });
+assert.deepEqual(parseSavedAllocation({ ...savedAllocation, reference }).reference, reference);
+assert.deepEqual(allocationDrift(allocationFacts, undefined, "central"), []);
+assert.deepEqual(allocationDrift(laterFacts, reference, "central").map(row => [row.key, row.delta]),
+  [["resources", -2000], ["fixed", 2000], ["card:new", 800]]);
+const pace = allocationWeeklyPace("2026-12", "2026-12-09", 20001, 7000);
+assert.equal(pace.weeks[0].start, "2026-12-09");
+assert.equal(pace.weeks.at(-1).end, "2026-12-31");
+assert.equal(pace.weeks.reduce((sum, week) => sum + week.cents, 0), 13001);
+assert.equal(allocationWeeklyPace("2027-01", "2026-12-09", 20001, 7000), null);
+assert.equal(allocationWeeklyPace("2026-12", "2026-12-31", 1, 200).over, 199);
+const cashPath = { opening: "120.00", missing: [], estimatedDates: true, points: [
+  { date: "2026-10-20", amount: "20.00", inflow: false },
+  { date: "2026-10-20", amount: "220.00", inflow: true },
+  { date: "2026-10-23", amount: "10.00", inflow: false },
+] };
+const cash = allocationCashReading(cashPath, "2026-10-12", "2026-10-20");
+assert.deepEqual(cash.point, { date: "2026-10-20", cents: 2000 });
+assert.equal(allocationCashReading({ ...cashPath, missing: ["Transfert à confirmer"] }, "2026-10-12", null).point, null);
+const compare = allocationMonthComparison(allocationFacts, allocationWithoutProject(projectDraft, newProject), "2026-10", cash.dated);
+assert.deepEqual(projectMonthCost(compare, 2000, "2026-10-20"), { remainder: 3000, gap: 0, bankAfter: 0 });
+assert.equal(projectMonthCost(compare, 2000, "2026-10-21").bankAfter, 20000);
 const allocatedReview = projectRealizedGoalPosts({ ...withoutTarget, allocation: savedAllocation }, [], true);
 assert.equal(allocatedReview.groceries.initialTarget, "240.00");
 assert.equal(allocatedReview.groceries.target, "205.00", "Applied targets are readable even for Plan-owned categories");
@@ -423,7 +458,8 @@ const allocationHtml = renderToStaticMarkup(React.createElement(AppRouterContext
   React.createElement(AllocationWorkspace,{ month:"2026-10", facts:allocationFacts, initial:allocation, saved:null,
     templates:[], revision:"fixture" })));
 assert.equal((allocationHtml.match(/type="range"/gu) ?? []).length, allocationPosts.length);
-for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs"])
+for (const label of ["Prudente", "Minimum à garder", "Verrouiller Courses alimentaires", "Appliquer les objectifs",
+  "Ce qui peut encore bouger", "Et si les ressources sont plus basses ?", "Fourchette estimée"])
   assert(allocationHtml.includes(label));
 assert.doesNotMatch(html, /Engagements et cartes prévues/u);
 const emptyDraftStory = renderStory({ scenario: sampleScenario, draft: { composerHref: "/composer", rootCount: 0 },

@@ -10,7 +10,9 @@ import { allocationBalance, allocationDecimal, allocationLabels, allocationPosts
   type AllocationProject, type SavedAllocation } from "@/domain/phase2/month-allocation";
 import { readCategoryTargets, type MonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { monthGoalPosts } from "@/domain/phase2/month-goal-tracking";
+import { allocationChanges, type AllocationInsights } from "@/domain/phase2/month-allocation-insights";
 import { applyMonthAllocation } from "./actions";
+import { AllocationContextCards, AllocationEnvelopeInsights, AllocationProjectComparison, AllocationProposals } from "./allocation-insights";
 import styles from "./allocation.module.css";
 
 const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
@@ -50,9 +52,9 @@ function LockButton({ locked, label, onToggle, disabled }: { locked: boolean; la
 
 type AllocationTemplate = Pick<AllocationDraft, "envelopes" | "minimum"> & { month: string; label: string };
 
-export function AllocationWorkspace({ month, facts, initial, saved, revision, templates }: {
+export function AllocationWorkspace({ month, facts, initial, saved, revision, templates, insights }: {
   month: string; facts: AllocationFacts; initial: AllocationDraft; saved: SavedAllocation | null; revision: string;
-  templates: readonly AllocationTemplate[];
+  templates: readonly AllocationTemplate[]; insights?: AllocationInsights;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
@@ -115,17 +117,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
       }
     });
   }
-  const envelopeChanges = allocationPosts.flatMap(key => {
-    const delta = draft.envelopes[key].cents - initial.envelopes[key].cents;
-    return delta ? [{ key, label: allocationLabels[key], delta }] : [];
-  });
-  const projectChanges = [...new Set([...initial.projects, ...draft.projects].map(row => row.id))].flatMap(id => {
-    const before = initial.projects.find(row => row.id === id);
-    const after = draft.projects.find(row => row.id === id);
-    const delta = (after ? projectAllocation(facts, after).additional : 0) - (before ? projectAllocation(facts, before).additional : 0);
-    return delta ? [{ key: id, label: (after ?? before)!.label, delta }] : [];
-  });
-  const changes = [...envelopeChanges, ...projectChanges].sort((a, b) => a.delta - b.delta);
+  const changes = allocationChanges(facts, initial, draft);
   const selectedRow = draft.envelopes[selected];
   return <>
     <div className={styles.metrics}>
@@ -181,6 +173,11 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
               title="Plancher et priorité" onClick={() => { setSelected(key); setTab("settings"); }}><SlidersHorizontal size={16} aria-hidden /></button>
           </div>;
         })}</div>
+        <div className={styles.gaugeLegend} aria-label="Légende des jauges">
+          <span><i data-symbol="target" aria-hidden /> Objectif</span>
+          <span><i data-symbol="range" aria-hidden /> Fourchette estimée</span>
+          <span><i data-symbol="floor" aria-hidden /> Plancher</span>
+        </div>
       </section>
 
       <aside className={styles.panel} aria-label="Arbitrages du mois">
@@ -191,16 +188,22 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
         </div>
         {tab === "impact" && <div className={styles.sideContent}>
           <h2>Reste prévu au budget</h2>
-          <div className={styles.result}><span>{original.remainder === null ? "À confirmer" : eur(original.remainder)}</span><span aria-hidden>→</span>
-            <strong>{balance.remainder === null ? "À confirmer" : eur(balance.remainder)}</strong></div>
+          <div className={styles.result} aria-live="polite">
+            {original.remainder !== null && original.remainder !== balance.remainder &&
+              <span>{eur(original.remainder)} <span aria-hidden>→</span></span>}
+            <strong>{balance.remainder === null ? "À confirmer" : eur(balance.remainder)}</strong>
+            {balance.free !== null && balance.free < 0 && <span className={styles.warning}>
+              Il manque {eur(-balance.free)} pour atteindre {eur(draft.minimum)}.
+            </span>}
+          </div>
           {balance.resources === null && <small className={styles.note}>Complète les ressources du mois dans les Prévisions pour calculer la marge.</small>}
           {facts.partial && <small className={styles.note}>Le calcul utilise les montants chiffrés. Une dépense ou une ressource à confirmer peut faire évoluer le reste.</small>}
           {balance.belowFloor.length > 0 && <p className={styles.warning}>Plancher à couvrir pour {balance.belowFloor.map(key => allocationLabels[key]).join(", ")}.</p>}
           {balance.badProjects.length > 0 && <p className={styles.warning}>Montant engagé à couvrir pour {balance.badProjects.map(row => row.label).join(", ")}.</p>}
-          {changes.length ? <ChangeList changes={changes} /> : <p className={styles.note}>Aucun transfert dans le brouillon.</p>}
-          {balance.free !== null && balance.free < 0 && <button type="button" className={styles.secondary} disabled={pending}
-            onClick={() => update(rebalanceAllocation(facts, draft))}>Répartir le manque</button>}
-          {template && <div className={styles.previous}>
+          {changes.length > 0 && <ChangeList changes={changes} />}
+          <AllocationProposals facts={facts} draft={draft} pending={pending} onChoose={update} />
+          <AllocationContextCards month={month} facts={facts} draft={draft} saved={saved} cash={insights?.cash} />
+          {template && <details className={styles.insightDetails} name="allocation-reading"><summary>Reprendre un mois précédent</summary><div className={styles.previous}>
             <label>Mois de référence<select value={templateMonth} disabled={pending} onChange={event => setTemplateMonth(event.currentTarget.value)}>
               {templates.map(row => <option value={row.month} key={row.month}>{row.label}</option>)}
             </select></label>
@@ -211,7 +214,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
               })) as AllocationDraft["envelopes"] };
               update(next);
             }}>Reprendre les réglages</button>
-          </div>}
+          </div></details>}
         </div>}
         {tab === "settings" && <div className={styles.sideContent}>
           <label>Enveloppe<select value={selected} onChange={event => setSelected(event.currentTarget.value as AllocationPost)}>
@@ -226,6 +229,7 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
           </select></label>
           <LockButton label={allocationLabels[selected]} locked={selectedRow.locked} disabled={pending}
             onToggle={() => editEnvelope(selected, { locked: !selectedRow.locked })} />
+          <AllocationEnvelopeInsights month={month} selected={selected} facts={facts} draft={draft} insights={insights} />
         </div>}
         {tab === "projects" && <div className={styles.sideContent}>
           <div className={styles.projectSelect}>{draft.projects.length > 0 && <label className="sr-only" htmlFor="active-allocation-project">Projet à afficher</label>}
@@ -236,7 +240,8 @@ export function AllocationWorkspace({ month, facts, initial, saved, revision, te
             </select>}
             {activeProject && <button type="button" className={styles.secondary} onClick={() => setProjectId("")}>Nouveau</button>}
           </div>
-          <ProjectEditor key={activeProject?.id ?? "new"} project={activeProject} facts={facts} draft={draft} pending={pending}
+          <ProjectEditor key={activeProject?.id ?? "new"} month={month} today={insights?.today ?? month + "-01"}
+            cash={insights?.cash.dated} project={activeProject} facts={facts} draft={draft} pending={pending}
             onCommit={(project, from) => { update(changeProject(facts, draft, project, from)); setProjectId(project.id); setTab("impact"); }}
             onRemove={id => { update({ ...draft, projects: draft.projects.filter(row => row.id !== id) }); setProjectId(""); }} />
         </div>}
@@ -266,7 +271,9 @@ function ChangeList({ changes }: { changes: readonly { key: string; label: strin
   </div>;
 }
 
-function ProjectEditor({ project, facts, draft, pending, onCommit, onRemove }: {
+function ProjectEditor({ month, today, cash, project, facts, draft, pending, onCommit, onRemove }: {
+  month: string; today: string;
+  cash?: AllocationInsights["cash"]["dated"];
   project?: AllocationProject; facts: AllocationFacts; draft: AllocationDraft; pending: boolean;
   onCommit: (project: AllocationProject, from?: AllocationPost) => void; onRemove: (id: string) => void;
 }) {
@@ -319,6 +326,7 @@ function ProjectEditor({ project, facts, draft, pending, onCommit, onRemove }: {
     <small>À ajouter aux enveloppes <b>{eur(coverage.additional)}</b>{missing.length > 0 && " · Rattachement à vérifier"}
       {preview && preview.free !== null && <> · {preview.free < 0 ? "Reste à libérer " : "Marge après arbitrage "}<b>{eur(Math.abs(preview.free))}</b></>}
     </small>
+    {value.cents > 0 && !missing.length && <AllocationProjectComparison month={month} today={today} facts={facts} draft={draft} project={value} cash={cash} />}
     <div className={styles.projectActions}>
       <button className={styles.secondary} type="submit" disabled={!complete || pending || !project && draft.projects.length >= maximumProjects}>
         {!project && <Plus size={14} aria-hidden />}{project ? "Mettre à jour le projet" : "Ajouter au brouillon"}

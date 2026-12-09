@@ -7,6 +7,21 @@ import { allocationContext, savedAllocation } from "@/server/phase2/month-alloca
 import { allocationBalance, allocationDecimal, allocationTargets, parseAllocationDraft } from "@/domain/phase2/month-allocation";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { assertLegacyMonthInputsWrite } from "@/server/phase2/planner/cutover";
+import { allocationMonthComparison } from "@/domain/phase2/month-allocation-insights";
+import { nextForecastMonth } from "@/domain/phase2/forecast-trial";
+import { forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
+
+export async function previewFollowingAllocation(month: string, basis: unknown) {
+  if (!forecastWindowMonths.includes(month) || (basis !== "central" && basis !== "prudent")) return null;
+  const next = nextForecastMonth(month);
+  if (!forecastWindowMonths.includes(next)) return null;
+  try {
+    const { facts, draft, insights } = await allocationContext(await getBootstrapSession(), next);
+    return allocationMonthComparison(facts, { ...draft, basis }, next, insights.cash.dated);
+  } catch {
+    return null;
+  }
+}
 
 export async function applyMonthAllocation(month: string, revision: string, raw: unknown) {
   try {

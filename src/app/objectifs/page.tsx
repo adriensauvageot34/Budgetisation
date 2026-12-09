@@ -35,7 +35,8 @@ export default async function ObjectivesPage({ searchParams }: { searchParams: P
       allocationTemplates(auth, month).catch(() => []),
     ]);
     content = <AllocationWorkspace key={month + data.revision} month={month} facts={data.facts} initial={data.draft}
-      saved={data.saved ?? null} revision={data.revision} templates={templates.map(template => ({ ...template, label: monthLabel(template.month) }))} />;
+      saved={data.saved ?? null} revision={data.revision} insights={data.insights}
+      templates={templates.map(template => ({ ...template, label: monthLabel(template.month) }))} />;
   } else content = <p>Les prévisions de ce mois sont à établir.</p>;
   return <section className={styles.page} aria-labelledby="allocation-title">
     <AppToolbarContent className={styles.toolbar}><Link href={closed ? composerBalanceHref(month) : monthPlanningHref(month)}>
