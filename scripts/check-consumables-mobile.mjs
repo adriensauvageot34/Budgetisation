@@ -79,15 +79,18 @@ assert.equal((await readMobileShortcutSetup()).active, true);
 assert(!JSON.stringify(user.app_metadata).includes(token));
 const file = mobileShortcutsExport("https://example.test", token, defaultMobileShortcuts);
 const exported = file.categories[0].shortcuts;
-assert.equal(new Set(exported.map(row => row.id)).size, 3);
+assert.equal(new Set(exported.map(row => row.id)).size, 4);
+assert.equal(exported[3].name, "Autre produit");
+assert(file.variables.every(variable => exported[3].bodyContent.includes("{{" + variable.id + "}}")));
+assert(JSON.parse(file.variables[0].data).values.includes("coffee"));
 assert(exported.every(row => row.method === "POST" && row.authentication === "bearer" && row.authToken === token));
-assert.deepEqual(exported.map(row => JSON.parse(row.bodyContent)), defaultMobileShortcuts);
+assert.deepEqual(exported.slice(0, 3).map(row => JSON.parse(row.bodyContent)), defaultMobileShortcuts);
 
 const request = (body, key = token) => new Request(exported[0].url, { method: "POST",
   headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) }, body: JSON.stringify(body) });
 assert.equal((await POST(request(binBags, ""))).status, 401);
 assert.equal((await POST(request({ ...coffee, state: "buy" }))).status, 400);
-assert.equal((await POST(request({ ...coffee, state: "empty" }))).status, 401);
+assert(await authorizeMobileReport("Bearer " + token, { ...coffee, state: "empty" }));
 assert.equal((await POST(request(binBags, "invented"))).status, 401);
 
 const access = await authorizeMobileReport("Bearer " + token, binBags);

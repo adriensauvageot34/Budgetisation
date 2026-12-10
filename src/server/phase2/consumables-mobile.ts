@@ -23,6 +23,7 @@ type MobileAccess = {
   expiresAt: number;
   hash: string;
   shortcuts: MobileStockReport[];
+  catalog: boolean;
 };
 
 const digest = (token: string) => createHash("sha256").update(token).digest("base64url");
@@ -37,7 +38,8 @@ function readAccess(metadata: Record<string, unknown>, now = Date.now()): Mobile
   if (!row || typeof row.hash !== "string" || typeof row.householdId !== "string"
     || typeof row.timezone !== "string" || typeof row.expiresAt !== "number" || row.expiresAt <= now) return null;
   const shortcuts = parseMobileShortcuts(row.shortcuts);
-  return shortcuts ? { householdId: row.householdId, timezone: row.timezone, expiresAt: row.expiresAt, hash: row.hash, shortcuts } : null;
+  return shortcuts ? { householdId: row.householdId, timezone: row.timezone, expiresAt: row.expiresAt, hash: row.hash,
+    shortcuts, catalog: row.catalog === true } : null;
 }
 
 export async function readMobileShortcutSetup() {
@@ -56,7 +58,7 @@ export async function setMobileShortcutAccess(shortcuts: MobileStockReport[] | n
   const token = shortcuts ? payload + "." + signature(payload) : null;
   const value = household && token ? {
     householdId: household.householdId, timezone: household.timezone, expiresAt: Date.now() + accessDuration,
-    hash: digest(token), shortcuts,
+    hash: digest(token), shortcuts, catalog: true,
   } : null;
   const { error } = await createCanonicalReadClient().auth.admin.updateUserById(user.id, { app_metadata: { [accessKey]: value } });
   if (error) throw error;
@@ -76,7 +78,7 @@ export async function authorizeMobileReport(authorization: string, report: Mobil
   if (!user || (user.banned_until && Date.parse(user.banned_until) > Date.now())) return null;
   const access = readAccess(user.app_metadata);
   if (!access || access.hash !== digest(authorization.slice("Bearer ".length))
-    || !access.shortcuts.some(row => row.product === report.product && row.state === report.state)) return null;
+    || (!access.catalog && !access.shortcuts.some(row => row.product === report.product && row.state === report.state))) return null;
   return { client, userId, householdId: access.householdId, timezone: access.timezone };
 }
 

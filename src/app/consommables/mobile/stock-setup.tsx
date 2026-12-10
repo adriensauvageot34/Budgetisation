@@ -85,6 +85,7 @@ export function MobileStockSetup({ initial, active, canPair }: {
             {Object.entries(mobileStockStates).map(([state, name]) => <option key={state} value={state}>{name}</option>)}
           </select></label>
         </div>)}</div>
+        <p className={styles.catalogHint}><strong>Autre produit</strong> ouvre la liste du catalogue et le choix de l’état sur le Samsung.</p>
         <div className={styles.controls}>
           <button type="button" className={styles.primary} onClick={download} disabled={pending || !canPair || !valid}>
             <Download size={17} aria-hidden /> {connected ? "Remplacer et télécharger" : "Télécharger les raccourcis"}
@@ -103,7 +104,7 @@ export function MobileStockSetup({ initial, active, canPair }: {
           <li>Transférer le fichier sur le Samsung, puis l’ouvrir dans <strong>Importer / Exporter</strong> dans HTTP Request Shortcuts. Pour une nouvelle configuration, choisir la fusion.</li>
           <li>Faire un appui long sur chaque raccourci et l’ajouter à l’écran d’accueil. Une pression suffit ensuite pour signaler le stock.</li>
         </ol>
-        <div className={styles.scope}><ShieldCheck size={18} aria-hidden /><p>Le fichier donne accès aux trois signalements choisis. Le stock est mis à jour dans Budgetisation. Les réachats restent à ajouter depuis Consommables.</p></div>
+        <div className={styles.scope}><ShieldCheck size={18} aria-hidden /><p>Le fichier autorise les signalements de stock du catalogue. Les réachats restent à ajouter depuis Consommables.</p></div>
       </section>
     </div>
   </div>;

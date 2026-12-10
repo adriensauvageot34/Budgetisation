@@ -42,6 +42,7 @@
 .preview[data-empty] span { color: #862e50; background: #f7e2ec; }
 .favourite label { display: grid; gap: 4px; font-size: .8rem; color: #5b4b6a; }
 .favourite select { min-width: 0; width: 100%; color: var(--ink); padding: 5px 8px; border: 1px solid var(--stroke); border-radius: 8px; background: #fcf8ff; }
+.catalogHint { margin-top: 15px; color: #5b4b6a; font-size: .86rem; }
 .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 20px; }
 .primary { background: var(--accent); color: white; padding: 9px 13px; border-radius: 9px; font-weight: 710; }
 .primary:disabled, .revoke:disabled { opacity: .58; }
