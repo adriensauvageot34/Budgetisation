@@ -1,51 +1,43 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, Check, ChevronRight, Download, LayoutGrid, Pencil, Search, Smartphone, X } from "lucide-react";
-import { consumableGroups, productRows, type ConsumableGroup } from "@/domain/phase2/consumables";
+import { ArrowLeft, Check, ChevronRight, Download, LayoutGrid, Pencil, Smartphone, X } from "lucide-react";
+import { productRows } from "@/domain/phase2/consumables";
 import { mobileShortcutsExport, mobileStockFile, mobileStockStates, parseMobileShortcuts,
   type MobileStockReport,
 } from "@/domain/phase2/consumables-mobile";
 import { connectConsumablesMobile, disconnectConsumablesMobile } from "./actions";
-import { consumableArtFraming } from "@/app/objectifs/consumable-art-framing";
+import { shoppingProducts, type ShoppingPlaces } from "@/domain/phase2/consumables-shopping";
+import { ProductArt, ProductCatalogue } from "./product-catalogue";
 import styles from "./stock-setup.module.css";
 
-type Product = MobileStockReport["product"];
 type State = MobileStockReport["state"];
-const products = (Object.keys(productRows) as Product[]).sort((a, b) => productRows[a].label.localeCompare(productRows[b].label, "fr"));
-const families = (Object.keys(consumableGroups) as ConsumableGroup[]).filter(group => group !== "custom");
 const states = Object.keys(mobileStockStates) as State[];
-const normalize = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 
-function ProductArt({ product, size }: { product: Product; size: number }) {
-  const { art } = productRows[product];
-  return <span className={styles.art} style={{ "--art-size": `${size}px` } as React.CSSProperties}>
-    <Image src={art} alt="" width={size} height={size} style={{ transform: consumableArtFraming[art] }} unoptimized draggable={false} />
-  </span>;
+function CatalogueDialog({ places, onClose }: { places: ShoppingPlaces; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className={styles.editor} aria-labelledby="stock-catalogue-title" onClose={onClose}>
+    <div className={styles.editorHead}>
+      <h2 id="stock-catalogue-title">Catalogue des consommables</h2>
+      <button className={styles.iconButton} type="button" aria-label="Fermer" onClick={() => dialog.current?.close()}><X size={20} aria-hidden /></button>
+    </div>
+    <ProductCatalogue places={places} />
+  </dialog>;
 }
 
-function ShortcutEditor({ row, others, onSave, onClose }: {
+function ShortcutEditor({ row, others, places, onSave, onClose }: {
   row: MobileStockReport; others: readonly MobileStockReport[];
-  onSave: (row: MobileStockReport) => void; onClose: () => void;
+  places: ShoppingPlaces; onSave: (row: MobileStockReport) => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const search = useRef<HTMLInputElement>(null);
   const change = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState(row);
   const [browsing, setBrowsing] = useState(false);
-  const [query, setQuery] = useState("");
-  const [family, setFamily] = useState<ConsumableGroup>();
   const duplicate = others.some(other => other.product === draft.product && other.state === draft.state);
-  const terms = normalize(query).split(/\s+/u).filter(Boolean);
-  const visible = products.filter(key => (!family || productRows[key].group === family)
-    && terms.every(term => normalize(productRows[key].label).includes(term)));
 
   useEffect(() => { dialog.current?.showModal(); }, []);
-  useEffect(() => {
-    if (browsing && window.matchMedia("(pointer: fine)").matches) search.current?.focus();
-  }, [browsing]);
 
   function closeCatalogue() {
     setBrowsing(false);
@@ -63,36 +55,11 @@ function ShortcutEditor({ row, others, onSave, onClose }: {
       <h2 id="stock-editor-title">{browsing ? "Choisir un produit" : "Modifier le raccourci"}</h2>
       <button className={styles.iconButton} type="button" aria-label="Fermer" onClick={() => dialog.current?.close()}><X size={20} aria-hidden /></button>
     </div>
-    {browsing ? <>
-      <div className={styles.catalogControls}>
-        <label className={styles.search}>
-          <Search size={18} aria-hidden />
-          <input ref={search} type="search" aria-label="Rechercher un produit" placeholder="Rechercher un produit" value={query}
-            onChange={event => setQuery(event.currentTarget.value)} />
-        </label>
-        <div className={styles.families} role="group" aria-label="Familles de produits">
-          <button type="button" aria-pressed={!family} onClick={() => setFamily(undefined)}>Tout</button>
-          {families.map(key => <button key={key} type="button" aria-pressed={key === family} onClick={() => setFamily(key)}>
-            {consumableGroups[key]}
-          </button>)}
-        </div>
-      </div>
-      <div className={styles.catalogScroll}>
-        {visible.length ? <div className={styles.catalog}>{visible.map(key =>
-          <button key={key} type="button" aria-pressed={draft.product === key} onClick={() => {
-            setDraft({ ...draft, product: key });
-            closeCatalogue();
-          }}>
-            <ProductArt product={key} size={52} />
-            <span>{productRows[key].label}</span>
-          </button>)}</div> : <p role="status">Aucun produit trouvé.</p>}
-      </div>
-    </> : <>
-      <button ref={change} className={styles.changeProduct} type="button" onClick={() => {
-        setQuery("");
-        setFamily(undefined);
-        setBrowsing(true);
-      }}>
+    {browsing ? <ProductCatalogue places={places} selected={draft.product} focusOnMount onSelect={product => {
+      setDraft({ ...draft, product });
+      closeCatalogue();
+    }} /> : <>
+      <button ref={change} className={styles.changeProduct} type="button" onClick={() => setBrowsing(true)}>
         <ProductArt product={draft.product} size={72} />
         <span><strong>{productRows[draft.product].label}</strong><small>Changer de produit</small></span>
         <ChevronRight size={19} aria-hidden />
@@ -114,13 +81,14 @@ function ShortcutEditor({ row, others, onSave, onClose }: {
   </dialog>;
 }
 
-export function MobileStockSetup({ initial, active, canPair }: {
-  initial: readonly MobileStockReport[]; active: boolean; canPair: boolean;
+export function MobileStockSetup({ initial, active, canPair, places }: {
+  initial: readonly MobileStockReport[]; active: boolean; canPair: boolean; places: ShoppingPlaces;
 }) {
   const [shortcuts, setShortcuts] = useState(initial);
   const [connected, setConnected] = useState(active);
   const [downloaded, setDownloaded] = useState(initial);
   const [editing, setEditing] = useState<number>();
+  const [catalogueOpen, setCatalogueOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
   const valid = parseMobileShortcuts(shortcuts) !== null;
@@ -138,7 +106,7 @@ export function MobileStockSetup({ initial, active, canPair }: {
         const result = await connectConsumablesMobile(shortcuts);
         if ("error" in result) { setMessage(result.error ?? "Le fichier est indisponible."); return; }
         setConnected(true);
-        const configuration = mobileShortcutsExport(window.location.origin, result.token, shortcuts);
+        const configuration = mobileShortcutsExport(window.location.origin, result.token, shortcuts, places);
         const url = URL.createObjectURL(new Blob([JSON.stringify(configuration, null, 2)], { type: "application/json" }));
         const link = document.createElement("a");
         link.href = url;
@@ -182,11 +150,11 @@ export function MobileStockSetup({ initial, active, canPair }: {
           <strong>{productRows[row.product].label}</strong>
           <span className={styles.badge}><i aria-hidden />{mobileStockStates[row.state]}</span>
         </button>)}
-        <div className={styles.tile} data-state="catalogue">
-          <div className={styles.catalogArt}><LayoutGrid size={44} strokeWidth={1.5} aria-hidden /></div>
-          <strong>Autre produit</strong>
-          <span className={styles.badge}>Catalogue sur Android</span>
-        </div>
+        <button type="button" className={styles.tile} data-state="catalogue" aria-haspopup="dialog" onClick={() => setCatalogueOpen(true)}>
+          <span className={styles.catalogArt}><LayoutGrid size={44} strokeWidth={1.5} aria-hidden /></span>
+          <strong>Catalogue</strong>
+          <span className={styles.badge}>{shoppingProducts.length} produits</span>
+        </button>
       </div>
       <footer className={styles.footer}>
         <div className={styles.controls}>
@@ -203,7 +171,8 @@ export function MobileStockSetup({ initial, active, canPair }: {
       {!valid && <p className={styles.notice}>Chaque raccourci doit avoir un produit ou un état différent.</p>}
       <p role="status" className={styles.notice}>{message}</p>
     </section>
-    {editing !== undefined && <ShortcutEditor row={shortcuts[editing]} others={shortcuts.filter((_, slot) => slot !== editing)}
+    {catalogueOpen && <CatalogueDialog places={places} onClose={() => setCatalogueOpen(false)} />}
+    {editing !== undefined && <ShortcutEditor row={shortcuts[editing]} places={places} others={shortcuts.filter((_, slot) => slot !== editing)}
       onSave={row => update(editing, row)} onClose={() => setEditing(undefined)} />}
   </div>;
 }

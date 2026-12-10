@@ -24,7 +24,7 @@ export type Consumable = {
   declared?: boolean;
 };
 export type ConsumableReference = { names: string[]; date?: string; price?: number; uncertain?: boolean;
-  merchant?: string; history?: ConsumableObservation[] };
+  merchant?: string; pointOfSale?: string; history?: ConsumableObservation[] };
 
 const clay = "/planned-visuals/builder/clay/";
 const cutouts = "/planned-visuals/consumables/";

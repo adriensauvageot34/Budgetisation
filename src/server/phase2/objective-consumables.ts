@@ -14,7 +14,7 @@ type CanonicalItem = ProductObservation & {
   uncertain: boolean | null;
   operations: { date_bancaire: string | null; date_transaction_reelle: string | null; marchand?: string | null };
 };
-type Observation = { name: string; need: string; date: string; quantity: number; unitPrice?: number; uncertain?: boolean; merchant?: string };
+type Observation = { name: string; need: string; date: string; quantity: number; unitPrice?: number; uncertain?: boolean; merchant?: string; pointOfSale?: string };
 
 const keysByNeed: Partial<Record<string, ProductKey>> = {
   maquillage_manon_mascara: "mascara",
@@ -55,22 +55,24 @@ function identifyProduct(name: string, need: string) {
       product.label.length > 4 && name.toLowerCase() === product.label.toLowerCase())?.[0];
 }
 
-function observation(row: ProductObservation, date: string | null, amount: number | null, uncertain = false, merchant?: string): Observation[] {
+function observation(row: ProductObservation, date: string | null, amount: number | null, uncertain = false, merchant?: string, pointOfSale?: string): Observation[] {
   const name = row.nom?.trim();
   if (!name || !date) return [];
   const unitPrice = !uncertain && amount !== null && amount > 0 ? Math.round(amount * 100 / Math.max(1, row.quantite ?? 1)) : undefined;
-  return [{ name: name.slice(0, 130), need: row.need_key ?? "", date, quantity: row.quantite ?? 1, unitPrice, uncertain, merchant }];
+  return [{ name: name.slice(0, 130), need: row.need_key ?? "", date, quantity: row.quantite ?? 1, unitPrice, uncertain,
+    merchant: merchant?.trim() || undefined, pointOfSale: pointOfSale?.trim() || undefined }];
 }
 
 export async function readConsumableReferences(client: SupabaseClient, household: string, persons: readonly HouseholdPerson[], through: string) {
   if (!persons.length) return {};
   const [direct, legacy] = await Promise.all([
-    client.from("product_observations").select("nom,need_key,date_achat,quantite,montant_paye")
+    client.from("product_observations").select("nom,need_key,date_achat,quantite,montant_paye,marchand,point_de_vente")
       .in("person_id", persons.map(person => person.personId)).lte("date_achat", through)
       .order("date_achat", { ascending: false }).limit(240),
     readLegacyItems(client, household, persons, through),
   ]);
-  const rows = [...(direct.data ?? []).flatMap(row => observation(row, row.date_achat, row.montant_paye)), ...legacy]
+  const rows = [...(direct.data ?? []).flatMap(row => observation(row, row.date_achat, row.montant_paye, false,
+    row.marchand ?? undefined, row.point_de_vente ?? undefined)), ...legacy]
     .sort((a, b) => b.date.localeCompare(a.date));
   const found: Partial<Record<ProductKey, ConsumableReference>> = {};
   for (const row of rows) {
@@ -86,7 +88,10 @@ export async function readConsumableReferences(client: SupabaseClient, household
     }
     if (!row.uncertain) {
       const current = found[key]!;
-      if (row.merchant && !current.merchant) current.merchant = row.merchant;
+      if (row.merchant && !current.merchant) {
+        current.merchant = row.merchant;
+        if (row.pointOfSale) current.pointOfSale = row.pointOfSale;
+      }
       const history = current.history ??= [];
       if (history.length < 24 && !history.some(other => other.date === row.date && other.name === row.name))
         history.push({ name: row.name, date: row.date, quantity: row.quantity });

@@ -1,5 +1,6 @@
 import { productRows } from "./consumables";
 import { stockStates, type ProductKey } from "./month-activity-plan";
+import { shoppingCategories, shoppingCategory, shoppingCategoryKeys, shoppingProducts, type ShoppingPlaces } from "./consumables-shopping";
 
 export const mobileStockStates = { soon: stockStates.soon, empty: stockStates.empty } as const;
 export type MobileStockReport = { product: ProductKey; state: keyof typeof mobileStockStates };
@@ -30,7 +31,7 @@ export function parseMobileShortcuts(value: unknown): MobileStockReport[] | null
   return new Set(reports.map(row => row.product + ":" + row.state)).size === reports.length ? reports : null;
 }
 
-export function mobileShortcutsExport(origin: string, token: string, shortcuts: readonly MobileStockReport[]) {
+export function mobileShortcutsExport(origin: string, token: string, shortcuts: readonly MobileStockReport[], places: ShoppingPlaces = {}) {
   const request = {
     executionType: "app",
     method: "POST",
@@ -47,8 +48,20 @@ export function mobileShortcutsExport(origin: string, token: string, shortcuts: 
     data: JSON.stringify({ labels: options.map(([, label]) => label), values: options.map(([value]) => value),
       multi_select: "false", separator: "," }),
   });
-  const products = Object.entries(productRows).map(([key, { label }]): [string, string] => [key, label])
-    .sort(([, a], [, b]) => a.localeCompare(b, "fr"));
+  const products = shoppingProducts.map((key): [ProductKey, string] => [key, productRows[key].label]);
+  const byCategory = Object.fromEntries(shoppingCategoryKeys.map(category => [category,
+    Object.fromEntries(products.filter(([product]) => shoppingCategory(product) === category).map(([product, label]) => {
+      const place = places[product];
+      return [product, place?.observed ? label + " — " + place.label : label];
+    }))]));
+  const chooseProduct = [
+    "const category = showSelection(" + JSON.stringify(shoppingCategories) + ', "Choisir une catégorie");',
+    "if (!category) abort();",
+    "const catalog = " + JSON.stringify(byCategory) + ";",
+    "const product = showSelection(catalog[category], " + JSON.stringify("Quel produit manque ?") + ");",
+    "if (!product) abort();",
+    "setVariable(" + JSON.stringify(productSelectionId) + ", product);",
+  ].join("\n");
   // Keep the IDs stable so an import in merge mode updates the existing screen shortcuts.
   return {
     version: 90,
@@ -77,6 +90,7 @@ export function mobileShortcutsExport(origin: string, token: string, shortcuts: 
         id: "c433f1c9-cb23-4f4f-9ada-54a4512ab904",
         name: "Autre produit",
         iconName: "flat_color_clipboard",
+        codeOnPrepare: chooseProduct,
         bodyContent: JSON.stringify({ product: "{{" + productSelectionId + "}}", state: "{{" + stateSelectionId + "}}" }),
         responseHandling: { uiType: "toast", successOutput: "message", failureOutput: "detailed",
           successMessage: "Stock enregistré." },

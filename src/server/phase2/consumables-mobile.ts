@@ -6,11 +6,13 @@ import { forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
 import { parseMobileShortcuts, type MobileStockReport } from "@/domain/phase2/consumables-mobile";
 import { type StockObservation } from "@/domain/phase2/month-activity-plan";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
+import { shoppingPlace, shoppingProducts, type ShoppingPlaces } from "@/domain/phase2/consumables-shopping";
 import { getAuthenticatedBootstrapClient } from "@/server/bootstrap/auth";
-import { getCurrentHousehold } from "@/server/bootstrap/queries";
+import { getCurrentHousehold, getHouseholdPersons } from "@/server/bootstrap/queries";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { readStoredMonthInputs, saveMonthInputs } from "./month-inputs";
 import { planningDate } from "./planning-date";
+import { readConsumableReferences } from "./objective-consumables";
 
 const accessKey = "budgetisation_consumables_mobile";
 const accessDuration = 365 * 24 * 60 * 60 * 1_000;
@@ -46,8 +48,25 @@ export async function readMobileShortcutSetup() {
   const { supabase, user } = await getAuthenticatedBootstrapClient();
   const household = await getCurrentHousehold(supabase);
   const access = readAccess(user.app_metadata);
+  const places: ShoppingPlaces = {};
+  if (household) {
+    try {
+      const persons = await getHouseholdPersons(supabase, household.householdId);
+      if (persons.length) {
+        const references = await readConsumableReferences(
+          createCanonicalReadClient(), household.householdId, persons, planningDate(household.timezone),
+        );
+        for (const product of shoppingProducts) {
+          const place = shoppingPlace(product, references[product]);
+          if (place.observed) places[product] = place;
+        }
+      }
+    } catch {
+      // The product catalogue is still usable with its suggested places.
+    }
+  }
   return { canPair: !!household, active: !!access && access.householdId === household?.householdId,
-    shortcuts: access?.householdId === household?.householdId ? access?.shortcuts : undefined };
+    shortcuts: access?.householdId === household?.householdId ? access?.shortcuts : undefined, places };
 }
 
 export async function setMobileShortcutAccess(shortcuts: MobileStockReport[] | null) {

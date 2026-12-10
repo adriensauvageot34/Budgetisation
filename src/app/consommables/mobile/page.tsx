@@ -8,5 +8,5 @@ export const metadata = { title: "Consommables mobile" };
 
 export default async function MobileConsumablesPage() {
   const setup = await withProductAuthentication(readMobileShortcutSetup);
-  return <MobileStockSetup initial={setup.shortcuts ?? defaultMobileShortcuts} active={setup.active} canPair={setup.canPair} />;
+  return <MobileStockSetup initial={setup.shortcuts ?? defaultMobileShortcuts} active={setup.active} canPair={setup.canPair} places={setup.places} />;
 }

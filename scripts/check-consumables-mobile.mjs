@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { runInNewContext } from "node:vm";
 import Module from "node:module";
 import { require } from "./lib/phase2-ts-loader.mjs";
 
@@ -8,6 +9,8 @@ const householdId = randomUUID();
 const user = { id: randomUUID(), app_metadata: {} };
 const { defaultMonthInputs } = require("@/server/phase2/month-scenario.ts");
 const { defaultMobileShortcuts, mobileShortcutsExport } = require("@/domain/phase2/consumables-mobile.ts");
+const { productRows } = require("@/domain/phase2/consumables.ts");
+const { shoppingCategoryKeys, shoppingCategory, shoppingPlace, shoppingProducts } = require("@/domain/phase2/consumables-shopping.ts");
 const [coffee, binBags] = defaultMobileShortcuts;
 const initialInputs = { ...defaultMonthInputs(), decision: {
   ...defaultMonthInputs().decision, categoryTargets: { groceries: "429.00" },
@@ -65,7 +68,10 @@ const client = {
 const load = Module._load;
 Module._load = function(request, parent, isMain) {
   if (request === "@/server/bootstrap/auth") return { getAuthenticatedBootstrapClient: async () => ({ supabase: client, user }) };
-  if (request === "@/server/bootstrap/queries") return { getCurrentHousehold: async () => ({ householdId, timezone: "Europe/Paris" }) };
+  if (request === "@/server/bootstrap/queries") return {
+    getCurrentHousehold: async () => ({ householdId, timezone: "Europe/Paris" }),
+    getHouseholdPersons: async () => [],
+  };
   if (request === "@/server/canonical/client") return { createCanonicalReadClient: () => client };
   if (request === "next/cache") return { revalidatePath() {} };
   return load.call(this, request, parent, isMain);
@@ -77,7 +83,9 @@ const { POST } = require("@/app/api/consommables/mobile/stock/route.ts");
 const token = await setMobileShortcutAccess([...defaultMobileShortcuts]);
 assert.equal((await readMobileShortcutSetup()).active, true);
 assert(!JSON.stringify(user.app_metadata).includes(token));
-const file = mobileShortcutsExport("https://example.test", token, defaultMobileShortcuts);
+const file = mobileShortcutsExport("https://example.test", token, defaultMobileShortcuts, {
+  detergent: { label: "Supermarché", observed: false }, binBags: { label: "Marchand de test", observed: true },
+});
 const exported = file.categories[0].shortcuts;
 assert.equal(new Set(exported.map(row => row.id)).size, 4);
 assert.equal(exported[3].name, "Autre produit");
@@ -85,6 +93,39 @@ assert(file.variables.every(variable => exported[3].bodyContent.includes("{{" + 
 assert(JSON.parse(file.variables[0].data).values.includes("coffee"));
 assert(exported.every(row => row.method === "POST" && row.authentication === "bearer" && row.authToken === token));
 assert.deepEqual(exported.slice(0, 3).map(row => JSON.parse(row.bodyContent)), defaultMobileShortcuts);
+assert.deepEqual(new Set(shoppingProducts), new Set(Object.keys(productRows)));
+assert.equal(shoppingProducts[0], "toiletPaper");
+assert.deepEqual(new Set(shoppingProducts.map(shoppingCategory)), new Set(shoppingCategoryKeys));
+assert.deepEqual(shoppingPlace("binBags"), { label: "Supermarché", observed: false });
+assert.deepEqual(shoppingPlace("mascara", { names: [], merchant: "Sephora", pointOfSale: "Polygone" }),
+  { label: "Sephora · Polygone", observed: true });
+assert.deepEqual(shoppingPlace("vitaminC", { names: [], merchant: "Amazon" }),
+  { label: "Amazon · En ligne", observed: true });
+assert.equal(shoppingPlace("vitaminC", { names: [], merchant: "Amazon", uncertain: true }).observed, false);
+
+let prompts = 0;
+const selectedValues = {};
+const abort = () => { throw new Error("cancelled"); };
+runInNewContext(exported[3].codeOnPrepare, {
+  abort,
+  showSelection: options => {
+    prompts++;
+    if (prompts === 1) {
+      assert.deepEqual(Object.keys(options), shoppingCategoryKeys);
+      return "home";
+    }
+    assert.deepEqual(Object.keys(options), shoppingProducts.filter(product => shoppingCategory(product) === "home"));
+    assert.equal(options.detergent, "Lessive");
+    assert.equal(options.binBags, "Sacs-poubelle — Marchand de test");
+    return "binBags";
+  },
+  setVariable(id, value) { selectedValues[id] = value; },
+});
+assert.equal(prompts, 2);
+assert.equal(selectedValues[file.variables[0].id], "binBags");
+assert.throws(() => runInNewContext(exported[3].codeOnPrepare, {
+  abort, showSelection: () => null, setVariable() { assert.fail("cancelled picker should submit nothing"); },
+}), /cancelled/);
 
 const request = (body, key = token) => new Request(exported[0].url, { method: "POST",
   headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) }, body: JSON.stringify(body) });
@@ -116,4 +157,4 @@ assert(await authorizeMobileReport("Bearer " + replacement, binBags));
 await setMobileShortcutAccess(null);
 assert.equal(await authorizeMobileReport("Bearer " + replacement, binBags), null);
 assert.equal((await readMobileShortcutSetup()).active, false);
-console.log("PASS: mobile export, scoped and revocable access, Paris month, concurrent edits, repeat reports and budget preservation");
+console.log("PASS: classified catalogue, observed stores, categorized Android export, scoped access, concurrent reports and budget preservation");
