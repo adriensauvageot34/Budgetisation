@@ -10,6 +10,10 @@ export async function updateSession(request: NextRequest) {
   // Public provider terms/privacy notice contains no household information.
   if (request.nextUrl.pathname === "/mentions-places") return response;
 
+  // The Android shortcut loads these static assets without a browser session.
+  if (request.nextUrl.pathname === "/consumables-mobile/courses.css"
+    || request.nextUrl.pathname === "/consumables-mobile/courses.js") return response;
+
   // Local P16/P17 browser harness only. Production never bypasses authentication.
   if (process.env.NODE_ENV !== "production"
     && request.nextUrl.pathname === "/analyse-globale"
