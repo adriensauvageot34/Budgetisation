@@ -108,6 +108,7 @@
 }
 .stockButton i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 [data-stock="soon"] .stockButton { color: #825818; border-color: #eddcb9; background: #fcf3dd; }
+[data-stock="empty"] .stockButton { color: #922f4c; border-color: #ecd4de; background: #f9e9ef; }
 [data-stock="enough"] .stockButton { color: #2b654f; border-color: #d7e8d9; background: #eff8ef; }
 .stockChoices {
   position: absolute; z-index: 3; inset: calc(100% + 4px) auto auto 0;

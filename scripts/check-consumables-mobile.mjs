@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import Module from "node:module";
+import { require } from "./lib/phase2-ts-loader.mjs";
+
+process.env.SUPABASE_SECRET_KEY = "fixture-secret";
+const householdId = randomUUID();
+const user = { id: randomUUID(), app_metadata: {} };
+const { defaultMonthInputs } = require("@/server/phase2/month-scenario.ts");
+const { defaultMobileShortcuts, mobileShortcutsExport } = require("@/domain/phase2/consumables-mobile.ts");
+const [coffee, binBags] = defaultMobileShortcuts;
+const initialInputs = { ...defaultMonthInputs(), decision: {
+  ...defaultMonthInputs().decision, categoryTargets: { groceries: "429.00" },
+} };
+const rows = new Map([
+  ["2026-11-01", { payload: { decision: { consumableStock: {
+    binBags: { state: "soon", spares: 2, openedOn: "2026-11-12", cycles: [{ days: 45, price: 600 }] },
+  } } } }],
+  ["2026-12-01", { payload: structuredClone(initialInputs), updated_at: "2026-12-01T10:00:00Z" }],
+]);
+let concurrentChange = true;
+let writes = 0;
+const client = {
+  auth: { admin: {
+    async updateUserById(id, { app_metadata }) {
+      assert.equal(id, user.id);
+      Object.assign(user.app_metadata, app_metadata);
+      return { error: null };
+    },
+    async getUserById(id) { return { data: { user: id === user.id ? user : null }, error: null }; },
+  } },
+  from(table) {
+    assert.equal(table, "phase2_month_inputs");
+    const filters = {};
+    let updated;
+    return {
+      select() { return this; },
+      eq(key, value) { filters[key] = value; return this; },
+      lt(key, value) { assert.equal(key, "target_month"); filters.before = value; return this; },
+      gte() { return this; },
+      order() { return this; },
+      update(value) { updated = value; return this; },
+      async maybeSingle() {
+        assert.equal(filters.household_id, householdId);
+        const row = rows.get(filters.target_month);
+        if (!updated) return { data: structuredClone(row ?? null), error: null };
+        if (concurrentChange) {
+          concurrentChange = false;
+          row.updated_at = "2026-12-01T10:01:00Z";
+          row.payload.decision.consumableStock = { coffee: { state: "enough" } };
+        }
+        if (row.updated_at !== filters.updated_at) return { data: null, error: null };
+        writes++;
+        Object.assign(row, structuredClone(updated));
+        return { data: row, error: null };
+      },
+      then(resolve) {
+        assert.equal(filters.household_id, householdId);
+        const past = [...rows.entries()].filter(([month]) => month < filters.before).reverse();
+        return Promise.resolve({ data: past.map(([, row]) => ({ stock: row.payload.decision.consumableStock })), error: null }).then(resolve);
+      },
+    };
+  },
+};
+const load = Module._load;
+Module._load = function(request, parent, isMain) {
+  if (request === "@/server/bootstrap/auth") return { getAuthenticatedBootstrapClient: async () => ({ supabase: client, user }) };
+  if (request === "@/server/bootstrap/queries") return { getCurrentHousehold: async () => ({ householdId, timezone: "Europe/Paris" }) };
+  if (request === "@/server/canonical/client") return { createCanonicalReadClient: () => client };
+  if (request === "next/cache") return { revalidatePath() {} };
+  return load.call(this, request, parent, isMain);
+};
+
+const { authorizeMobileReport, recordMobileStock, readMobileShortcutSetup, setMobileShortcutAccess } =
+  require("@/server/phase2/consumables-mobile.ts");
+const { POST } = require("@/app/api/consommables/mobile/stock/route.ts");
+const token = await setMobileShortcutAccess([...defaultMobileShortcuts]);
+assert.equal((await readMobileShortcutSetup()).active, true);
+assert(!JSON.stringify(user.app_metadata).includes(token));
+const file = mobileShortcutsExport("https://example.test", token, defaultMobileShortcuts);
+const exported = file.categories[0].shortcuts;
+assert.equal(new Set(exported.map(row => row.id)).size, 3);
+assert(exported.every(row => row.method === "POST" && row.authentication === "bearer" && row.authToken === token));
+assert.deepEqual(exported.map(row => JSON.parse(row.bodyContent)), defaultMobileShortcuts);
+
+const request = (body, key = token) => new Request(exported[0].url, { method: "POST",
+  headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) }, body: JSON.stringify(body) });
+assert.equal((await POST(request(binBags, ""))).status, 401);
+assert.equal((await POST(request({ ...coffee, state: "buy" }))).status, 400);
+assert.equal((await POST(request({ ...coffee, state: "empty" }))).status, 401);
+assert.equal((await POST(request(binBags, "invented"))).status, 401);
+
+const access = await authorizeMobileReport("Bearer " + token, binBags);
+assert(access);
+const decemberInParis = new Date("2026-11-30T23:15:00Z");
+assert.equal(await recordMobileStock(access, binBags, decemberInParis), true);
+assert.equal(await recordMobileStock(access, binBags, decemberInParis), true);
+assert.equal(writes, 1, "same signal on the same day is idempotent");
+const snapshot = rows.get("2026-12-01").payload;
+const { consumableStock, ...decision } = snapshot.decision;
+assert.deepEqual(consumableStock, {
+  coffee: { state: "enough" },
+  binBags: {
+    state: "empty", checkedOn: "2026-12-01", spares: 0, openedOn: "2026-11-12", cycles: [{ days: 45, price: 600 }],
+  },
+});
+assert.deepEqual(decision, initialInputs.decision, "stock reports never change the budget");
+assert.deepEqual(snapshot.declaredOutflows, initialInputs.declaredOutflows);
+
+const replacement = await setMobileShortcutAccess([...defaultMobileShortcuts]);
+assert.equal(await authorizeMobileReport("Bearer " + token, binBags), null);
+assert(await authorizeMobileReport("Bearer " + replacement, binBags));
+await setMobileShortcutAccess(null);
+assert.equal(await authorizeMobileReport("Bearer " + replacement, binBags), null);
+assert.equal((await readMobileShortcutSetup()).active, false);
+console.log("PASS: mobile export, scoped and revocable access, Paris month, concurrent edits, repeat reports and budget preservation");

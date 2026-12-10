@@ -18,20 +18,25 @@ export function objectiveSavingsReservations(draft: AllocationDraft | undefined)
   }] : []) ?? [];
 }
 
+export async function readStoredMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string): Promise<StoredMonthInputs> {
+  const { data, error } = await client.from("phase2_month_inputs").select("payload,updated_at,updated_by")
+    .eq("household_id", householdId).eq("target_month", `${targetMonth}-01`).maybeSingle();
+  if (error) throw error;
+  const inputs = monthInputsSchema.parse(data === null ? defaultMonthInputs() : data.payload);
+  return { inputs, updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
+}
+
 export async function readMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string, savingsTrace?: { through?: string }): Promise<StoredMonthInputs> {
-  const [{ data, error }, savings] = await Promise.all([
-    client.from("phase2_month_inputs").select("payload,updated_at,updated_by")
-      .eq("household_id", householdId).eq("target_month", `${targetMonth}-01`).maybeSingle(),
+  const [stored, savings] = await Promise.all([
+    readStoredMonthInputs(client, householdId, targetMonth),
     targetMonth < "2026-08" ? { entries: [], linkedPurchases: undefined, savingsPayments: undefined }
       : savingsTrace ? readSavingsMonthActivity(client, householdId, targetMonth, savingsTrace.through)
       : readSavingsMonthEntries(client, householdId, targetMonth).then(entries => ({ entries, linkedPurchases: undefined, savingsPayments: undefined })),
   ]);
-  if (error) throw error;
-  const inputs = monthInputsSchema.parse(data === null ? defaultMonthInputs() : data.payload);
-  return { inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries),
+  const { inputs } = stored;
+  return { ...stored, inputs: { ...inputs, declaredOutflows: [...inputs.declaredOutflows, ...projectSavingsReservations(savings.entries),
     ...objectiveSavingsReservations(inputs.decision?.allocation)] },
-    linkedSavingsPurchases: savings.linkedPurchases, savingsPayments: savings.savingsPayments,
-    updatedAt: data?.updated_at ?? null, updatedBy: data?.updated_by ?? null };
+    linkedSavingsPurchases: savings.linkedPurchases, savingsPayments: savings.savingsPayments };
 }
 
 export async function saveMonthInputs(client: SupabaseClient, householdId: string, targetMonth: string,

@@ -56,9 +56,12 @@ export async function MonthAllocationPage({ searchParams, consumables = false }:
         }])} />;
   } else content = <p>Les prévisions de ce mois sont à établir.</p>;
   return <section className={consumables ? styles.page + " " + inventory.page : styles.page} aria-labelledby="allocation-title">
-    <AppToolbarContent className={styles.toolbar}><Link href={consumables ? goalsHref(month) : closed ? composerBalanceHref(month) : monthPlanningHref(month)}>
-      {consumables ? "Voir les objectifs" : closed ? "Bilan du mois" : "Voir les prévisions"}
-    </Link></AppToolbarContent>
+    <AppToolbarContent className={styles.toolbar}>
+      <Link href={consumables ? goalsHref(month) : closed ? composerBalanceHref(month) : monthPlanningHref(month)}>
+        {consumables ? "Voir les objectifs" : closed ? "Bilan du mois" : "Voir les prévisions"}
+      </Link>
+      {consumables && <Link href="/consommables/mobile">Accès mobile</Link>}
+    </AppToolbarContent>
     <header className={styles.heading}>
       <h1 id="allocation-title">{consumables ? "Consommables" : "Objectifs du mois"}</h1>
       <p>{monthLabel(month)}</p>

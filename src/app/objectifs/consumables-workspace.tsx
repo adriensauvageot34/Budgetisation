@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { ArrowDownRight, ArrowRight, ChevronDown, LockKeyhole, ShoppingBasket, Undo2 } from "lucide-react";
 import { DensityAtom, useAdaptiveColumn } from "@/components/layout/content-density";
 import { monthLabel } from "@/app/mois-a-venir/composer/display";
@@ -80,6 +80,15 @@ export function ConsumablesWorkspace({ month, initial, initialStock, facts, revi
     ? allocationFlexibility(facts, draft).filter(row => row.locked) : [];
   const selectedPost = selected ? productReading(selected, displayPlan)?.post : undefined;
   const selectedName = selected && productReading(selected, displayPlan)?.label;
+
+  useEffect(() => {
+    if (budgetChanged || stockChanged || pending) return;
+    function refreshStock() {
+      if (document.visibilityState === "visible") router.refresh();
+    }
+    document.addEventListener("visibilitychange", refreshStock);
+    return () => document.removeEventListener("visibilitychange", refreshStock);
+  }, [router, budgetChanged, stockChanged, pending]);
 
   function edit(next: InventoryDraft) {
     setHistory(items => [...items.slice(-29), inventory]);

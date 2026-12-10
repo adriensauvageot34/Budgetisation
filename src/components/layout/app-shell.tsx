@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ChartNoAxesCombined, ChevronDown, Landmark, Package, Target, WalletCards } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, Landmark, Package, Smartphone, Target, WalletCards } from "lucide-react";
 import { goalsHref } from "@/domain/phase2/month-allocation";
 import { consumablesHref } from "@/domain/phase2/month-activity-plan";
 import { SignOutButton } from "@/features/auth/sign-out-button";
@@ -64,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const cagnottes = pathname === "/cagnottes";
   const objectives = pathname === "/objectifs";
   const consumables = pathname === "/consommables";
+  const mobileConsumables = pathname === "/consommables/mobile";
   const glass = plannedMonth && !composerBalance;
   const compactWorkspace = composer || composerCalendar || plannedMonth;
 
@@ -89,7 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={composer ? `${styles.clayShell} grid h-dvh grid-rows-[auto_minmax(0,1fr)]` : glass ? `${styles.clayShell} ${scene.shell} ${styles.forecastShell}`
         : globalAnalysis ? `${styles.clayShell} ${styles.globalShell}`
           : composerBalance ? `${styles.clayShell} ${styles.balanceShell}`
-          : cagnottes || objectives || consumables ? styles.clayShell
+          : cagnottes || objectives || consumables || mobileConsumables ? styles.clayShell
           : composerCalendar ? `${styles.clayShell} ${styles.calendarShell}` : "min-h-screen"}>
       {glass && <div data-planned-background className={scene.background} aria-hidden="true" />}
       <header data-planned-header={glass ? "" : undefined} className={glass ? scene.header : "border-b border-[var(--color-border)] bg-white"}>
@@ -121,6 +122,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Suspense fallback={<Link href="/consommables"><Package size={17} aria-hidden /> Consommables</Link>}>
               <ObjectivesNavigation inventory selected={consumables} onNavigate={navigateFromMenu} />
             </Suspense>
+            <Link href="/consommables/mobile" prefetch={false} aria-current={mobileConsumables ? "page" : undefined}
+              onNavigate={event => navigateFromMenu(event, "/consommables/mobile")}><Smartphone size={17} aria-hidden /> Consommables mobile</Link>
             <Suspense fallback={<Link href={globalAnalysisHref} onNavigate={event => navigateFromMenu(event, globalAnalysisHref)}><ChartNoAxesCombined size={17} aria-hidden /> Analyse globale</Link>}>
               <AnalysisNavigation pathname={pathname} onNavigate={navigateFromMenu} />
             </Suspense>
@@ -128,7 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {menuNotice && <p role="status">{menuNotice}</p>}
           </nav>
           </details>
-          {!globalAnalysis && <nav className={styles.period} aria-label="Période de Budgetisation">
+          {!globalAnalysis && !mobileConsumables && <nav className={styles.period} aria-label="Période de Budgetisation">
             <Suspense fallback={<span aria-hidden className="block h-8 w-28 sm:w-56" />}>
               <MonthPicker />
             </Suspense>
@@ -144,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ref={compactWorkspace ? undefined : setBackgroundRoot}
         data-composer-app-shell={composer ? "" : undefined}
         className={composer ? "min-h-0 min-w-0 overflow-hidden bg-[#fdfcfb] px-3 pb-4 pt-2 sm:px-6"
-          : cagnottes || objectives || consumables ? "min-w-0 px-4 py-4 sm:px-7"
+          : cagnottes || objectives || consumables || mobileConsumables ? "min-w-0 px-4 py-4 sm:px-7"
           : globalAnalysis ? styles.globalMain : composerCalendar ? styles.calendarMain : composerBalance ? styles.balanceMain : historyV2
           ? "py-6"
           : pathname === "/mois-a-venir"

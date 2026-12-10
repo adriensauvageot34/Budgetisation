@@ -19,8 +19,8 @@ import styles from "./consumables.module.css";
 
 const catalogKeys = Object.keys(productRows) as ProductKey[];
 const families = Object.entries(consumableGroups) as [ConsumableGroup, string][];
-const stockOptions = { unknown: "À vérifier", enough: "En stock", soon: "Bientôt" } as const;
-const views = { all: "Tout", unknown: "À vérifier", soon: "Bientôt", buy: "À acheter", enough: "En stock" } as const;
+const stockOptions = { unknown: "À vérifier", enough: "En stock", soon: "Bientôt", empty: "Épuisé" } as const;
+const views = { all: "Tout", unknown: "À vérifier", soon: "Bientôt", empty: "Épuisés", buy: "À acheter", enough: "En stock" } as const;
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
 const dateLabel = (iso: string) => date.format(new Date(iso + "T12:00:00Z"));
@@ -62,6 +62,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
     all: allRows.length,
     unknown: allRows.filter(row => row.state === "unknown").length,
     soon: allRows.filter(row => row.state === "soon").length,
+    empty: allRows.filter(row => row.state === "empty").length,
     buy: allRows.filter(row => row.planned).length,
     enough: allRows.filter(row => row.state === "enough").length,
   };
@@ -170,6 +171,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
           const active = selected === key;
           const uncertain = reference?.uncertain || !declared && !reference && !facts.recentPurchases[key as ProductKey];
           const quantity = option?.quantity ?? 1;
+          const opened = state !== "empty" && !!observation?.openedOn;
           return <article key={key} className={styles.card} data-product={key} data-stock={state} data-planned={planned || undefined}
             data-selected={active || undefined} aria-label={label}>
             <div className={styles.cardSummary}>
@@ -204,7 +206,8 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
                   {stockMenu === key && <div className={styles.stockChoices} role="group" aria-label={"Choisir le stock · " + label}>
                     {(Object.keys(stockOptions) as StockObservation["state"][]).map(choice =>
                       <button type="button" aria-pressed={state === choice} key={choice} onClick={event => {
-                        onObserve(key, { ...observation, state: choice, custom: option?.custom ?? observation?.custom });
+                        onObserve(key, { ...observation, state: choice, custom: option?.custom ?? observation?.custom,
+                          ...(choice === "empty" && observation?.spares !== undefined && { spares: 0 }) });
                         event.currentTarget.parentElement?.parentElement?.querySelector("button")?.focus();
                         setStockMenu(undefined);
                       }}>{stockStates[choice]}</button>)}
@@ -213,9 +216,9 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
                 <span className={styles.cardPrice}>{amount.price === undefined ? "Prix inconnu" : <b>{eur(amount.price)}</b>}</span>
                 {planned && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Réachat{quantity > 1 && " ×" + quantity}</span>}
                 {!!option?.receipts?.length && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Acheté</span>}
-                {(observation?.openedOn || observation?.spares !== undefined) && <span className={styles.stockTag}>
-                  {observation.openedOn && "Entamé"}{observation.openedOn && observation.spares !== undefined && " · "}
-                  {observation.spares !== undefined && observation.spares + " d’avance"}
+                {(opened || observation?.spares !== undefined) && <span className={styles.stockTag}>
+                  {opened && "Entamé"}{opened && observation?.spares !== undefined && " · "}
+                  {observation?.spares !== undefined && observation.spares + " d’avance"}
                 </span>}
                 {!planned && uncertain && <span className={styles.uncertain}>Référence à confirmer</span>}
               </div>

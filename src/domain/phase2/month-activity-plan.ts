@@ -11,7 +11,7 @@ export const activityRows = {
   dieze: { label: "Soirée au Dièze", post: "activities", unit: "soirée" },
   delivery: { label: "Uber Eats à deux", post: "household-restaurants", unit: "commande" },
 } as const satisfies Record<string, { label: string; post: AllocationPost; unit: string }>;
-export const stockStates = { unknown: "Stock à vérifier", enough: "Il en reste", soon: "Bientôt à racheter", buy: "À acheter ce mois-ci" } as const;
+export const stockStates = { unknown: "Stock à vérifier", enough: "Il en reste", soon: "Bientôt à racheter", empty: "Épuisé", buy: "À acheter ce mois-ci" } as const;
 export const maximumCustomProducts = 35;
 export type StockState = keyof typeof stockStates;
 export type ActivityKey = keyof typeof activityRows;
