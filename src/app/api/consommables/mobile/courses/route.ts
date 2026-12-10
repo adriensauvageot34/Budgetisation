@@ -1,0 +1,108 @@
+import { revalidatePath } from "next/cache";
+import { getAuthenticatedBootstrapClient } from "@/server/bootstrap/auth";
+import { BootstrapAuthenticationRequiredError } from "@/server/bootstrap/errors";
+import { getCurrentHousehold } from "@/server/bootstrap/queries";
+import { authorizeMobileShopping, readMobilePlaces } from "@/server/phase2/consumables-mobile";
+import { readShoppingList, updateShoppingList } from "@/server/phase2/shopping-list";
+import { productRows } from "@/domain/phase2/consumables";
+import { shoppingCategories, shoppingCategory, shoppingPlace, shoppingProducts } from "@/domain/phase2/consumables-shopping";
+import { parseShoppingCommand } from "@/domain/phase2/shopping-list";
+import { defaultMobileShortcuts } from "@/domain/phase2/consumables-mobile";
+
+export const runtime = "nodejs";
+const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
+const failed = (message: string, status: number) => json({ message }, status);
+
+async function authorize(request: Request) {
+  const authorization = request.headers.get("authorization");
+  if (authorization) return authorizeMobileShopping(authorization);
+  try {
+    const { user, supabase } = await getAuthenticatedBootstrapClient();
+    const household = await getCurrentHousehold(supabase);
+    return household ? { client: supabase, userId: user.id, ...household } : null;
+  } catch (error) {
+    if (error instanceof BootstrapAuthenticationRequiredError) return null;
+    throw error;
+  }
+}
+
+function shoppingPage(bootstrap: unknown, native: boolean) {
+  const configuration = JSON.stringify(bootstrap).replace(/</gu, "\\u003c");
+  return `<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Courses · Budgetisation</title><link rel="stylesheet" href="/consumables-mobile/courses.css"></head>
+<body><main>
+  ${native ? "" : '<a class="back" href="/consommables/mobile">← Consommables mobile</a>'}
+  <nav aria-label="Consommables"><button type="button" data-view="stock">Il en manque</button><button type="button" data-view="courses">Courses</button></nav>
+  <header id="heading"></header>
+  <section id="filters" aria-label="Chercher un produit" hidden>
+    <input id="query" type="search" aria-label="Rechercher un produit" placeholder="Rechercher un produit" autocomplete="off">
+    <button id="category" type="button" aria-expanded="false" aria-controls="categories">Catégorie</button>
+    <div id="categories" class="categories" hidden></div>
+  </section>
+  <div id="content"></div>
+  <aside id="feedback" class="feedback" hidden>
+    <span id="notice" role="status"></span>
+    <button id="undo" type="button" hidden>Annuler</button>
+    <button id="dismiss" type="button" aria-label="Fermer le message">×</button>
+  </aside>
+  <dialog id="detail" aria-labelledby="detail-title"></dialog>
+  <noscript>Active JavaScript pour afficher la liste de courses.</noscript>
+</main><script id="shopping-data" type="application/json">${configuration}</script>
+<script src="/consumables-mobile/courses.js" defer></script></body></html>`;
+}
+
+export async function GET(request: Request) {
+  try {
+    const bearer = request.headers.get("authorization");
+    const url = new URL(request.url);
+    const view = url.searchParams.get("view") === "stock" ? "stock" : "courses";
+    const access = await authorize(request);
+    if (!access) return bearer ? failed("Réimporte le fichier des raccourcis depuis Budgetisation.", 401)
+      : Response.redirect(new URL("/connexion?retour=" + encodeURIComponent(url.pathname + url.search), url), 307);
+    if (url.searchParams.get("snapshot") === "1") return json(await readShoppingList(access));
+    const [snapshot, places] = await Promise.all([
+      readShoppingList(access),
+      readMobilePlaces(access.client, access.householdId, access.timezone).catch(() => ({} as Awaited<ReturnType<typeof readMobilePlaces>>)),
+    ]);
+    const catalogue = shoppingProducts.map(key => ({
+      key, category: shoppingCategory(key), label: productRows[key].label, art: productRows[key].art,
+      store: places[key]?.label ?? shoppingPlace(key).label,
+    }));
+    const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
+    const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
+    return new Response(shoppingPage({ bearer, view, catalogue, favourites, categories: shoppingCategories, snapshot }, !!bearer), {
+      headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+    });
+  } catch {
+    return failed("La liste de courses est indisponible.", 503);
+  }
+}
+
+export async function POST(request: Request) {
+  const bearer = request.headers.get("authorization");
+  if (!bearer && request.headers.get("origin") !== new URL(request.url).origin)
+    return failed("Cette action doit venir de Budgetisation.", 403);
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    return failed("Format de demande invalide.", 415);
+
+  try {
+    const access = await authorize(request);
+    if (!access) return failed("Reconnecte l’accès aux courses.", 401);
+    const body = await request.text();
+    if (body.length > 12_000) return failed("La demande est trop longue.", 413);
+    let raw: unknown;
+    try { raw = JSON.parse(body); } catch { return failed("Format de demande invalide.", 400); }
+    const command = parseShoppingCommand(raw);
+    if (!command) return failed("Vérifie le produit, le magasin ou la quantité.", 400);
+    const result = await updateShoppingList(access, command);
+    if (result.updated && ["signal", "checkout", "restock"].includes(command.type)) revalidatePath("/consommables");
+    return json(result);
+  } catch (error) {
+    if (error instanceof TypeError && error.message === "MONTH_INPUT_STALE")
+      return failed("La liste a changé. Réessaie.", 409);
+    return failed("Le changement est indisponible. Réessaie.", 503);
+  }
+}

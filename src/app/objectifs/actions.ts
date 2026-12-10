@@ -9,6 +9,7 @@ import { emptyActivityFacts, emptyActivityPlan, extraIncomeTotal, parseActivityP
   plannedBudget, productCost, productReading, type InventoryKey } from "@/domain/phase2/month-activity-plan";
 import { activityPlanCandidate, allocationBalance, allocationDecimal, allocationTargets, parseAllocationDraft } from "@/domain/phase2/month-allocation";
 import { fillConsumableOrder } from "@/domain/phase2/consumable-tracking";
+import { claimShoppingPurchase } from "@/domain/phase2/shopping-list";
 import { parseMonthDecisionSettings } from "@/domain/phase2/month-decision-contract";
 import { assertLegacyMonthInputsWrite } from "@/server/phase2/planner/cutover";
 import { allocationMonthComparison } from "@/domain/phase2/month-allocation-insights";
@@ -148,13 +149,14 @@ export async function recordConsumablePurchase(month: string, revision: string, 
     if (currentEnvelope.locked) candidate.envelopes[product.post] = currentEnvelope;
     const stockUpdates = parseConsumableStock(stockPatch ?? {});
     const observed = stock[key] ?? { state: "unknown" as const, custom: option.custom };
-    const nextStock = existing ? stockUpdates : { ...stockUpdates, [key]: { ...observed, checkedOn: receipt.date, state: "enough",
+    const before = data.stored.inputs.decision!;
+    const confirmedOnMobile = existing ? undefined : claimShoppingPurchase(before.shoppingList, key, receipt.date, receipt.quantity);
+    const nextStock = existing || confirmedOnMobile ? stockUpdates : { ...stockUpdates, [key]: { ...observed, checkedOn: receipt.date, state: "enough",
       spares: Math.min(99, (observed.spares ?? 0) + Math.max(0, receipt.quantity - Number(!observed.openedOn && !observed.spares))) } };
     const allocation = savedAllocation(data.facts, { ...candidate, activityPlan: { ...next, extra: undefined } }, data.saved, data.today);
     const { end: _end, ...targets } = allocationTargets(data.facts, candidate);
     const previousTargets = allocationTargets(data.facts, data.draft);
-    const before = data.stored.inputs.decision!;
-    const decision = parseMonthDecisionSettings({ ...before, allocation,
+    const decision = parseMonthDecisionSettings({ ...before, allocation, ...(confirmedOnMobile && { shoppingList: confirmedOnMobile }),
       consumableStock: { ...before.consumableStock, ...nextStock },
       categoryTargets: { ...before.categoryTargets, ...Object.fromEntries(Object.entries(targets).filter(([post, cents]) =>
         !data.owned.has(post) && cents !== previousTargets[post as keyof typeof targets])

@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, ChevronRight, Download, LayoutGrid, Pencil, Smartphone, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Download, LayoutGrid, Pencil, ShoppingBasket, Smartphone, X } from "lucide-react";
 import { productRows } from "@/domain/phase2/consumables";
-import { mobileShortcutsExport, mobileStockFile, mobileStockStates, parseMobileShortcuts,
+import { mobileShoppingPath, mobileShortcutsExport, mobileStockFile, mobileStockStates, parseMobileShortcuts,
   type MobileStockReport,
 } from "@/domain/phase2/consumables-mobile";
 import { connectConsumablesMobile, disconnectConsumablesMobile } from "./actions";
@@ -106,7 +106,7 @@ export function MobileStockSetup({ initial, active, canPair, places }: {
         const result = await connectConsumablesMobile(shortcuts);
         if ("error" in result) { setMessage(result.error ?? "Le fichier est indisponible."); return; }
         setConnected(true);
-        const configuration = mobileShortcutsExport(window.location.origin, result.token, shortcuts, places);
+        const configuration = mobileShortcutsExport(window.location.origin, result.token, shortcuts);
         const url = URL.createObjectURL(new Blob([JSON.stringify(configuration, null, 2)], { type: "application/json" }));
         const link = document.createElement("a");
         link.href = url;
@@ -158,6 +158,7 @@ export function MobileStockSetup({ initial, active, canPair, places }: {
       </div>
       <footer className={styles.footer}>
         <div className={styles.controls}>
+          <a className={styles.back} href={mobileShoppingPath}><ShoppingBasket size={19} aria-hidden /> Liste de courses</a>
           <button type="button" className={styles.primary} onClick={download} disabled={pending || !canPair || !valid}>
             <Download size={19} aria-hidden /> {connected ? "Remplacer le fichier" : "Télécharger les raccourcis"}
           </button>

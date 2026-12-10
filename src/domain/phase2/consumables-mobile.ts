@@ -1,13 +1,11 @@
 import { productRows } from "./consumables";
 import { stockStates, type ProductKey } from "./month-activity-plan";
-import { shoppingCategories, shoppingCategory, shoppingCategoryKeys, shoppingProducts, type ShoppingPlaces } from "./consumables-shopping";
 
 export const mobileStockStates = { soon: stockStates.soon, empty: stockStates.empty } as const;
 export type MobileStockReport = { product: ProductKey; state: keyof typeof mobileStockStates };
 export const mobileStockPath = "/api/consommables/mobile/stock";
 export const mobileStockFile = "consommables-budgetisation.json";
-const productSelectionId = "c433f1c9-cb23-4f4f-9ada-54a4512ab905";
-const stateSelectionId = "c433f1c9-cb23-4f4f-9ada-54a4512ab906";
+export const mobileShoppingPath = "/api/consommables/mobile/courses";
 
 export const defaultMobileShortcuts: readonly MobileStockReport[] = [
   { product: "coffee", state: "soon" },
@@ -31,7 +29,7 @@ export function parseMobileShortcuts(value: unknown): MobileStockReport[] | null
   return new Set(reports.map(row => row.product + ":" + row.state)).size === reports.length ? reports : null;
 }
 
-export function mobileShortcutsExport(origin: string, token: string, shortcuts: readonly MobileStockReport[], places: ShoppingPlaces = {}) {
+export function mobileShortcutsExport(origin: string, token: string, shortcuts: readonly MobileStockReport[]) {
   const request = {
     executionType: "app",
     method: "POST",
@@ -43,33 +41,12 @@ export function mobileShortcutsExport(origin: string, token: string, shortcuts: 
     followRedirects: false,
     excludeFromHistory: true,
   };
-  const selection = (id: string, key: string, title: string, options: [string, string][]) => ({
-    id, key, title, type: "select", rememberValue: false,
-    data: JSON.stringify({ labels: options.map(([, label]) => label), values: options.map(([value]) => value),
-      multi_select: "false", separator: "," }),
-  });
-  const products = shoppingProducts.map((key): [ProductKey, string] => [key, productRows[key].label]);
-  const byCategory = Object.fromEntries(shoppingCategoryKeys.map(category => [category,
-    Object.fromEntries(products.filter(([product]) => shoppingCategory(product) === category).map(([product, label]) => {
-      const place = places[product];
-      return [product, place?.observed ? label + " — " + place.label : label];
-    }))]));
-  const chooseProduct = [
-    "const category = showSelection(" + JSON.stringify(shoppingCategories) + ', "Choisir une catégorie");',
-    "if (!category) abort();",
-    "const catalog = " + JSON.stringify(byCategory) + ";",
-    "const product = showSelection(catalog[category], " + JSON.stringify("Quel produit manque ?") + ");",
-    "if (!product) abort();",
-    "setVariable(" + JSON.stringify(productSelectionId) + ", product);",
-  ].join("\n");
+  const screens = [{ slot: 4, name: "Il en manque", view: "stock", icon: "flat_color_clipboard" },
+    { slot: 7, name: "Courses", view: "courses", icon: "flat_color_cart" }];
   // Keep the IDs stable so an import in merge mode updates the existing screen shortcuts.
   return {
     version: 90,
     compatibilityVersion: 90,
-    variables: [
-      selection(productSelectionId, "BudgetisationProduit", "Quel produit manque ?", products),
-      selection(stateSelectionId, "BudgetisationStock", "Quel est son état ?", Object.entries(mobileStockStates)),
-    ],
     categories: [{
       id: "c433f1c9-cb23-4f4f-9ada-54a4512ab900",
       name: "Consommables",
@@ -85,16 +62,16 @@ export function mobileShortcutsExport(origin: string, token: string, shortcuts: 
         bodyContent: JSON.stringify(row),
         responseHandling: { uiType: "toast", successOutput: "message", failureOutput: "detailed",
           successMessage: productRows[row.product].label + " · " + mobileStockStates[row.state].toLowerCase() },
-      })), {
-        ...request,
-        id: "c433f1c9-cb23-4f4f-9ada-54a4512ab904",
-        name: "Autre produit",
-        iconName: "flat_color_clipboard",
-        codeOnPrepare: chooseProduct,
-        bodyContent: JSON.stringify({ product: "{{" + productSelectionId + "}}", state: "{{" + stateSelectionId + "}}" }),
-        responseHandling: { uiType: "toast", successOutput: "message", failureOutput: "detailed",
-          successMessage: "Stock enregistré." },
-      }],
+      })), ...screens.map(({ slot, name, view, icon }) => ({
+        executionType: "app",
+        id: "c433f1c9-cb23-4f4f-9ada-54a4512ab90" + slot,
+        name, iconName: icon, method: "GET",
+        url: new URL(mobileShoppingPath + "?view=" + view, origin).href,
+        authentication: request.authentication, authToken: request.authToken,
+        followRedirects: false, excludeFromHistory: true,
+        responseHandling: { uiType: "window", successOutput: "response", failureOutput: "detailed",
+          contentType: "html", javaScriptEnabled: true },
+      }))],
     }],
   };
 }
