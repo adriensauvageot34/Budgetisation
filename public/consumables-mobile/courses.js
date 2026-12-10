@@ -161,8 +161,8 @@ function productDetail(product) {
   });
 }
 
-async function submitRestock(product, quantity, id, dialog) {
-  if (await send({ type: "restock", product: product.key, quantity, id },
+async function submitRestock(product, quantity, id, dialog, store) {
+  if (await send({ type: "restock", product: product.key, quantity, id, ...(store && { store }) },
     () => product.label + " · stock mis à jour")) {
     dialog.close();
     returnToList();
@@ -199,7 +199,7 @@ function editLine(product, line) {
         quantity: quantity.input.valueAsNumber, store: storeInput.value.trim() }, () => "Article modifié")) dialog.close();
     }), button("Racheté", "secondary", async () => {
       if (!quantity.input.reportValidity()) return;
-      await submitRestock(product, quantity.input.valueAsNumber, crypto.randomUUID(), dialog);
+      await submitRestock(product, quantity.input.valueAsNumber, crypto.randomUUID(), dialog, storeInput.value.trim());
     }), button("Retirer de la liste", "secondary", async () => {
       if (await send({ type: "remove", lines: [{ product: product.key, rev: line.rev }] }, () => "Article retiré")) dialog.close();
     }));
@@ -296,19 +296,24 @@ function shoppingRow(product, line) {
   return row;
 }
 
-function renderCourses() {
-  const entries = Object.entries(snapshot.lines).flatMap(([key, line]) => byKey.has(key) ? [{ product: byKey.get(key), line }] : []);
+function groupByStore(entries) {
   const groups = new Map();
-  const picked = entries.filter(row => row.line.stage === "picked");
-  for (const { product, line } of entries.filter(row => row.line.stage === "todo")) {
+  for (const { product, line } of entries) {
     const store = line.store || storeName(product);
     if (!groups.has(store)) groups.set(store, []);
     groups.get(store).push({ product, line });
   }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b, "fr"));
+}
+
+function renderCourses() {
+  const entries = Object.entries(snapshot.lines).flatMap(([key, line]) => byKey.has(key) ? [{ product: byKey.get(key), line }] : []);
+  const picked = entries.filter(row => row.line.stage === "picked");
+  const groups = groupByStore(entries.filter(row => row.line.stage === "todo"));
   const actions = node("div", "row-title");
   actions.append(node("h2", "", "À prendre · " + (entries.length - picked.length)),
     button("+ Ajouter", "primary", () => setView("stock", true)));
-  const sections = [...groups].sort(([a], [b]) => a.localeCompare(b, "fr")).map(([store, rows]) => {
+  const sections = groups.map(([store, rows]) => {
     const section = node("section", "store");
     const list = node("ul");
     rows.sort((a, b) => Number(snapshot.stock[b.product.key] === "empty") - Number(snapshot.stock[a.product.key] === "empty")
@@ -317,18 +322,26 @@ function renderCourses() {
     section.append(node("h3", "", store), list);
     return section;
   });
-  if (!groups.size) sections.push(node("p", "empty", picked.length ? "Tout est pris." : "Aucun produit à prendre."));
+  if (!groups.length) sections.push(node("p", "empty", picked.length ? "Tout est pris." : "Aucun produit à prendre."));
   if (picked.length) {
+    const pickedGroups = groupByStore(picked);
     const details = node("details", "store");
     details.open = pickedOpen;
     details.addEventListener("toggle", () => { if (details.isConnected) pickedOpen = details.open; });
-    const list = node("ul");
-    list.append(...picked.map(({ product, line }) => shoppingRow(product, line)));
-    details.append(node("summary", "", "Pris · " + picked.length), list);
+    details.append(node("summary", "", "Pris · " + picked.length));
+    for (const [store, items] of pickedGroups) {
+      if (pickedGroups.length > 1) details.append(node("h3", "", store));
+      const list = node("ul");
+      list.append(...items.map(({ product, line }) => shoppingRow(product, line)));
+      details.append(list);
+    }
     const finish = node("div", "checkout");
-    finish.append(button("Terminer les courses (" + picked.length + ")", "primary", () =>
-      send({ type: "checkout", lines: picked.map(({ product, line }) => ({ product: product.key, rev: line.rev })) },
-        result => result.updated + " produit(s) confirmé(s). Stock mis à jour.")));
+    for (const [store, items] of pickedGroups) {
+      const label = pickedGroups.length === 1 ? "Terminer les courses" : "Terminer · " + store;
+      finish.append(button(label + " (" + items.length + ")", "primary", () =>
+        send({ type: "checkout", lines: items.map(({ product, line }) => ({ product: product.key, rev: line.rev })) },
+          result => result.updated + " produit(s) confirmé(s). Stock mis à jour.")));
+    }
     sections.push(details, finish);
   }
   if (snapshot.purchased.length) {

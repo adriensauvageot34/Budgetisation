@@ -138,7 +138,8 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         }
         break;
       case "restock":
-        await restock({ rev: command.id, product: command.product, quantity: command.quantity, store: command.store, date: today });
+        await restock({ rev: command.id, product: command.product, quantity: command.quantity,
+          store: command.store ?? lines[command.product]?.store, date: today });
         break;
     }
 

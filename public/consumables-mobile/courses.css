@@ -66,7 +66,7 @@ nav [aria-pressed="true"] { background: white; color: var(--accent); box-shadow:
 .icon { width: 40px; height: 40px; border-radius: 10px; background: #f2e7f8; color: var(--accent); font-weight: 800; }
 .shopping-row .icon { width: 44px; height: 44px; }
 .empty { padding: 13px 10px; text-align: center; color: var(--muted); background: var(--paper); border-radius: 12px; }
-.checkout { margin: 0 0 10px; }
+.checkout { display: grid; gap: 5px; margin: 0 0 10px; }
 .checkout button { width: 100%; }
 .purchase { padding: 8px 10px; font-size: .84rem; }
 dialog {
