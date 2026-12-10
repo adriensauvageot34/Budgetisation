@@ -12,7 +12,11 @@ let multi = false;
 let pending = false;
 let requestVersion = 0;
 let fromCourses = false;
-let undo = [];
+let undo = null;
+let feedbackTimer;
+let activeStore = readStorePreference();
+const queuedChecks = new Map();
+let activeCheck;
 let pickedOpen = false;
 let recentOpen = false;
 const selection = new Set();
@@ -42,6 +46,35 @@ function button(text, name, action, label) {
 
 const normalize = value => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 
+function readStorePreference() {
+  try {
+    const stored = localStorage.getItem(config.preferenceKey);
+    if (stored !== null) return stored;
+  } catch {
+    // The launcher WebView can disable DOM storage.
+  }
+  try {
+    const prefix = config.preferenceKey + "=";
+    const cookie = document.cookie.split("; ").find(part => part.startsWith(prefix));
+    return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberStore(store) {
+  activeStore = store;
+  try {
+    localStorage.setItem(config.preferenceKey, store);
+  } catch {
+    try {
+      document.cookie = config.preferenceKey + "=" + encodeURIComponent(store)
+        + "; Path=/api/consommables/mobile/courses; Max-Age=31536000; SameSite=Lax"
+        + (location.protocol === "https:" ? "; Secure" : "");
+    } catch { /* The filter is still available for the current visit. */ }
+  }
+}
+
 function image(product, className) {
   const img = node("img", className);
   img.src = product.art;
@@ -50,14 +83,34 @@ function image(product, className) {
   return img;
 }
 
-function notify(message, refs = []) {
-  undo = refs;
-  $("notice").textContent = message;
-  $("undo").hidden = !refs.length;
-  $("feedback").hidden = false;
+function dismissFeedback() {
+  clearTimeout(feedbackTimer);
+  undo = null;
+  $("feedback").hidden = true;
 }
 
-async function send(command, feedback) {
+function notify(message, action = null, persistent = false) {
+  clearTimeout(feedbackTimer);
+  undo = action;
+  $("notice").textContent = message;
+  $("undo").hidden = !action;
+  $("feedback").hidden = false;
+  if (!persistent) feedbackTimer = setTimeout(dismissFeedback, 8000);
+}
+
+function undoFor(command, result) {
+  if (!result.updated) return null;
+  if (command.type === "add" && result.added.length)
+    return { command: { type: "remove", lines: result.added, undo: true }, message: "Ajout annulé" };
+  if (command.type === "edit" && command.stage) {
+    const line = result.snapshot.lines[command.product];
+    if (line) return { command: { type: "edit", product: command.product, rev: line.rev,
+      stage: command.stage === "picked" ? "todo" : "picked" }, message: "Coche annulée" };
+  }
+  return null;
+}
+
+async function send(command, feedback, offerUndo = true) {
   if (pending) return false;
   pending = true;
   requestVersion++;
@@ -71,18 +124,30 @@ async function send(command, feedback) {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || "Impossible d’enregistrer le changement.");
+    const anchors = view === "courses" ? captureCoursePosition(command.product) : undefined;
     snapshot = result.snapshot;
     render();
+    if (anchors) restoreCoursePosition(anchors);
     if (result.conflicts) notify("La liste avait changé. Elle est à jour.");
-    else if (feedback) notify(feedback(result), command.type === "add" ? result.added : []);
+    else if (feedback) notify(feedback(result), offerUndo ? undoFor(command, result) : null);
     return result;
   } catch (error) {
-    notify(error instanceof TypeError ? "Connexion indisponible. Réessaie." : error.message);
+    notify(error instanceof TypeError ? "Connexion indisponible. Réessaie." : error.message, null, true);
     return false;
   } finally {
     pending = false;
     $("content").removeAttribute("aria-busy");
+    nextCheck();
   }
+}
+
+function nextCheck() {
+  if (pending || !queuedChecks.size) return;
+  const [product, command] = queuedChecks.entries().next().value;
+  queuedChecks.delete(product);
+  activeCheck = command;
+  send(command, () => byKey.get(product).label + (command.stage === "picked" ? " · pris" : " · à prendre"))
+    .finally(() => { if (activeCheck === command) activeCheck = undefined; });
 }
 
 function setView(next, fromList = false) {
@@ -113,8 +178,10 @@ async function refreshList() {
     const fresh = await response.json();
     if (version === requestVersion && view === "courses" && !$("detail").open
       && JSON.stringify(fresh) !== JSON.stringify(snapshot)) {
+      const anchors = captureCoursePosition();
       snapshot = fresh;
       renderCourses();
+      restoreCoursePosition(anchors);
     }
   } catch {
     // A later refresh or a user action can reconnect.
@@ -284,16 +351,48 @@ function renderStock() {
 
 function shoppingRow(product, line) {
   const row = node("li", "shopping-row");
-  const check = button(line.stage === "picked" ? "✓" : "", "check", () => {
+  row.dataset.product = product.key;
+  const taken = line.stage === "picked";
+  const check = node("span", "check", taken ? "✓" : "");
+  check.setAttribute("aria-hidden", "true");
+  const toggle = button("", "row-toggle", () => {
     const stage = line.stage === "picked" ? "todo" : "picked";
-    send({ type: "edit", product: product.key, rev: line.rev, stage },
-      () => product.label + (stage === "picked" ? " · pris" : " · à prendre"));
+    if (activeCheck?.product === product.key && activeCheck.rev === line.rev) return;
+    queuedChecks.set(product.key, { type: "edit", product: product.key, rev: line.rev, stage });
+    nextCheck();
   }, (line.stage === "picked" ? "Remettre à prendre " : "Marquer pris ") + product.label);
-  check.setAttribute("aria-pressed", String(line.stage === "picked"));
+  toggle.setAttribute("aria-pressed", String(taken));
   const title = node("span", "line-name");
   title.append(node("strong", "", product.label), node("small", "", "× " + line.quantity + (snapshot.stock[product.key] === "empty" ? " · Épuisé" : "")));
-  row.append(check, image(product, "line-art"), title, button("⋯", "icon", () => editLine(product, line), "Modifier " + product.label));
+  toggle.append(check, image(product, "line-art"), title);
+  row.append(toggle, button("⋯", "icon", () => editLine(product, line), "Modifier " + product.label));
   return row;
+}
+
+function displayedCourseRows() {
+  return [...$("content").querySelectorAll(".shopping-row")].filter(row => !row.closest("details:not([open])"));
+}
+
+function captureCoursePosition(exclude) {
+  const rows = displayedCourseRows();
+  const stickyBottom = $("stores").getBoundingClientRect().bottom;
+  const dockTop = $("checkout-bar").hidden ? innerHeight : $("checkout-bar").getBoundingClientRect().top;
+  const visible = rows.filter(row => row.getBoundingClientRect().bottom > stickyBottom
+    && row.getBoundingClientRect().top < dockTop);
+  const anchors = [...visible, ...rows.filter(row => !visible.includes(row))]
+    .filter(row => row.dataset.product !== exclude).map(row => [row.dataset.product, row.getBoundingClientRect().top]);
+  const focus = document.activeElement?.closest(".row-toggle")?.closest(".shopping-row")?.dataset.product;
+  return { anchors, focus, scroll: scrollY };
+}
+
+function restoreCoursePosition({ anchors, focus, scroll }) {
+  const rows = new Map(displayedCourseRows().map(row => [row.dataset.product, row]));
+  const anchor = anchors.find(([key]) => rows.has(key));
+  if (scroll && anchor) window.scrollBy(0, rows.get(anchor[0]).getBoundingClientRect().top - anchor[1]);
+  if (focus && !$("detail").open) {
+    const row = rows.get(focus) ?? (anchor && rows.get(anchor[0]));
+    (row?.querySelector(".row-toggle") ?? $("checkout-bar").querySelector(".review"))?.focus({ preventScroll: true });
+  }
 }
 
 function groupByStore(entries) {
@@ -306,10 +405,91 @@ function groupByStore(entries) {
   return [...groups].sort(([a], [b]) => a.localeCompare(b, "fr"));
 }
 
+function renderStores(allGroups, total) {
+  const bar = $("stores");
+  const scroll = bar.scrollLeft;
+  const focused = bar.contains(document.activeElement) || bar.dataset.switching === "true";
+  const stores = new Map(allGroups);
+  if (activeStore && !stores.has(activeStore)) stores.set(activeStore, []);
+  const choices = [["", total], ...[...stores].sort(([a, first], [b, second]) =>
+    Number(a === "Magasin à préciser") - Number(b === "Magasin à préciser") || second.length - first.length)
+    .map(([store, rows]) => [store, rows.length])];
+  bar.hidden = choices.length === 1;
+  bar.replaceChildren(...choices.map(([store, count]) => {
+    const item = button("", "store-filter", () => {
+      rememberStore(store);
+      pickedOpen = false;
+      bar.dataset.switching = "true";
+      renderCourses();
+      delete bar.dataset.switching;
+      window.scrollTo(0, 0);
+    });
+    item.append(node("span", "", store || "Tout"), node("small", "", String(count)));
+    item.setAttribute("aria-pressed", String(activeStore === store));
+    return item;
+  }));
+  bar.scrollLeft = scroll;
+  const selected = bar.querySelector('[aria-pressed="true"]');
+  if (!bar.hidden && selected && (focused || scroll === 0)) {
+    const panel = bar.getBoundingClientRect();
+    const choice = selected.getBoundingClientRect();
+    if (choice.left < panel.left) bar.scrollLeft += choice.left - panel.left - 4;
+    else if (choice.right > panel.right) bar.scrollLeft += choice.right - panel.right + 4;
+    if (focused) selected.focus({ preventScroll: true });
+  }
+}
+
+function checkout(items) {
+  return send({ type: "checkout", lines: items.map(({ product, line }) => ({ product: product.key, rev: line.rev })) },
+    result => result.updated === 1 ? "1 produit confirmé. Stock mis à jour."
+      : result.updated + " produits confirmés. Stock mis à jour.");
+}
+
+function showPicked() {
+  const picked = $("picked");
+  if (!picked) return;
+  pickedOpen = true;
+  picked.open = true;
+  picked.scrollIntoView({ block: "start" });
+  picked.querySelector("summary")?.focus({ preventScroll: true });
+}
+
+function renderCheckout(todo, picked, pickedGroups) {
+  const bar = $("checkout-bar");
+  bar.hidden = todo + picked === 0;
+  if (bar.hidden) {
+    bar.replaceChildren();
+    return;
+  }
+  const progress = node("div", "checkout-progress");
+  progress.append(node("span", "", todo + " à prendre"));
+  if (picked) progress.append(button(picked + " pris", "review", showPicked,
+    picked === 1 ? "Vérifier le produit pris" : "Vérifier les " + picked + " produits pris"));
+  else progress.append(node("span", "none-picked", "0 pris"));
+  const singleStore = activeStore || (pickedGroups.length === 1 ? pickedGroups[0][0] : "");
+  const label = singleStore ? "Terminer chez " + singleStore : pickedGroups.length > 1 ? "Terminer par magasin" : "Terminer les courses";
+  const finish = button(label, "primary", () => {
+    if (pickedGroups.length === 1) {
+      checkout(pickedGroups[0][1]);
+    } else {
+      openDetail("Quel passage terminer ?", dialog => pickedGroups.map(([store, items]) =>
+        button(store + " · " + items.length + " pris", "secondary", async () => {
+          if (await checkout(items)) dialog.close();
+        })));
+    }
+  });
+  finish.disabled = picked === 0;
+  bar.replaceChildren(progress, finish);
+}
+
 function renderCourses() {
-  const entries = Object.entries(snapshot.lines).flatMap(([key, line]) => byKey.has(key) ? [{ product: byKey.get(key), line }] : []);
+  const all = Object.entries(snapshot.lines).flatMap(([key, line]) => byKey.has(key) ? [{ product: byKey.get(key), line }] : []);
+  const allGroups = groupByStore(all);
+  renderStores(allGroups, all.length);
+  const entries = activeStore ? allGroups.find(([store]) => store === activeStore)?.[1] ?? [] : all;
   const picked = entries.filter(row => row.line.stage === "picked");
   const groups = groupByStore(entries.filter(row => row.line.stage === "todo"));
+  const pickedGroups = groupByStore(picked);
   const actions = node("div", "row-title");
   actions.append(node("h2", "", "À prendre · " + (entries.length - picked.length)),
     button("+ Ajouter", "primary", () => setView("stock", true)));
@@ -319,13 +499,15 @@ function renderCourses() {
     rows.sort((a, b) => Number(snapshot.stock[b.product.key] === "empty") - Number(snapshot.stock[a.product.key] === "empty")
       || a.product.label.localeCompare(b.product.label, "fr"));
     list.append(...rows.map(({ product, line }) => shoppingRow(product, line)));
-    section.append(node("h3", "", store), list);
+    if (!activeStore) section.append(node("h3", "", store));
+    section.append(list);
     return section;
   });
-  if (!groups.length) sections.push(node("p", "empty", picked.length ? "Tout est pris." : "Aucun produit à prendre."));
+  if (!groups.length) sections.push(node("p", "empty", picked.length ? "Tout est pris."
+    : activeStore ? "Aucun article à prendre dans ce magasin." : "Aucun produit à prendre."));
   if (picked.length) {
-    const pickedGroups = groupByStore(picked);
     const details = node("details", "store");
+    details.id = "picked";
     details.open = pickedOpen;
     details.addEventListener("toggle", () => { if (details.isConnected) pickedOpen = details.open; });
     details.append(node("summary", "", "Pris · " + picked.length));
@@ -335,20 +517,17 @@ function renderCourses() {
       list.append(...items.map(({ product, line }) => shoppingRow(product, line)));
       details.append(list);
     }
-    const finish = node("div", "checkout");
-    for (const [store, items] of pickedGroups) {
-      const label = pickedGroups.length === 1 ? "Terminer les courses" : "Terminer · " + store;
-      finish.append(button(label + " (" + items.length + ")", "primary", () =>
-        send({ type: "checkout", lines: items.map(({ product, line }) => ({ product: product.key, rev: line.rev })) },
-          result => result.updated + " produit(s) confirmé(s). Stock mis à jour.")));
-    }
-    sections.push(details, finish);
+    sections.push(details);
   }
-  if (snapshot.purchased.length) {
+  const recent = snapshot.purchased.filter(purchase => {
+    const product = byKey.get(purchase.product);
+    return !activeStore || (purchase.store ?? (product && storeName(product))) === activeStore;
+  });
+  if (recent.length) {
     const details = node("details", "store");
     details.open = recentOpen;
     details.addEventListener("toggle", () => { if (details.isConnected) recentOpen = details.open; });
-    const items = snapshot.purchased.map(purchase => node("li", "purchase",
+    const items = recent.map(purchase => node("li", "purchase",
       (byKey.get(purchase.product)?.label || purchase.product) + " × " + purchase.quantity
         + " · " + purchase.date.split("-").reverse().join("/")));
     const list = node("ul");
@@ -357,14 +536,18 @@ function renderCourses() {
     sections.push(details);
   }
   $("content").replaceChildren(actions, ...sections);
+  renderCheckout(entries.length - picked.length, picked.length, pickedGroups);
 }
 
 function render() {
   for (const tab of document.querySelectorAll("[data-view]")) tab.setAttribute("aria-pressed", String(view === tab.dataset.view));
   $("heading").replaceChildren(node("h1", "", view === "stock" ? "Il en manque" : "Courses"));
   $("filters").hidden = view !== "stock";
-  if (view === "stock") renderStock();
-  else renderCourses();
+  if (view === "stock") {
+    $("stores").hidden = true;
+    $("checkout-bar").hidden = true;
+    renderStock();
+  } else renderCourses();
 }
 
 for (const tab of document.querySelectorAll("[data-view]")) tab.addEventListener("click", () => setView(tab.dataset.view));
@@ -373,8 +556,11 @@ $("category").addEventListener("click", () => {
   $("categories").hidden = !$("categories").hidden;
   $("category").setAttribute("aria-expanded", String(!$("categories").hidden));
 });
-$("dismiss").addEventListener("click", () => { $("feedback").hidden = true; });
-$("undo").addEventListener("click", () => send({ type: "remove", lines: undo, undo: true }, () => "Ajout annulé"));
+$("dismiss").addEventListener("click", dismissFeedback);
+$("undo").addEventListener("click", () => {
+  const action = undo;
+  if (action) send(action.command, () => action.message, false);
+});
 document.addEventListener("visibilitychange", refreshList);
 window.setInterval(refreshList, 30_000);
 render();

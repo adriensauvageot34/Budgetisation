@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getAuthenticatedBootstrapClient } from "@/server/bootstrap/auth";
 import { BootstrapAuthenticationRequiredError } from "@/server/bootstrap/errors";
@@ -32,7 +33,7 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
   return `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Courses · Budgetisation</title><link rel="stylesheet" href="/consumables-mobile/courses.css"></head>
+<title>Courses · Budgetisation</title><link rel="stylesheet" href="/consumables-mobile/courses.css?v=2"></head>
 <body><main>
   ${native ? "" : '<a class="back" href="/consommables/mobile">← Consommables mobile</a>'}
   <nav aria-label="Consommables"><button type="button" data-view="stock">Il en manque</button><button type="button" data-view="courses">Courses</button></nav>
@@ -42,16 +43,20 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
     <button id="category" type="button" aria-expanded="false" aria-controls="categories">Catégorie</button>
     <div id="categories" class="categories" hidden></div>
   </section>
+  <div id="stores" class="stores" role="group" aria-label="Magasins" hidden></div>
   <div id="content"></div>
-  <aside id="feedback" class="feedback" hidden>
-    <span id="notice" role="status"></span>
-    <button id="undo" type="button" hidden>Annuler</button>
-    <button id="dismiss" type="button" aria-label="Fermer le message">×</button>
-  </aside>
+  <div class="bottom-dock">
+    <aside id="feedback" class="feedback" hidden>
+      <span id="notice" role="status"></span>
+      <button id="undo" type="button" hidden>Annuler</button>
+      <button id="dismiss" type="button" aria-label="Fermer le message">×</button>
+    </aside>
+    <aside id="checkout-bar" class="checkout-bar" aria-label="Avancement des courses" hidden></aside>
+  </div>
   <dialog id="detail" aria-labelledby="detail-title"></dialog>
   <noscript>Active JavaScript pour afficher la liste de courses.</noscript>
 </main><script id="shopping-data" type="application/json">${configuration}</script>
-<script src="/consumables-mobile/courses.js" defer></script></body></html>`;
+<script src="/consumables-mobile/courses.js?v=2" defer></script></body></html>`;
 }
 
 export async function GET(request: Request) {
@@ -73,7 +78,8 @@ export async function GET(request: Request) {
     }));
     const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
     const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
-    return new Response(shoppingPage({ bearer, view, catalogue, favourites, categories: shoppingCategories, snapshot }, !!bearer), {
+    const preferenceKey = "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
+    return new Response(shoppingPage({ bearer, view, catalogue, favourites, categories: shoppingCategories, snapshot, preferenceKey }, !!bearer), {
       headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
     });
   } catch {

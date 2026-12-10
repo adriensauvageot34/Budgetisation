@@ -9,8 +9,9 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-height: 100dvh; color: var(--ink); background: linear-gradient(135deg, #fcf8f2, #eee1f8); }
+body { margin: 0; min-height: 100dvh; color: var(--ink); background: linear-gradient(135deg, #fcf8f2, #eee1f8); overflow-anchor: none; }
 main { max-width: 760px; margin: auto; padding: 14px 14px 100px; }
+main:has(#checkout-bar:not([hidden])) { padding-bottom: calc(162px + env(safe-area-inset-bottom)); }
 h1, h2, h3, p { margin: 0; }
 h1 { margin: 15px 0 11px; font-size: clamp(1.65rem, 5vw, 2.2rem); letter-spacing: -.025em; }
 h2 { font-size: 1.05rem; }
@@ -37,6 +38,42 @@ nav [aria-pressed="true"] { background: white; color: var(--accent); box-shadow:
 .primary { color: white; background: var(--accent); }
 .secondary { color: var(--accent); background: var(--paper); border: 1px solid var(--line); }
 .text-button { color: var(--accent); padding-inline: 5px; }
+.stores {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+  padding: 5px 3px 7px;
+  background: #f7eef9;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.store-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  font-size: .88rem;
+  font-weight: 720;
+}
+.store-filter span { max-width: 42vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.store-filter small {
+  min-width: 22px;
+  padding: 2px 5px;
+  border-radius: 10px;
+  background: #eee2f6;
+  color: var(--accent);
+  text-align: center;
+}
+.store-filter[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: white; }
+.store-filter:focus-visible { outline-offset: -3px; outline-color: #9c67c9; }
 .product-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(99px, 30vw), 1fr)); gap: 7px; }
 .product {
   position: relative; min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 16px;
@@ -55,10 +92,22 @@ nav [aria-pressed="true"] { background: white; color: var(--accent); box-shadow:
 .store { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); overflow: hidden; }
 .store :is(h3, summary) { padding: 9px 11px; color: var(--accent); background: #f7effb; }
 .store summary { cursor: pointer; min-height: 40px; }
-.shopping-row { display: grid; grid-template-columns: 44px 38px minmax(0, 1fr) 44px; align-items: center; gap: 8px; min-height: 53px; padding: 4px 8px; }
+.shopping-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 5px; padding-right: 7px; }
+.row-toggle {
+  display: grid;
+  grid-template-columns: 37px 38px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 4px 3px 4px 8px;
+  text-align: left;
+}
+.row-toggle:active { background: #f0e2f8; }
+.row-toggle:focus-visible { outline-offset: -3px; border-radius: 10px; }
 .shopping-row + .shopping-row, .purchase + .purchase { border-top: 1px solid #eee4f4; }
-.check { width: 44px; height: 44px; border: 1px solid #bca2cf; border-radius: 10px; color: var(--accent); font-weight: 850; }
-.check[aria-pressed="true"] { color: white; background: var(--accent); border-color: var(--accent); }
+.check { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #bca2cf; border-radius: 10px; color: var(--accent); font-weight: 850; }
+.row-toggle[aria-pressed="true"] .check { color: white; background: var(--accent); border-color: var(--accent); }
 .line-art { width: 36px; height: 36px; object-fit: contain; }
 .line-name { overflow-wrap: anywhere; }
 .line-name strong, .line-name small { display: block; }
@@ -66,8 +115,41 @@ nav [aria-pressed="true"] { background: white; color: var(--accent); box-shadow:
 .icon { width: 40px; height: 40px; border-radius: 10px; background: #f2e7f8; color: var(--accent); font-weight: 800; }
 .shopping-row .icon { width: 44px; height: 44px; }
 .empty { padding: 13px 10px; text-align: center; color: var(--muted); background: var(--paper); border-radius: 12px; }
-.checkout { display: grid; gap: 5px; margin: 0 0 10px; }
-.checkout button { width: 100%; }
+#picked { scroll-margin-top: 68px; }
+.bottom-dock {
+  position: fixed;
+  inset-inline: max(8px, calc((100% - 735px) / 2));
+  bottom: max(9px, env(safe-area-inset-bottom));
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  pointer-events: none;
+}
+.bottom-dock > * { pointer-events: auto; }
+.checkout-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 4px 18px #24183524;
+}
+.checkout-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 7px;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: .83rem;
+  font-weight: 720;
+}
+.review { min-height: 44px; padding: 3px 5px; color: var(--accent); text-decoration: underline; font-weight: 730; }
+.none-picked { color: var(--muted); font-weight: 550; }
+.checkout-bar .primary { max-width: min(390px, 51vw); overflow-wrap: anywhere; }
 .purchase { padding: 8px 10px; font-size: .84rem; }
 dialog {
   margin: auto; border: 1px solid var(--line); border-radius: 18px; width: min(460px, calc(100vw - 20px));
@@ -82,12 +164,16 @@ dialog::backdrop { background: #25133899; }
 .field { display: grid; gap: 3px; font-size: .86rem; font-weight: 650; color: var(--muted); }
 .field input { font-size: 1rem; color: var(--ink); }
 .feedback {
-  position: fixed; bottom: max(9px, env(safe-area-inset-bottom)); inset-inline: max(8px, calc((100% - 735px) / 2));
   display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 5px 8px; border-radius: 12px;
-  color: white; background: #38234e; box-shadow: 0 4px 18px #24183540; font-size: .84rem; z-index: 1;
+  color: white; background: #38234e; box-shadow: 0 4px 18px #24183540; font-size: .84rem;
 }
 .feedback span { flex: 1; }
 .feedback button { min-height: 36px; padding-inline: 7px; border-radius: 9px; color: #f4ddff; font-weight: 700; }
 @media (max-width: 480px) {
   dialog { inset: auto 0 0; width: 100%; max-width: none; border-radius: 18px 18px 0 0; }
+}
+@media (max-width: 360px) {
+  .checkout-bar { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .checkout-bar .primary { max-width: none; }
+  .checkout-progress .review { min-height: 36px; }
 }
