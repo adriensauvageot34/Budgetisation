@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -17,9 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ShoppingWidget extends AppWidgetProvider {
     private static final String REFRESH = "fr.budgetisation.mobile.REFRESH_WIDGET";
     private static final AtomicBoolean refreshing = new AtomicBoolean();
-    private static final String[] PRODUCTS = {"coffee", "binBags", "detergent"};
-    private static final String[] LABELS = {"Café à la maison", "Sacs-poubelle", "Lessive"};
     private static final int[] SLOTS = {R.id.widget_one, R.id.widget_two, R.id.widget_three};
+    private static final int[] TILES = {R.id.widget_tile_one, R.id.widget_tile_two, R.id.widget_tile_three};
+    private static final int[] LABELS = {R.id.widget_label_one, R.id.widget_label_two, R.id.widget_label_three};
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         renderAll(context);
@@ -100,21 +101,37 @@ public final class ShoppingWidget extends AppWidgetProvider {
         RemoteViews card = new RemoteViews(context.getPackageName(), R.layout.shopping_widget);
         card.setTextViewText(R.id.widget_title,
                 !access.configured() ? "Connecter Budgetisation" : stale ? "À actualiser" : "Budgetisation");
-        card.setTextViewText(R.id.widget_courses, populated ? "Courses · " + prefs.getInt("widget_todo", 0) : "Courses");
-        card.setTextViewText(R.id.widget_stock, populated ? "Il en manque · " + prefs.getInt("widget_missing", 0) : "Il en manque");
-        card.setOnClickPendingIntent(R.id.widget_title, launch(context, id, 0, "courses", null));
-        card.setOnClickPendingIntent(R.id.widget_courses, launch(context, id, 1, "courses", null));
-        card.setOnClickPendingIntent(R.id.widget_stock, launch(context, id, 2, "stock", null));
+        int missing = populated ? prefs.getInt("widget_missing", 0) : 0;
+        card.setTextViewText(R.id.widget_courses, "Signaler");
+        card.setTextViewText(R.id.widget_stock, missing > 0 ? "Stock · " + missing : "À vérifier");
+        card.setOnClickPendingIntent(R.id.widget_title, launch(context, id, 0, "stock", null, false));
+        card.setOnClickPendingIntent(R.id.widget_courses, launch(context, id, 1, "signal", null, false));
+        card.setOnClickPendingIntent(R.id.widget_stock, launch(context, id, 2, "stock", null, false));
         Intent update = new Intent(context, ShoppingWidget.class).setAction(REFRESH);
         PendingIntent refresh = access.configured() ? PendingIntent.getBroadcast(context, id, update,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT) : launch(context, id, 0, "courses", null);
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT) : launch(context, id, 0, "stock", null, false);
         card.setOnClickPendingIntent(R.id.widget_refresh, refresh);
         int height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 175);
         card.setViewVisibility(R.id.widget_favourites, height >= 150 ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < PRODUCTS.length; i++) {
-            card.setImageViewResource(SLOTS[i], art(PRODUCTS[i]));
-            card.setContentDescription(SLOTS[i], "Signaler " + LABELS[i]);
-            card.setOnClickPendingIntent(SLOTS[i], launch(context, id, i + 3, "stock", PRODUCTS[i]));
+        String room = prefs.getString("stock_audit_label", "");
+        card.setViewVisibility(R.id.widget_resume, height >= 190 && !room.isEmpty() ? View.VISIBLE : View.GONE);
+        card.setTextViewText(R.id.widget_resume, "Reprendre · " + room);
+        card.setOnClickPendingIntent(R.id.widget_resume, launch(context, id, 6, "resume", null, false));
+        for (int i = 0; i < SLOTS.length; i++) {
+            StockExperience.Favourite p = StockExperience.favourite(context, i);
+            Bitmap bitmap = StockExperience.clay(context, p.art());
+            if (bitmap == null) {
+                int fallback = art(p.key());
+                card.setImageViewResource(SLOTS[i], fallback == 0 ? R.drawable.ic_budgetisation : fallback);
+            } else {
+                float scale = 96f / Math.max(bitmap.getWidth(), bitmap.getHeight());
+                card.setImageViewBitmap(SLOTS[i], scale >= 1 ? bitmap : Bitmap.createScaledBitmap(bitmap,
+                        Math.max(1, Math.round(scale * bitmap.getWidth())), Math.max(1, Math.round(scale * bitmap.getHeight())), true));
+            }
+            String label = p.label() + (p.quick() ? " bientôt" : "");
+            card.setTextViewText(LABELS[i], label);
+            card.setContentDescription(TILES[i], p.quick() ? label : "Signaler " + label);
+            card.setOnClickPendingIntent(TILES[i], launch(context, id, i + 3, "stock", p.key(), p.quick()));
         }
         manager.updateAppWidget(id, card);
     }
@@ -128,9 +145,10 @@ public final class ShoppingWidget extends AppWidgetProvider {
         };
     }
 
-    private static PendingIntent launch(Context context, int widgetId, int slot, String view, String product) {
+    private static PendingIntent launch(Context context, int widgetId, int slot, String view, String product, boolean quick) {
         Intent open = new Intent(context, ShoppingActivity.class).setAction("fr.budgetisation.mobile.OPEN_STOCK")
                 .putExtra("view", view).putExtra("product", product);
+        if (quick) open.setClassName(context, context.getPackageName() + ".QuickStock");
         return PendingIntent.getActivity(context, widgetId * 8 + slot, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

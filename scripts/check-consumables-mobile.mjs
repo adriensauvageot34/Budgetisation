@@ -137,7 +137,9 @@ assert.equal(await recordMobileStock(access, binBags, decemberInParis), true);
 assert.equal(writes, 1, "same signal on the same day is idempotent");
 const snapshot = rows.get("2026-12-01").payload;
 const { consumableStock, shoppingList, ...decision } = snapshot.decision;
-assert.deepEqual(consumableStock, {
+const { mobileRevision, ...emptyBinBags } = consumableStock.binBags;
+assert.match(mobileRevision, /^[0-9a-f-]{36}$/u);
+assert.deepEqual({ ...consumableStock, binBags: emptyBinBags }, {
   coffee: { state: "enough" },
   binBags: {
     state: "empty", checkedOn: "2026-12-01", spares: 0, openedOn: "2026-11-12", cycles: [{ days: 45, price: 600 }],
@@ -216,6 +218,36 @@ assert.deepEqual(customBought.snapshot.purchased[0], {
 });
 assert.equal((await apply(extraCheckout, february)).updated, 0);
 assert.equal((await apply(extra, february)).updated, 0);
+assert.deepEqual(rows.get("2027-02-01").payload.declaredOutflows, initialInputs.declaredOutflows);
+
+const startStock = await readShoppingList(access, february);
+const showerObservation = {
+  type: "observe-stock", product: "showerGel", state: "soon", expected: startStock.emptyStockRevision,
+  pack: { remaining: 1, total: 3 }, spares: 1,
+};
+assert.equal(parseShoppingCommand({ ...showerObservation, pack: { remaining: 4, total: 3 } }), null);
+assert.equal(parseShoppingCommand({ ...showerObservation, state: "empty" }), null);
+const shower = await apply(parseShoppingCommand(showerObservation), february);
+assert.equal(shower.updated, 1);
+assert.deepEqual(shower.snapshot.stockDetails.showerGel.pack, { remaining: 1, total: 3 });
+assert(!shower.snapshot.lines.showerGel, "an observation creates no confirmed shopping intention");
+assert.equal((await apply(parseShoppingCommand(showerObservation), february)).conflicts, 1);
+const reopened = await apply({ type: "open-spare", product: "showerGel", expected: shower.snapshot.stockDetails.showerGel.revision }, february);
+assert.equal(reopened.snapshot.stockDetails.showerGel.spares, 0);
+assert.equal(reopened.snapshot.stockDetails.showerGel.openedOn, "2027-02-01");
+assert.equal((await apply({ type: "undo-stock", receipt: shower.stockUndo }, february)).conflicts, 1);
+assert.equal((await apply({ type: "undo-stock", receipt: reopened.stockUndo.replace(/.$/u, x => x === "A" ? "Q" : "A") }, february)).conflicts, 1);
+const previousStock = await apply({ type: "undo-stock", receipt: reopened.stockUndo }, february);
+assert.equal(previousStock.snapshot.stockDetails.showerGel.spares, 1);
+assert.deepEqual(previousStock.snapshot.stockDetails.showerGel.pack, { remaining: 1, total: 3 });
+assert.equal((await apply({ type: "undo-stock", receipt: reopened.stockUndo }, february)).conflicts, 1);
+for (let refill = 0; refill < 2; refill++) {
+  const currentStock = await readShoppingList(access, february);
+  const depleted = await apply({ ...showerObservation, expected: currentStock.stockDetails.showerGel.revision }, february);
+  assert.equal(depleted.snapshot.stockDetails.showerGel.refillPattern, false);
+  await apply({ type: "restock", product: "showerGel", quantity: 1, id: randomUUID() }, february);
+}
+assert.equal((await readShoppingList(access, february)).stockDetails.showerGel.refillPattern, true);
 assert.deepEqual(rows.get("2027-02-01").payload.declaredOutflows, initialInputs.declaredOutflows);
 
 const replacement = await setMobileShortcutAccess([...defaultMobileShortcuts]);

@@ -151,7 +151,7 @@ export async function recordConsumablePurchase(month: string, revision: string, 
     const observed = stock[key] ?? { state: "unknown" as const, custom: option.custom };
     const before = data.stored.inputs.decision!;
     const confirmedOnMobile = existing ? undefined : claimShoppingPurchase(before.shoppingList, key, receipt.date, receipt.quantity);
-    const nextStock = existing || confirmedOnMobile ? stockUpdates : { ...stockUpdates, [key]: { ...observed, checkedOn: receipt.date, state: "enough",
+    const nextStock = existing || confirmedOnMobile ? stockUpdates : { ...stockUpdates, [key]: { ...observed, checkedOn: receipt.date, state: "enough", pack: undefined,
       spares: Math.min(99, (observed.spares ?? 0) + Math.max(0, receipt.quantity - Number(!observed.openedOn && !observed.spares))) } };
     const allocation = savedAllocation(data.facts, { ...candidate, activityPlan: { ...next, extra: undefined } }, data.saved, data.today);
     const { end: _end, ...targets } = allocationTargets(data.facts, candidate);

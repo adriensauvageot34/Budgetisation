@@ -44,7 +44,7 @@ export function openConsumable(stock: StockObservation, today: string, price?: n
   if (stock.openedOn === today) return stock;
   const cycle = days > 0 && days <= 3650 && stock.openedPrice !== undefined ? { days, price: stock.openedPrice } : undefined;
   return {
-    ...stock, state: "enough", openedOn: today, openedPrice: price, spares: Math.max(0, (stock.spares ?? 0) - 1),
+    ...stock, state: "enough", openedOn: today, openedPrice: price, spares: Math.max(0, (stock.spares ?? 0) - 1), pack: undefined,
     cycles: cycle ? [...(stock.cycles ?? []).slice(-5), cycle] : stock.cycles,
   };
 }

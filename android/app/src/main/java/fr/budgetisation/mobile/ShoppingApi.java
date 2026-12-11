@@ -57,7 +57,8 @@ final class ShoppingApi {
     }
 
     JSONObject catalogue() throws Exception {
-        return decodeCatalogue(request("?view=courses", null));
+        String response = request("?format=json", null);
+        return response.trim().startsWith("{") ? new JSONObject(response) : decodeCatalogue(response);
     }
 
     JSONObject snapshot() throws Exception {

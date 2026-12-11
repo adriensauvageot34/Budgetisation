@@ -32,7 +32,6 @@ import java.io.IOException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,27 +43,28 @@ import java.util.function.Consumer;
 import static fr.budgetisation.mobile.ShoppingApi.object;
 
 public final class ShoppingActivity extends Activity {
-    private static final int PAPER = Color.rgb(250, 246, 252);
-    private static final int CARD = Color.WHITE;
-    private static final int INK = Color.rgb(42, 27, 62);
-    private static final int MUTED = Color.rgb(97, 77, 116);
-    private static final int PURPLE = Color.rgb(91, 52, 127);
-    private static final int LAVENDER = Color.rgb(237, 225, 248);
-    private static final int GREEN = Color.rgb(30, 103, 74);
-    private static final int PALE_GREEN = Color.rgb(228, 245, 234);
-    private static final int ROSE = Color.rgb(135, 47, 77);
-    private static final int PALE_ROSE = Color.rgb(250, 229, 237);
+    static final int PAPER = Color.rgb(250, 246, 252);
+    static final int CARD = Color.WHITE;
+    static final int INK = Color.rgb(42, 27, 62);
+    static final int MUTED = Color.rgb(97, 77, 116);
+    static final int PURPLE = Color.rgb(91, 52, 127);
+    static final int LAVENDER = Color.rgb(237, 225, 248);
+    static final int GREEN = Color.rgb(30, 103, 74);
+    static final int PALE_GREEN = Color.rgb(228, 245, 234);
+    static final int ROSE = Color.rgb(135, 47, 77);
+    static final int PALE_ROSE = Color.rgb(250, 229, 237);
     private static final int IMPORT_ACCESS = 1;
     private static final String SUPERMARKET = "Supermarché";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final LinkedHashMap<String, Product> catalogue = new LinkedHashMap<>();
+    final LinkedHashMap<String, Product> catalogue = new LinkedHashMap<>();
     private final Map<String, String> restockIds = new LinkedHashMap<>();
     private final Map<String, String> queuedChecks = new LinkedHashMap<>();
-    private final List<String> favourites = new ArrayList<>();
-    private JSONObject snapshot;
-    private JSONObject categories;
-    private DeviceAccess access;
+    final List<String> favourites = new ArrayList<>();
+    JSONObject snapshot;
+    JSONObject categories;
+    DeviceAccess access;
+    private StockExperience stock;
     private LinearLayout shell;
     private LinearLayout content;
     private TextView notice;
@@ -74,16 +74,21 @@ public final class ShoppingActivity extends Activity {
     private boolean busy;
     private boolean hasResumed;
     private String widgetProduct;
+    private String widgetView;
+    private boolean widgetQuick;
     private String storeFilter;
     private String categoryFilter;
     private String activeCheck;
     private ScrollView scroll;
 
-    private record Product(String key, String label, String category, String store) {}
+    record Product(String key, String label, String category, String store, String art) {
+        Product(String key, String label, String category, String store) { this(key, label, category, store, ""); }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         access = new DeviceAccess(this);
+        stock = new StockExperience(this);
         storeFilter = access.preferences.getString("courses_store", null);
         readIntent(getIntent());
         draw();
@@ -97,14 +102,13 @@ public final class ShoppingActivity extends Activity {
         draw();
         if (snapshot == null) refresh();
         else {
-            showWidgetProduct();
-            refresh();
+            if (!showWidgetProduct()) refresh();
         }
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (hasResumed && access.configured()) refresh();
+        if (hasResumed && access.configured() && !busy && !stock.hasSheet()) refresh();
         hasResumed = true;
     }
 
@@ -114,11 +118,16 @@ public final class ShoppingActivity extends Activity {
     }
 
     private void readIntent(Intent intent) {
-        stockView = "stock".equals(intent.getStringExtra("view"));
+        widgetView = intent.getStringExtra("view");
+        stockView = !"courses".equals(widgetView);
         widgetProduct = intent.getStringExtra("product");
+        widgetQuick = intent.getComponent() != null
+                && (getPackageName() + ".QuickStock").equals(intent.getComponent().getClassName());
+        stock.closeAudit();
+        scroll = null;
     }
 
-    private void draw() {
+    void draw() {
         if (isDestroyed()) return;
         int previousScroll = scroll == null ? 0 : scroll.getScrollY();
         scroll = null;
@@ -151,7 +160,8 @@ public final class ShoppingActivity extends Activity {
             menu.setContentDescription("Gérer la connexion");
             header.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
-        shell.addView(header);
+        boolean focusedAudit = stockView && snapshot != null && stock.auditVisible();
+        if (!focusedAudit) shell.addView(header);
 
         feedback = row();
         notice = label("", 13, MUTED, false);
@@ -159,7 +169,7 @@ public final class ShoppingActivity extends Activity {
         feedback.addView(notice, weight());
         undoButton = action("Annuler", LAVENDER, PURPLE, () -> {});
         feedback.addView(undoButton);
-        shell.addView(feedback);
+        if (!stockView || snapshot == null) shell.addView(feedback);
         feedback.setVisibility(View.GONE);
 
         if (!access.configured()) {
@@ -171,21 +181,24 @@ public final class ShoppingActivity extends Activity {
             return;
         }
 
+        if (focusedAudit) {
+            stock.renderAudit(shell, feedback);
+            return;
+        }
         LinearLayout tabs = row();
         TextView courses = action("Courses", stockView ? LAVENDER : PURPLE, stockView ? PURPLE : CARD, () -> switchTab(false));
-        TextView stock = action("Il en manque", stockView ? PURPLE : LAVENDER, stockView ? CARD : PURPLE, () -> switchTab(true));
+        TextView stockTab = action("Stock", stockView ? PURPLE : LAVENDER, stockView ? CARD : PURPLE, () -> switchTab(true));
         courses.setSelected(!stockView);
-        stock.setSelected(stockView);
-        tabs.addView(courses, weightWithEnd(4));
-        tabs.addView(stock, weightWithStart(4));
+        stockTab.setSelected(stockView);
+        tabs.addView(stockTab, weightWithEnd(4));
+        tabs.addView(courses, weightWithStart(4));
         add(shell, tabs, 12);
         if (snapshot == null) {
             add(shell, label(busy ? "Synchronisation…" : "Actualise pour charger ton catalogue.", 15, MUTED, false), 22);
             return;
         }
 
-        if (stockView) add(shell, action("⌕  Chercher un produit", LAVENDER, PURPLE, this::search), 10);
-        else {
+        if (!stockView) {
             LinearLayout actions = row();
             if (snapshot.optBoolean("supportsExtras")) {
                 actions.addView(action("+ Article ponctuel", LAVENDER, PURPLE, this::addExtra), weightWithEnd(4));
@@ -200,17 +213,27 @@ public final class ShoppingActivity extends Activity {
         content.setPadding(0, dp(4), 0, dp(14));
         scroll.addView(content);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (stockView) drawStock(); else drawCourses();
+        if (stockView) {
+            stock.renderHome(content);
+            shell.addView(feedback);
+        } else drawCourses();
         ScrollView rendered = scroll;
         rendered.post(() -> rendered.scrollTo(0, previousScroll));
     }
 
-    private void switchTab(boolean next) {
+    void switchTab(boolean next) {
         if (stockView != next) {
             stockView = next;
             scroll = null;
             draw();
         }
+    }
+
+    @Override public void onBackPressed() {
+        if (stock.auditVisible()) {
+            stock.closeAudit();
+            draw();
+        } else super.onBackPressed();
     }
 
     private void drawCourses() {
@@ -424,75 +447,10 @@ public final class ShoppingActivity extends Activity {
         });
     }
 
-    private void drawStock() {
-        JSONObject stock = snapshot.optJSONObject("stock");
-        LinkedHashSet<String> priority = new LinkedHashSet<>();
-        if (stock != null) {
-            for (String key : catalogue.keySet()) {
-                String state = stock.optString(key);
-                if (state.equals("empty") || state.equals("soon")) priority.add(key);
-            }
-        }
-        add(content, label("À surveiller", 19, INK, true), 14);
-        if (priority.isEmpty()) add(content, label("Aucun produit signalé.", 15, MUTED, false), 6);
-        for (String key : priority) add(content, stockCard(catalogue.get(key), stock.optString(key)), 7);
-        LinkedHashSet<String> frequent = new LinkedHashSet<>(favourites);
-        JSONArray recent = snapshot.optJSONArray("recent");
-        if (recent != null) for (int i = 0; i < recent.length(); i++) frequent.add(recent.optString(i));
-        frequent.removeAll(priority);
-        if (!frequent.isEmpty()) add(content, label("Produits fréquents", 19, INK, true), 15);
-        for (String key : frequent) {
-            Product product = catalogue.get(key);
-            if (product != null) add(content, stockCard(product, stock == null ? "" : stock.optString(key)), 7);
-        }
-    }
-
-    private View stockCard(Product p, String state) {
-        LinearLayout card = row();
-        card.setBackground(round(CARD, 14));
-        card.setPadding(dp(8), dp(6), dp(10), dp(6));
-        int art = ShoppingWidget.art(p.key());
-        if (art != 0) {
-            ImageView image = new ImageView(this);
-            image.setImageResource(art);
-            card.addView(image, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        }
-        TextView name = label(p.label(), 16, INK, true);
-        name.setPadding(dp(5), 0, dp(5), 0);
-        card.addView(name, weight());
-        String display = switch (state) {
-            case "empty" -> "Épuisé";
-            case "soon" -> "Bientôt";
-            case "enough" -> "En stock";
-            case "buy" -> "À acheter";
-            default -> "Signaler";
-        };
-        card.addView(action(display, "empty".equals(state) ? PALE_ROSE : LAVENDER,
-                "empty".equals(state) ? ROSE : PURPLE, () -> stockActions(p)));
-        card.setOnClickListener(view -> stockActions(p));
-        return card;
-    }
-
-    private void stockActions(Product p) {
-        LinearLayout controls = column();
-        controls.setPadding(dp(20), dp(6), dp(20), dp(16));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(p.label()).setView(controls)
-                .setNegativeButton("Fermer", null).create();
-        add(controls, action("Bientôt à racheter", LAVENDER, PURPLE, () -> {
-            dialog.dismiss();
-            mutate(object("type", "signal", "product", p.key(), "state", "soon"), "Bientôt à racheter · ajouté aux courses.", null);
-        }), 8);
-        add(controls, action("Épuisé", PALE_ROSE, ROSE, () -> {
-            dialog.dismiss();
-            mutate(object("type", "signal", "product", p.key(), "state", "empty"), "Épuisé · ajouté aux courses.", null);
-        }), 8);
-        add(controls, action("Je viens de l’acheter", PALE_GREEN, GREEN, () -> {
-            dialog.dismiss();
-            String id = restockIds.computeIfAbsent(p.key(), key -> UUID.randomUUID().toString());
-            mutate(object("type", "restock", "product", p.key(), "quantity", 1, "id", id,
-                    "store", p.store()), "Achat enregistré.", () -> restockIds.remove(p.key()));
-        }), 8);
-        dialog.show();
+    void recordPurchase(Product product) {
+        String id = restockIds.computeIfAbsent(product.key(), key -> UUID.randomUUID().toString());
+        mutate(object("type", "restock", "product", product.key(), "quantity", 1, "id", id,
+                "store", product.store()), "Achat enregistré.", () -> restockIds.remove(product.key()));
     }
 
     private void search() {
@@ -519,8 +477,7 @@ public final class ShoppingActivity extends Activity {
                 if (!normalized(p.label()).contains(typed)) continue;
                 add(matches, action(p.label(), CARD, INK, () -> {
                     dialog.dismiss();
-                    if (stockView) stockActions(p);
-                    else mutate(object("type", "add", "products", new JSONArray().put(p.key())), "Liste mise à jour.", null);
+                    mutate(object("type", "add", "products", new JSONArray().put(p.key())), "Liste mise à jour.", null);
                 }), 4);
             }
             if (matches.getChildCount() == 0) add(matches, label("Aucun produit trouvé.", 15, MUTED, false), 8);
@@ -545,7 +502,7 @@ public final class ShoppingActivity extends Activity {
         dialog.show();
     }
 
-    private static String normalized(String text) {
+    static String normalized(String text) {
         return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}+", "").trim().toLowerCase(Locale.ROOT);
     }
 
@@ -604,11 +561,21 @@ public final class ShoppingActivity extends Activity {
     }
 
     private void renderCatalogue(JSONObject page) {
+        String scope = page.optString("preferenceKey");
+        String previousScope = access.preferences.getString("stock_scope", "");
+        if (!scope.isEmpty() && !scope.equals(previousScope)) {
+            var edit = access.preferences.edit();
+            if (!previousScope.isEmpty()) {
+                for (String key : access.preferences.getAll().keySet()) if (key.startsWith("stock_")) edit.remove(key);
+                stock.closeAudit();
+            }
+            edit.putString("stock_scope", scope).apply();
+        }
         catalogue.clear();
         JSONArray products = page.optJSONArray("catalogue");
         for (int i = 0; i < products.length(); i++) {
             JSONObject row = products.optJSONObject(i);
-            Product p = new Product(row.optString("key"), row.optString("label"), row.optString("category"), row.optString("store"));
+            Product p = new Product(row.optString("key"), row.optString("label"), row.optString("category"), row.optString("store"), row.optString("art"));
             catalogue.put(p.key(), p);
         }
         categories = page.optJSONObject("categories");
@@ -619,17 +586,44 @@ public final class ShoppingActivity extends Activity {
     }
 
     private void renderSnapshot(JSONObject result) {
-        snapshot = result;
-        ShoppingWidget.save(this, result);
+        replaceSnapshot(result);
         draw();
         showWidgetProduct();
     }
 
-    private void showWidgetProduct() {
-        if (widgetProduct == null) return;
+    private void replaceSnapshot(JSONObject result) {
+        snapshot = result;
+        ShoppingWidget.save(this, result);
+    }
+
+    private boolean showWidgetProduct() {
         Product p = catalogue.get(widgetProduct);
+        String view = widgetView;
+        boolean quick = widgetQuick;
         widgetProduct = null;
-        if (p != null) stockActions(p);
+        widgetView = null;
+        widgetQuick = false;
+        if (p != null) {
+            if (quick && stock.isQuick(p.key())) stock.quick(p);
+            else stock.open(p);
+        } else if ("signal".equals(view)) stock.search();
+        else if ("audit".equals(view)) stock.launchAudit();
+        else if ("resume".equals(view)) stock.resumeAudit();
+        else return false;
+        return true;
+    }
+
+    boolean working() { return busy; }
+
+    void changeStock(JSONObject command, Consumer<JSONObject> done, Consumer<String> failure) {
+        run(() -> api().mutate(command), result -> {
+            replaceSnapshot(result.optJSONObject("snapshot"));
+            if (result.optInt("conflicts") > 0) {
+                failure.accept("Le stock a changé. Vérifie la dernière observation.");
+                return;
+            }
+            done.accept(result);
+        }, failure);
     }
 
     private void mutate(JSONObject command, String success, Runnable after) {
@@ -732,11 +726,11 @@ public final class ShoppingActivity extends Activity {
         });
     }
 
-    private void showNotice(String message) {
+    void showNotice(String message) {
         showNotice(message, null);
     }
 
-    private void showNotice(String message, Runnable undo) {
+    void showNotice(String message, Runnable undo) {
         notice.setText(message);
         undoButton.setVisibility(undo == null ? View.GONE : View.VISIBLE);
         undoButton.setOnClickListener(undo == null ? null : view -> undo.run());
@@ -747,27 +741,27 @@ public final class ShoppingActivity extends Activity {
         return object("product", p.key(), "rev", line.optString("rev"));
     }
 
-    private LinearLayout panel() {
+    LinearLayout panel() {
         LinearLayout box = column();
         box.setPadding(dp(16), dp(16), dp(16), dp(16));
         box.setBackground(round(CARD, 20));
         return box;
     }
 
-    private LinearLayout column() {
+    LinearLayout column() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         return layout;
     }
 
-    private LinearLayout row() {
+    LinearLayout row() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.HORIZONTAL);
         layout.setGravity(Gravity.CENTER_VERTICAL);
         return layout;
     }
 
-    private TextView label(String value, int size, int color, boolean bold) {
+    TextView label(String value, int size, int color, boolean bold) {
         TextView text = new TextView(this);
         text.setText(value);
         text.setTextSize(size);
@@ -776,7 +770,7 @@ public final class ShoppingActivity extends Activity {
         return text;
     }
 
-    private TextView action(String value, int background, int color, Runnable onClick) {
+    TextView action(String value, int background, int color, Runnable onClick) {
         TextView button = label(value, 15, color, true);
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(48));
@@ -794,36 +788,36 @@ public final class ShoppingActivity extends Activity {
         return button;
     }
 
-    private GradientDrawable round(int fill, int radius) {
+    GradientDrawable round(int fill, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(fill);
         shape.setCornerRadius(dp(radius));
         return shape;
     }
 
-    private void add(LinearLayout layout, View child, int top) {
+    void add(LinearLayout layout, View child, int top) {
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
         position.topMargin = dp(top);
         layout.addView(child, position);
     }
 
-    private LinearLayout.LayoutParams weight() {
+    LinearLayout.LayoutParams weight() {
         return new LinearLayout.LayoutParams(0, -2, 1);
     }
 
-    private LinearLayout.LayoutParams weightWithEnd(int margin) {
+    LinearLayout.LayoutParams weightWithEnd(int margin) {
         LinearLayout.LayoutParams p = weight();
         p.setMarginEnd(dp(margin));
         return p;
     }
 
-    private LinearLayout.LayoutParams weightWithStart(int margin) {
+    LinearLayout.LayoutParams weightWithStart(int margin) {
         LinearLayout.LayoutParams p = weight();
         p.setMarginStart(dp(margin));
         return p;
     }
 
-    private int dp(int value) {
+    int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

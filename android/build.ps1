@@ -29,6 +29,18 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/consumables/coffee.webp') (Join-Path $art 'coffee.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/trash-bags.webp') (Join-Path $art 'bin_bags.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/laundry-detergent.webp') (Join-Path $art 'detergent.webp')
+    $assets = Join-Path $work 'assets'
+    $visuals = Join-Path $assets 'planned-visuals'
+    New-Item -ItemType Directory -Force $visuals, (Join-Path $visuals 'composer') | Out-Null
+    foreach ($folder in @('consumables', 'composer/presets')) {
+        Copy-Item -LiteralPath (Join-Path $repo "public/planned-visuals/$folder") -Destination (Join-Path $visuals $folder) -Recurse
+    }
+    foreach ($relative in @('builder/clay/drinks/shared-bottle-closed.webp', 'builder/clay/drinks/cocktail-closed.webp',
+        'builder/clay/v22/compact/v22-art-extra-purchase-intent.webp', 'commerce/categories/tobacco.webp', 'commerce/categories/vape.webp')) {
+        $destination = Join-Path $visuals $relative
+        New-Item -ItemType Directory -Force (Split-Path -Parent $destination) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repo "public/planned-visuals/$relative") -Destination $destination
+    }
 
     $compiled = Join-Path $work 'resources.zip'
     $raw = Join-Path $work 'unsigned.apk'
@@ -37,7 +49,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $work 'classes'), (Join-Path $work 'dex') | Out-Null
     Invoke-BuildTool $aapt2 @('compile', '--dir', $res, '-o', $compiled)
     Invoke-BuildTool $aapt2 @('link', '-I', $platform, '--manifest', (Join-Path $source 'AndroidManifest.xml'),
-        '--java', (Join-Path $work 'generated'), '-o', $raw, $compiled)
+        '--java', (Join-Path $work 'generated'), '-A', $assets, '-o', $raw, $compiled)
     $sourceCode = Get-ChildItem -LiteralPath (Join-Path $source 'java'), (Join-Path $work 'generated') -Recurse -Filter '*.java' |
         ForEach-Object FullName
     Invoke-BuildTool (Join-Path $jdkBin 'javac.exe') (@('-encoding', 'UTF-8', '-classpath', $platform, '-d', (Join-Path $work 'classes')) + $sourceCode)

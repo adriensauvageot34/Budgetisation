@@ -207,6 +207,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
                     {(Object.keys(stockOptions) as StockObservation["state"][]).map(choice =>
                       <button type="button" aria-pressed={state === choice} key={choice} onClick={event => {
                         onObserve(key, { ...observation, state: choice, custom: option?.custom ?? observation?.custom,
+                          ...(choice !== observation?.state && { pack: undefined }),
                           ...(choice === "empty" && observation?.spares !== undefined && { spares: 0 }) });
                         event.currentTarget.parentElement?.parentElement?.querySelector("button")?.focus();
                         setStockMenu(undefined);
@@ -216,6 +217,7 @@ export function ConsumablesPlanner({ plan, facts, stock, pending, selected, jump
                 <span className={styles.cardPrice}>{amount.price === undefined ? "Prix inconnu" : <b>{eur(amount.price)}</b>}</span>
                 {planned && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Réachat{quantity > 1 && " ×" + quantity}</span>}
                 {!!option?.receipts?.length && <span className={styles.plannedTag}><Check size={12} aria-hidden /> Acheté</span>}
+                {observation?.pack && <span className={styles.stockTag}>{observation.pack.remaining} sur {observation.pack.total}</span>}
                 {(opened || observation?.spares !== undefined) && <span className={styles.stockTag}>
                   {opened && "Entamé"}{opened && observation?.spares !== undefined && " · "}
                   {observation?.spares !== undefined && observation.spares + " d’avance"}

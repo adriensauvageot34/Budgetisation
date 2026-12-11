@@ -76,10 +76,15 @@ export async function GET(request: Request) {
       key, category: shoppingCategory(key), label: productRows[key].label, art: productRows[key].art,
       store: places[key]?.label ?? shoppingPlace(key).label,
     }));
+    const customCatalogue = Object.entries(snapshot.stockDetails).flatMap(([key, detail]) =>
+      detail.customLabel ? [{ key, category: "home", label: detail.customLabel,
+        art: "", store: "Supermarché" }] : []);
     const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
     const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
     const preferenceKey = "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
-    return new Response(shoppingPage({ bearer, view, catalogue, favourites, categories: shoppingCategories, snapshot, preferenceKey }, !!bearer), {
+    const bootstrap = { catalogue: [...catalogue, ...customCatalogue], favourites, categories: shoppingCategories, snapshot, preferenceKey };
+    if (url.searchParams.get("format") === "json") return json(bootstrap);
+    return new Response(shoppingPage({ ...bootstrap, catalogue, bearer, view }, !!bearer), {
       headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
     });
   } catch {
@@ -104,7 +109,8 @@ export async function POST(request: Request) {
     const command = parseShoppingCommand(raw);
     if (!command) return failed("Vérifie le produit, le magasin ou la quantité.", 400);
     const result = await updateShoppingList(access, command);
-    if (result.updated && ["signal", "checkout", "restock"].includes(command.type)) revalidatePath("/consommables");
+    if (result.updated && ["signal", "checkout", "restock", "observe-stock", "open-spare", "undo-stock"].includes(command.type))
+      revalidatePath("/consommables");
     return json(result);
   } catch (error) {
     if (error instanceof RangeError && error.message === "SHOPPING_EXTRA_LIMIT")

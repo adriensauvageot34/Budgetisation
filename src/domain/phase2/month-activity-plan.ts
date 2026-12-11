@@ -20,7 +20,9 @@ export type InventoryKey = ProductKey | `product:${string}`;
 export type ActivityOption = { count: number; price?: number; included?: number; wallet?: number };
 export type ProductOption = { state: StockState; price?: number; quantity?: number; included?: number; format?: string; boughtOn?: string;
   store?: string; receipts?: ConsumableReceipt[]; custom?: { label: string; post: "groceries" | "other-leisure" } };
+export type StockPack = { remaining: number; total: number };
 export type StockObservation = { state: Exclude<StockState, "buy">; checkedOn?: string; custom?: ProductOption["custom"];
+  pack?: StockPack; packRefills?: number; mobileRevision?: string;
   spares?: number; openedOn?: string; openedPrice?: number; cycles?: { days: number; price: number }[] };
 export type ConsumableStock = Partial<Record<InventoryKey, StockObservation>>;
 export type MarginKey = "clothes" | "friends" | "reserve" | "saving";
@@ -121,6 +123,9 @@ export function parseConsumableStock(raw: unknown): ConsumableStock {
     if (!row || row.state === "buy") throw new TypeError("ALLOCATION_ACTIVITIES_INVALID");
     return [key, { state: row.state, ...(row.boughtOn && { checkedOn: row.boughtOn }), ...(row.custom && { custom: row.custom }),
       ...(fields.spares !== undefined && { spares: trackingInteger(fields.spares, 99) }),
+      ...(fields.pack !== undefined && { pack: parseStockPack(fields.pack) }),
+      ...(fields.packRefills !== undefined && { packRefills: trackingInteger(fields.packRefills, 99) }),
+      ...(fields.mobileRevision !== undefined && { mobileRevision: trackingText(fields.mobileRevision, 36) }),
       ...(fields.openedOn !== undefined && { openedOn: trackingDate(fields.openedOn) }),
       ...(fields.openedPrice !== undefined && { openedPrice: trackingInteger(fields.openedPrice) }),
       ...(fields.cycles !== undefined && { cycles: trackingList(fields.cycles, 6).map(value => {
@@ -129,6 +134,12 @@ export function parseConsumableStock(raw: unknown): ConsumableStock {
       }) }),
     }];
   }));
+}
+
+export function parseStockPack(raw: unknown): StockPack {
+  const pack = raw as Partial<StockPack> | null;
+  const total = trackingInteger(pack?.total, 99, 1);
+  return { total, remaining: trackingInteger(pack?.remaining, total) };
 }
 
 const trackingError = () => { throw new TypeError("ALLOCATION_ACTIVITIES_INVALID"); };
