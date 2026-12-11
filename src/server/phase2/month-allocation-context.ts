@@ -175,7 +175,12 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
   return { facts: { ...facts, activityPlan: { ...facts.activityPlan!, purchaseHistory, tickets } },
     revision, revisionFor, saved, draft: readyDraft, insights, templates: templates.filter(row => row.envelopes !== undefined),
     stock: { ...inheritedStock, ...settings.consumableStock }, stored, supabase, householdId, userId: session.user.id,
-    today, owned, assertCurrent: effective.assertCurrent };
+    today, owned, assertCurrent: effective.assertCurrent,
+    cashPath, bankBalance: plan?.bankCash.currentRealBankBalance ?? scenario.planningReference.balance,
+    nextFixed: plan?.certainOutflows.items.filter(row => row.date && row.date >= today && row.state !== "OBSERVED" && row.state !== "CANCELLED")
+      .sort((a, b) => a.date!.localeCompare(b.date!)).find(row => cents(row.amount) >= 5000) ?? null,
+    savingsGoals,
+    range: journey.range };
 }
 
 function allocationObservedHistory(evidence: MonthPredictionEvidence | undefined, today: string): AllocationInsights["history"] {

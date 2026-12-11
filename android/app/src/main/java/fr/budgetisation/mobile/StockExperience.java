@@ -469,6 +469,8 @@ final class StockExperience {
             }
             host.add(body, host.action(favouriteSlot(p.key()) < 0 ? "Épingler au widget" : "Régler le favori",
                     CARD, PURPLE, () -> configure(p)), 6);
+            host.add(body, host.action("Simuler ce réachat", CARD, PURPLE,
+                () -> host.startActivity(BudgetActivity.consumable(host, p.key(), p.label()))), 6);
         });
         if (onReturn != null) currentSheet.setOnDismissListener(ignored -> {
             if (sheet == currentSheet) sheet = null;

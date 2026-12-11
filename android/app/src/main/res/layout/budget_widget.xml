@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_background">
+    <TextView android:id="@+id/budget_widget_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Marge du mois" android:textColor="#513367" android:textSize="12sp" />
+    <TextView android:id="@+id/budget_widget_amount" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="•••• €" android:textColor="#2A1B3E" android:textStyle="bold" android:textSize="23sp" android:maxLines="1" />
+    <TextView android:id="@+id/budget_widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Ouvrir Budget" android:textColor="#513367" android:textSize="11sp" android:maxLines="2" />
+    <TextView android:id="@+id/budget_widget_trial" android:layout_width="match_parent" android:layout_height="36dp"
+        android:layout_marginTop="4dp" android:gravity="center" android:text="Simuler un achat" android:textStyle="bold"
+        android:textColor="#513367" android:textSize="12sp" android:background="@drawable/widget_button" />
+</LinearLayout>

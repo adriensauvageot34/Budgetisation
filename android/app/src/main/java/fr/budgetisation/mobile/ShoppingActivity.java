@@ -149,9 +149,12 @@ public final class ShoppingActivity extends Activity {
         icon.setImageResource(R.drawable.ic_budgetisation);
         header.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
         TextView title = label("Budgetisation", 24, INK, true);
+        title.setSingleLine(true);
+        title.setAutoSizeTextTypeUniformWithConfiguration(13, 24, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setPadding(dp(9), 0, 0, 0);
         title.setAccessibilityHeading(true);
         header.addView(title, weight());
+        header.addView(action("Budget", LAVENDER, PURPLE, () -> startActivity(BudgetActivity.intent(this, false))));
         if (access.configured()) {
             TextView refresh = action("↻", LAVENDER, PURPLE, this::refresh);
             refresh.setContentDescription("Actualiser");
@@ -260,6 +263,8 @@ public final class ShoppingActivity extends Activity {
             add(content, label("Ta liste est vide.", 19, INK, true), 16);
             return;
         }
+        add(content, action("Simuler le coût des réachats", CARD, PURPLE,
+            () -> startActivity(BudgetActivity.basket(this))), 8);
         Map<String, JSONArray> pickedByStore = new LinkedHashMap<>();
         int todo = drawCourseStage(byStore, lines, false, pickedByStore);
         int picked = drawCourseStage(byStore, lines, true, pickedByStore);
