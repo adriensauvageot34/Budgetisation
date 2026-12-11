@@ -29,6 +29,22 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/consumables/coffee.webp') (Join-Path $art 'coffee.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/trash-bags.webp') (Join-Path $art 'bin_bags.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/laundry-detergent.webp') (Join-Path $art 'detergent.webp')
+    $budgetArt = [ordered]@{
+        budget_purse = 'analyse-globale/clay/expenses.webp'
+        budget_bank = 'planned-visuals/commerce/categories/bank.webp'
+        budget_travel = 'planned-visuals/builder/clay/v22/compact/v22-art-extra-travel-intent.webp'
+        budget_calendar = 'analyse-globale/clay/events.webp'
+        budget_habit = 'planned-visuals/composer/presets/weekend-gite.webp'
+        budget_groceries = 'planned-visuals/commerce/categories/groceries.webp'
+        budget_tobacco = 'planned-visuals/commerce/categories/tobacco.webp'
+        budget_restaurant = 'planned-visuals/composer/presets/restaurant-for-two.webp'
+        budget_activity = 'planned-visuals/commerce/categories/activity.webp'
+        budget_shopping = 'planned-visuals/composer/presets/clothing-shopping.webp'
+        budget_car = 'analyse-globale/clay/car.webp'
+    }
+    foreach ($resource in $budgetArt.GetEnumerator()) {
+        Copy-Item -LiteralPath (Join-Path $repo ('public/' + $resource.Value)) (Join-Path $art ($resource.Key + '.webp'))
+    }
     $assets = Join-Path $work 'assets'
     $visuals = Join-Path $assets 'planned-visuals'
     New-Item -ItemType Directory -Force $visuals, (Join-Path $visuals 'composer') | Out-Null

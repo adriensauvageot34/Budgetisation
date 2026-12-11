@@ -1,5 +1,6 @@
 package fr.budgetisation.mobile;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
@@ -7,7 +8,11 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -16,11 +21,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -28,6 +37,7 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.ArrayAdapter;
 import android.widget.ListView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -45,10 +55,14 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 import static fr.budgetisation.mobile.BudgetWidget.euros;
-import static fr.budgetisation.mobile.ShoppingActivity.*;
 import static fr.budgetisation.mobile.ShoppingApi.object;
 
 public final class BudgetActivity extends Activity {
+    private static final int PAPER = 0xFFF8F4FB, CARD = 0xFFFFFDFB, INK = 0xFF2C2138;
+    private static final int MUTED = 0xFF665770, PURPLE = 0xFF5D3B83, LAVENDER = 0xFFF0E7F7;
+    private static final int BORDER = 0xFFE7DCEF, BLUE = 0xFF344C68, PALE_BLUE = 0xFFEAF1F7;
+    private static final int GREEN = 0xFF24634F, PALE_GREEN = 0xFFE8F3EB;
+    private static final int ROSE = 0xFF85324D, PALE_ROSE = 0xFFF9E6EC, SAND = 0xFFF8EFE1;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM", Locale.FRANCE);
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRANCE);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -63,6 +77,7 @@ public final class BudgetActivity extends Activity {
     private EditText price, savings, clothes, friends;
     private ScrollView scroll;
     private String productKey, productName, mode = "manual", activeStrategy, date, alternative;
+    private String animatedStrategy;
     private String entered = "", savingsText = "", clothesText = "", friendsText = "";
     private int quantity = 1;
     private volatile int generation;
@@ -230,7 +245,7 @@ public final class BudgetActivity extends Activity {
         int previous = scroll == null ? 0 : scroll.getScrollY();
         content = column();
         shell = column();
-        shell.setBackgroundColor(PAPER);
+        shell.setBackground(surface(0xFFF2E8FA, PAPER, 0, 0));
         shell.setOnApplyWindowInsetsListener((view, inset) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 var safe = inset.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -241,20 +256,22 @@ public final class BudgetActivity extends Activity {
         setContentView(shell);
         shell.requestApplyInsets();
         LinearLayout header = row();
-        header.setPadding(dp(12), dp(6), dp(12), dp(6));
-        header.addView(button("‹ Retour", LAVENDER, PURPLE, this::onBackPressed));
-        TextView title = text(trial ? "Simuler un achat" : "Budget", 21, INK, true);
-        title.setPadding(dp(12), 0, 0, 0);
+        header.setPadding(dp(12), dp(4), dp(12), dp(4));
+        TextView back = button("‹ Retour", Color.TRANSPARENT, PURPLE, this::onBackPressed);
+        header.addView(back, new LinearLayout.LayoutParams(dp(78), dp(48)));
+        TextView title = text(trial ? "Simuler un achat" : "Budget", 22, INK, true);
+        title.setPadding(dp(4), 0, 0, 0);
         title.setAccessibilityHeading(true);
         title.setSingleLine(true);
-        title.setAutoSizeTextTypeUniformWithConfiguration(15, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        title.setAutoSizeTextTypeUniformWithConfiguration(15, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         header.addView(title, weighted());
         if (model != null && login == null) {
-            TextView menu = button("⋯", LAVENDER, PURPLE, this::settings);
+            TextView menu = button("⋯", 0xFFF6EEF9, PURPLE, this::settings);
             menu.setContentDescription("Réglages et widget Budget");
-            menu.setMinWidth(dp(46));
-            menu.setMinimumWidth(dp(46));
-            header.addView(menu);
+            menu.setTextSize(20);
+            menu.setBackground(ripple(surface(0xFFF6EEF9, 0xFFF1E7F8, BORDER, 24)));
+            menu.setPadding(0, 0, 0, 0);
+            header.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         shell.addView(header);
         if (login != null) {
@@ -284,23 +301,37 @@ public final class BudgetActivity extends Activity {
 
     private void drawHome() {
         boolean negative = !model.isNull("margin") && model.optLong("margin") < model.optLong("minimum");
-        LinearLayout hero = panel("Fin de mois prévue · " + month(model.optString("month")), negative ? PALE_ROSE : PALE_GREEN);
-        add(hero, text(euros(model, "margin"), 42, negative ? ROSE : GREEN, true), 2);
+        int accent = negative ? ROSE : GREEN;
+        LinearLayout hero = card(0xFFFFFCF7, negative ? PALE_ROSE : PALE_GREEN, negative ? 0xFFECCDD9 : 0xFFD8E8DE, 24);
+        add(content, hero, 12);
+        LinearLayout headline = row();
+        LinearLayout figures = column();
+        TextView eyebrow = text("Fin de mois prévue", 13, accent, true);
+        eyebrow.setAccessibilityHeading(true);
+        add(figures, eyebrow, 0);
+        add(figures, text(month(model.optString("month")), 13, MUTED, false), 2);
+        add(figures, money(euros(model, "margin"), 43, 22, accent, true), 3);
+        headline.addView(figures, weighted());
+        ImageView purse = clay(R.drawable.budget_purse);
+        headline.addView(purse, new LinearLayout.LayoutParams(dp(86), dp(82)));
+        hero.addView(headline);
         JSONObject range = model.optJSONObject("range");
         if (range != null) add(hero, text("Fourchette " + euros(range, "low") + " à " + euros(range, "high"), 13, MUTED, false), 4);
         add(hero, text((model.optBoolean("partial") ? "Prévisions partielles · " : "")
             + ("prudent".equals(model.optString("basis")) ? "Hypothèse prudente · " : "")
             + "Minimum à garder " + euros(model, "minimum"), 13, MUTED, false), 5);
         add(hero, text(model.optLong("free") < 0 && !model.isNull("free")
-            ? euros(-model.optLong("free")) + " à libérer" : euros(model, "free") + " encore à répartir", 16, negative ? ROSE : GREEN, true), 4);
+            ? euros(-model.optLong("free")) + " à libérer" : euros(model, "free") + " encore à répartir", 17, accent, true), 5);
         add(hero, button("Simuler un achat", PURPLE, Color.WHITE, () -> start("manual", true)), 14);
 
         JSONObject bank = model.optJSONObject("bank");
         JSONObject fixed = model.optJSONObject("nextFixed");
         JSONObject cash = model.optJSONObject("cash");
-        LinearLayout timeline = panel("Sur le compte", CARD);
+        LinearLayout timeline = illustratedPanel("Sur le compte", R.drawable.budget_bank, BLUE, PALE_BLUE, 0xFFDCE6EF);
         line(timeline, "Solde bancaire" + (bank == null || bank.isNull("date") ? "" : " · " + date(bank.optString("date"))), euros(bank, "amount"));
+        rule(timeline, 0xFFDCE6EF);
         line(timeline, fixed == null ? "Prochaine charge importante" : fixed.optString("label") + " · " + date(fixed.optString("date")), euros(fixed, "amount"));
+        rule(timeline, 0xFFDCE6EF);
         JSONObject low = cash == null || cash.isNull("payday") ? null : cash.optJSONObject("point");
         line(timeline, "Point bas avant la paie" + (low == null ? "" : " · " + date(low.optString("date"))), euros(low, "cents"));
         if (cash != null && !cash.isNull("payday")) {
@@ -308,9 +339,11 @@ public final class BudgetActivity extends Activity {
         }
 
         JSONObject travel = model.optJSONObject("travel");
-        LinearLayout plan = panel("Ce qui est réservé", CARD);
+        LinearLayout plan = illustratedPanel("Ce qui est réservé", R.drawable.budget_travel, 0xFF70523B, SAND, 0xFFEBDCCE);
         line(plan, "Épargne Voyage versée ce mois", euros(travel, "deposited"));
+        rule(plan, 0xFFEBDCCE);
         line(plan, "Épargne Voyage encore réservée", euros(travel, "reserved"));
+        rule(plan, 0xFFEBDCCE);
         line(plan, "Reste à financer pour le voyage", euros(travel, "remaining"));
         JSONArray envelopes = items("envelopes");
         JSONObject envelope = find(envelopes, "key", getPreferences(MODE_PRIVATE).getString("post", "groceries"));
@@ -401,12 +434,40 @@ public final class BudgetActivity extends Activity {
             add(input, friends, 5);
             add(input, button(goal == null ? "Choisir une cagnotte" : goal.optString("label"), LAVENDER, PURPLE, this::fund), 8);
         } else {
-            price = amountField(option == null && !"basket".equals(mode) ? "0,00 €" : "Utiliser le prix estimé", entered, value -> entered = value);
-            price.setTextSize(25);
-            add(input, price, 3);
+            TextView recentPrice = button("", 0xFFF6EFFA, PURPLE, () -> {});
+            price = amountField(option == null && !"basket".equals(mode) ? "0,00" : "Utiliser le prix estimé", entered, value -> {
+                entered = value;
+                recentPrice.setVisibility(value.isEmpty() && recentPrice.length() > 0 ? View.VISIBLE : View.GONE);
+            });
+            price.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            price.setFontFeatureSettings("tnum");
+            price.setBackground(null);
+            price.setPadding(0, dp(7), dp(6), dp(7));
+            price.setMinimumHeight(dp(48));
+            boolean estimated = option != null || "basket".equals(mode);
+            price.setTextSize(estimated && entered.isEmpty() ? 18 : 32);
+            price.setOnFocusChangeListener((view, focus) -> {
+                EditText field = (EditText) view;
+                field.setTextSize(estimated && !focus && field.length() == 0 ? 18 : 32);
+            });
+            LinearLayout inputAmount = row();
+            inputAmount.setPadding(dp(12), 0, dp(12), 0);
+            inputAmount.setBackground(surface(0xFFFCF8FF, 0xFFFCF8FF, BORDER, 14));
+            inputAmount.addView(price, weighted());
+            inputAmount.addView(text("€", 21, PURPLE, true));
+            add(input, inputAmount, 8);
             String recent = getPreferences(MODE_PRIVATE).getString("recent", "");
-            if (option == null && "manual".equals(mode) && productName == null && entered.isEmpty() && !recent.isEmpty())
-                add(input, button("Reprendre " + recent + " €", LAVENDER, PURPLE, () -> price.setText(recent)), 5);
+            if (option == null && "manual".equals(mode) && productName == null && !recent.isEmpty()) {
+                recentPrice.setText("Reprendre " + recent + " €");
+                recentPrice.setTextSize(12);
+                recentPrice.setMinHeight(dp(36));
+                recentPrice.setMinimumHeight(dp(36));
+                recentPrice.setOnClickListener(view -> price.setText(recent));
+                recentPrice.setVisibility(entered.isEmpty() ? View.VISIBLE : View.GONE);
+                LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2);
+                chip.topMargin = dp(6);
+                input.addView(recentPrice, chip);
+            }
             if (option != null) {
                 LinearLayout step = row();
                 step.addView(text(quantity + " × " + option.optString("unit", "article"), 15, INK, true), weighted());
@@ -415,9 +476,11 @@ public final class BudgetActivity extends Activity {
                 add(input, step, 6);
             }
             LinearLayout presets = row();
-            presets.addView(button("Habitudes", LAVENDER, PURPLE,
-                () -> choose("Trajets, repas et sorties", items("activities"), item -> select("activity", item))), weighted());
-            presets.addView(button("Consommables", LAVENDER, PURPLE, this::consumables), weighted());
+            LinearLayout.LayoutParams firstTile = weighted();
+            firstTile.setMarginEnd(dp(6));
+            presets.addView(illustratedButton("Habitudes", R.drawable.budget_habit,
+                () -> choose("Trajets, repas et sorties", items("activities"), item -> select("activity", item))), firstTile);
+            presets.addView(illustratedButton("Consommables", R.drawable.detergent, this::consumables), weighted());
             add(input, presets, 8);
         }
         preview = column();
@@ -544,6 +607,7 @@ public final class BudgetActivity extends Activity {
         generation++;
         result = null;
         activeStrategy = null;
+        animatedStrategy = null;
     }
 
     private void changed() {
@@ -584,6 +648,7 @@ public final class BudgetActivity extends Activity {
         String month = model.optString("month");
         JSONObject command = save ? requestWithSave(request, result.optString("revision")) : request;
         savedInProgress = save;
+        int arbitrationScroll = !save && !request.isNull("strategy") && scroll != null ? scroll.getScrollY() : -1;
         setPreviewStatus(save ? "Application des objectifs…" : "Calcul de la marge…");
         worker.execute(() -> {
             if (!save && generation != workId) return;
@@ -605,6 +670,7 @@ public final class BudgetActivity extends Activity {
                     if (!request.isNull("amount")) getPreferences(MODE_PRIVATE).edit().putString("recent", request.optString("amount")).apply();
                     if (post != null) getPreferences(MODE_PRIVATE).edit().putString("post", post.optString("key")).apply();
                     renderResult();
+                    if (arbitrationScroll >= 0 && scroll != null) scroll.post(() -> scroll.scrollTo(0, arbitrationScroll));
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
@@ -649,11 +715,12 @@ public final class BudgetActivity extends Activity {
         JSONArray missing = result.optJSONArray("missingPrices");
         boolean partial = model.optBoolean("partial") || missing != null && missing.length() > 0;
         boolean negative = result.optLong("gap") > 0;
-        LinearLayout outcome = box(partial ? "Marge après les montants connus" :
-            "split".equals(mode) ? "Marge après répartition" : "Marge après l’achat", negative ? PALE_ROSE : PALE_GREEN);
+        int accent = negative ? ROSE : GREEN;
+        LinearLayout outcome = card(CARD, negative ? PALE_ROSE : PALE_GREEN, negative ? 0xFFECCDD9 : 0xFFD8E8DE, 22);
+        heading(outcome, partial ? "Marge après les montants connus" :
+            "split".equals(mode) ? "Marge après répartition" : "Marge après l’achat", accent);
         add(preview, outcome, 12);
-        String after = euros(result, "after");
-        add(outcome, text(euros(model, "margin") + "  →  " + after, 24, negative ? ROSE : GREEN, true), 4);
+        add(outcome, amountTransition(euros(model, "margin"), euros(result, "after"), accent, false), 6);
         boolean usesPrudent = "prudent".equals(model.optString("basis"));
         String otherBasis = usesPrudent ? "central" : "prudent";
         if (!result.isNull(otherBasis)) line(outcome, usesPrudent ? "Hypothèse centrale" : "Hypothèse prudente", euros(result, otherBasis));
@@ -664,7 +731,12 @@ public final class BudgetActivity extends Activity {
             for (int i = 0; i < missing.length(); i++) names.add(missing.optString(i));
             add(outcome, text("Prix à vérifier · " + String.join(", ", names), 13, ROSE, true), 7);
         }
-        if (negative) line(outcome, "À libérer pour atteindre le minimum", euros(result, "gap"));
+        if (negative) {
+            LinearLayout gap = card(0xFFF6DDE6, 0xFFF6DDE6, 0, 12);
+            gap.setPadding(dp(10), 0, dp(10), dp(8));
+            line(gap, "À libérer pour atteindre le minimum", euros(result, "gap"), ROSE);
+            add(outcome, gap, 9);
+        }
         line(outcome, "split".equals(mode) ? "Montant réparti" : "Prix de l’achat", euros(result, "amount"));
         String[][] deductions = {{"Déjà prévu", "already"}, {"Titres-restaurant estimés", "fromWallet"},
             {"Financé par l’épargne disponible", "fromSavings"}, {"Pris sur la réservation du mois", "fromReservation"}};
@@ -674,29 +746,27 @@ public final class BudgetActivity extends Activity {
         if (envelope != null) line(outcome, envelope.optString("label"), envelope.isNull("after") ? "Estimation " + euros(envelope, "estimate")
             : euros(envelope, "after") + " après l’achat");
 
-        cashResult(outcome, result.optJSONObject("cash"));
-        cashResult(outcome, result.optJSONObject("alternative"));
-        JSONObject following = result.optJSONObject("following");
-        if (following != null) line(outcome, "Nouvel achat en " + month(following.optString("month")) + (following.optBoolean("partial") ? " · partiel" : ""),
-            euros(following, "before") + " → " + euros(following, "after"));
+        renderCashComparison();
 
         JSONArray options = result.optJSONArray("options");
         if (options != null && options.length() > 0) {
             LinearLayout reduction = box("Ajuster les enveloppes", CARD);
             add(preview, reduction, 11);
+            String selected = result.optString("selection");
+            boolean animate = !selected.isEmpty() && !selected.equals(animatedStrategy);
+            if (animate) animatedStrategy = selected;
             for (int i = 0; i < options.length(); i++) {
                 JSONObject row = options.optJSONObject(i);
                 String strategy = row.optString("strategy");
-                add(reduction, button((strategy.equals(activeStrategy) ? "✓ " : "") + row.optString("label") + " · " + euros(row, "freed"),
-                    LAVENDER, PURPLE, () -> { activeStrategy = strategy; calculate(false); }), 5);
-                if (strategy.equals(activeStrategy)) {
-                    JSONArray changes = row.optJSONArray("changes");
-                    if (changes != null) for (int j = 0; j < changes.length(); j++) {
-                        JSONObject change = changes.optJSONObject(j);
-                        line(reduction, change.optString("label"), euros(change, "delta"));
-                    }
-                    line(reduction, "Marge après ajustement et achat", euros(result, "afterAdjustment"));
-                }
+                boolean checked = strategy.equals(selected);
+                String label = (checked ? "✓ " : "") + row.optString("label") + " · " + euros(row, "freed");
+                TextView choice = button(label, checked ? LAVENDER : CARD, PURPLE,
+                    () -> { activeStrategy = strategy; calculate(false); });
+                choice.setBackground(ripple(surface(checked ? 0xFFF2E8FA : CARD, checked ? 0xFFEDE0F7 : CARD,
+                    checked ? 0xFFD2BCE5 : BORDER, 12)));
+                choice.setSelected(checked);
+                add(reduction, choice, 6);
+                if (checked) renderEnvelopeChanges(reduction, row.optJSONArray("changes"), animate);
             }
         }
         if (result.optBoolean("savable") && !partial) {
@@ -709,13 +779,166 @@ public final class BudgetActivity extends Activity {
         }
     }
 
-    private void cashResult(LinearLayout parent, JSONObject reading) {
-        if (reading == null) return;
-        line(parent, "Sur le compte · " + date(reading.optString("date")), euros(reading, "after"));
+    private void renderCashComparison() {
+        JSONObject primary = result.optJSONObject("cash");
+        JSONObject second = result.optJSONObject("alternative");
+        JSONObject following = result.optJSONObject("following");
+        if (primary == null && second == null && following == null) return;
+        LinearLayout comparison = box(primary == null && second == null ? "Comparer les mois" : "Solde selon la date", CARD);
+        add(preview, comparison, 11);
+        if (primary != null || second != null) {
+            boolean paired = primary != null && second != null &&
+                getResources().getConfiguration().screenWidthDp >= 340 && getResources().getConfiguration().fontScale <= 1.2f;
+            LinearLayout dates = paired ? row() : column();
+            dates.setGravity(Gravity.TOP);
+            if (primary != null) addCashTile(dates, primary, paired, paired);
+            if (second != null) addCashTile(dates, second, paired, false);
+            add(comparison, dates, 7);
+        }
+        if (following != null) {
+            LinearLayout nextMonth = card(0xFFF9F2FD, 0xFFF2E8F8, BORDER, 15);
+            heading(nextMonth, "Nouvel achat en " + month(following.optString("month")) +
+                (following.optBoolean("partial") ? " · partiel" : ""), PURPLE);
+            add(nextMonth, amountTransition(euros(following, "before"), euros(following, "after"), PURPLE, true), 4);
+            add(comparison, nextMonth, 8);
+        }
+    }
+
+    private void addCashTile(LinearLayout parent, JSONObject reading, boolean paired, boolean first) {
+        LinearLayout tile = card(0xFFF6F9FC, PALE_BLUE, 0xFFDCE6EF, 15);
+        tile.setPadding(dp(10), dp(10), dp(10), dp(10));
+        artHeading(tile, date(reading.optString("date")), R.drawable.budget_calendar, BLUE, 23);
+        add(tile, text("Sur le compte", 12, BLUE, false), 4);
+        add(tile, money(euros(reading, "after"), 22, 12, BLUE, true), 1);
         JSONObject low = reading.optJSONObject("lowest");
         JSONObject cash = model.optJSONObject("cash");
-        if (low != null) line(parent, (cash == null || cash.isNull("payday") ? "Point bas" : "Point bas avant la paie")
-            + " · " + date(low.optString("date")), euros(low, "cents"));
+        if (low != null) {
+            rule(tile, 0xFFDCE6EF);
+            add(tile, text(cash == null || cash.isNull("payday") ? "Point bas" : "Point bas avant la paie", 11, BLUE, false), 5);
+            add(tile, money(euros(low, "cents"), 16, 11, BLUE, true), 2);
+            add(tile, text(date(low.optString("date")), 11, MUTED, false), 0);
+        }
+        if (paired) {
+            LinearLayout.LayoutParams placement = weighted();
+            if (first) placement.setMarginEnd(dp(6));
+            parent.addView(tile, placement);
+        } else add(parent, tile, parent.getChildCount() == 0 ? 0 : 7);
+    }
+
+    private void renderEnvelopeChanges(LinearLayout parent, JSONArray changes, boolean animate) {
+        if (changes != null && changes.length() > 0) {
+            long maximum = 1;
+            for (int i = 0; i < changes.length(); i++) maximum = Math.max(maximum, Math.abs(changes.optJSONObject(i).optLong("delta")));
+            LinearLayout list = card(0xFFFCF8FF, 0xFFF8F2FB, BORDER, 15);
+            list.setPadding(dp(9), dp(5), dp(9), dp(7));
+            for (int i = 0; i < changes.length(); i++) {
+                JSONObject change = changes.optJSONObject(i);
+                long delta = change.optLong("delta");
+                LinearLayout item = row();
+                ImageView illustration = clay(envelopeArt(change.optString("key")));
+                LinearLayout.LayoutParams imageSize = new LinearLayout.LayoutParams(dp(31), dp(31));
+                imageSize.setMarginEnd(dp(7));
+                item.addView(illustration, imageSize);
+                LinearLayout name = column();
+                add(name, text(change.optString("label"), 13, INK, true), 0);
+                add(name, new ReductionTrace((float) Math.abs(delta) / maximum, animate), 3);
+                LinearLayout.LayoutParams nameSize = weighted();
+                nameSize.setMarginEnd(dp(8));
+                item.addView(name, nameSize);
+                item.addView(money(euros(delta), 15, 11, PURPLE, true));
+                if (i > 0) rule(list, BORDER);
+                add(list, item, 5);
+            }
+            add(parent, list, 8);
+        }
+        JSONArray envelopes = items("envelopes");
+        ArrayList<String> locked = new ArrayList<>();
+        for (int i = 0; i < envelopes.length(); i++) {
+            JSONObject item = envelopes.optJSONObject(i);
+            if (item.optBoolean("locked")) locked.add(item.optString("label"));
+        }
+        if (!locked.isEmpty()) add(parent, text("Enveloppes verrouillées · " + String.join(", ", locked), 12, MUTED, false), 7);
+        LinearLayout total = card(0xFFF6FBF7, PALE_GREEN, 0xFFD8E8DE, 15);
+        add(total, text("Marge après ajustement et achat", 13, GREEN, true), 0);
+        add(total, money(euros(result, "afterAdjustment"), 26, 15, GREEN, true), 3);
+        add(parent, total, 8);
+        if (animate && ValueAnimator.areAnimatorsEnabled()) {
+            total.setAlpha(0.55f);
+            total.animate().alpha(1f).setStartDelay(110).setDuration(180).start();
+        }
+    }
+
+    private int envelopeArt(String key) {
+        switch (key) {
+            case "groceries": return R.drawable.budget_groceries;
+            case "tobacco-vape": return R.drawable.budget_tobacco;
+            case "vehicle": return R.drawable.budget_car;
+            case "work-adrien":
+            case "work-manon":
+            case "household-restaurants": return R.drawable.budget_restaurant;
+            case "activities": return R.drawable.budget_activity;
+            case "other-leisure": return R.drawable.budget_shopping;
+            default: return R.drawable.budget_purse;
+        }
+    }
+
+    private final class ReductionTrace extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path wave = new Path();
+        private final float share;
+        private final boolean animate;
+        private float progress;
+        private ValueAnimator animator;
+
+        ReductionTrace(float share, boolean animate) {
+            super(BudgetActivity.this);
+            this.share = share;
+            this.animate = animate;
+            setMinimumHeight(dp(7));
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            progress = 1f;
+            if (animate && ValueAnimator.areAnimatorsEnabled()) {
+                progress = 0f;
+                animator = ValueAnimator.ofFloat(0f, 1f);
+                animator.setDuration(270);
+                animator.setInterpolator(new DecelerateInterpolator());
+                animator.addUpdateListener(value -> {
+                    progress = (float) value.getAnimatedValue();
+                    invalidate();
+                });
+                animator.start();
+            }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (animator != null) {
+                animator.cancel();
+                animator = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float width = getWidth(), height = getHeight(), radius = height / 2f;
+            paint.setColor(0xFFECE1F5);
+            canvas.drawRoundRect(0, 0, width, height, radius, radius, paint);
+            float edge = width - width * 0.62f * share * progress;
+            float ripple = dp(3) * (1f - progress);
+            wave.reset();
+            wave.moveTo(edge, 0);
+            wave.quadTo(edge - ripple, height / 4f, edge, height / 2f);
+            wave.quadTo(edge + ripple, height * 0.75f, edge, height);
+            wave.lineTo(width - radius, height);
+            wave.quadTo(width, height, width, radius);
+            wave.quadTo(width, 0, width - radius, 0);
+            wave.close();
+            paint.setColor(0xFFA587BE);
+            canvas.drawPath(wave, paint);
+        }
     }
 
     private JSONArray items(String key) {
@@ -777,21 +1000,111 @@ public final class BudgetActivity extends Activity {
     }
 
     private LinearLayout box(String title, int tint) {
-        LinearLayout box = column();
-        box.setBackground(background(tint, 18));
-        box.setPadding(dp(14), dp(12), dp(14), dp(12));
-        TextView heading = text(title, 16, INK, true);
-        heading.setAccessibilityHeading(true);
-        box.addView(heading);
+        LinearLayout box = card(tint, tint, BORDER, 19);
+        heading(box, title, INK);
         return box;
     }
 
+    private LinearLayout card(int start, int end, int stroke, int radius) {
+        LinearLayout box = column();
+        box.setBackground(surface(start, end, stroke, radius));
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return box;
+    }
+
+    private void heading(LinearLayout box, String title, int ink) {
+        TextView label = text(title, 16, ink, true);
+        label.setAccessibilityHeading(true);
+        box.addView(label);
+    }
+
+    private LinearLayout illustratedPanel(String title, int resource, int ink, int tint, int border) {
+        LinearLayout box = card(CARD, tint, border, 19);
+        artHeading(box, title, resource, ink, 36);
+        add(content, box, 11);
+        return box;
+    }
+
+    private void artHeading(LinearLayout box, String title, int resource, int ink, int size) {
+        LinearLayout header = row();
+        LinearLayout.LayoutParams artSize = new LinearLayout.LayoutParams(dp(size), dp(size));
+        artSize.setMarginEnd(dp(6));
+        header.addView(clay(resource), artSize);
+        TextView label = text(title, size >= 36 ? 16 : 13, ink, true);
+        label.setAccessibilityHeading(true);
+        header.addView(label, weighted());
+        box.addView(header);
+    }
+
+    private ImageView clay(int resource) {
+        ImageView art = new ImageView(this);
+        art.setImageResource(resource);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return art;
+    }
+
+    private TextView illustratedButton(String label, int resource, Runnable action) {
+        TextView tile = button(label, 0xFFF7EFFA, PURPLE, action);
+        var image = getDrawable(resource);
+        image.setBounds(0, 0, dp(31), dp(31));
+        tile.setGravity(Gravity.CENTER);
+        tile.setCompoundDrawables(image, null, null, null);
+        tile.setCompoundDrawablePadding(dp(5));
+        tile.setPadding(dp(8), dp(5), dp(8), dp(5));
+        tile.setTextSize(13);
+        return tile;
+    }
+
+    private LinearLayout amountTransition(String before, String after, int accent, boolean compact) {
+        LinearLayout comparison = row();
+        LinearLayout.LayoutParams previous = new LinearLayout.LayoutParams(0, -2, 0.9f);
+        comparison.addView(money(before, compact ? 17 : 23, 12, MUTED, false), previous);
+        TextView arrow = text("→", compact ? 17 : 22, PURPLE, true);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        comparison.addView(arrow, new LinearLayout.LayoutParams(dp(26), -2));
+        LinearLayout.LayoutParams current = new LinearLayout.LayoutParams(0, -2, 1.1f);
+        TextView next = money(after, compact ? 21 : 32, 13, accent, true);
+        next.setGravity(Gravity.END);
+        comparison.addView(next, current);
+        return comparison;
+    }
+
+    private TextView money(String value, int size, int minimum, int ink, boolean bold) {
+        TextView amount = text(value, size, ink, bold);
+        amount.setFontFeatureSettings("tnum");
+        amount.setMaxLines(1);
+        amount.setAutoSizeTextTypeUniformWithConfiguration(minimum, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        int currency = value.lastIndexOf('€');
+        if (currency >= 0) {
+            SpannableString display = new SpannableString(value);
+            display.setSpan(new RelativeSizeSpan(0.78f), currency, currency + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            amount.setText(display);
+        }
+        return amount;
+    }
+
+    private void rule(LinearLayout panel, int ink) {
+        View divider = new View(this);
+        divider.setBackgroundColor(ink);
+        divider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(1));
+        size.topMargin = dp(6);
+        panel.addView(divider, size);
+    }
+
     private void line(LinearLayout panel, String label, String value) {
+        line(panel, label, value, INK);
+    }
+
+    private void line(LinearLayout panel, String label, String value, int ink) {
         LinearLayout line = row();
         TextView description = text(label, 13, MUTED, false);
         description.setPadding(0, 0, dp(9), 0);
         line.addView(description, weighted());
-        TextView amount = text(value, 14, INK, true);
+        TextView amount = text(value, 14, ink, true);
+        amount.setFontFeatureSettings("tnum");
         amount.setGravity(Gravity.END);
         amount.setMaxWidth(dp(160));
         line.addView(amount);
@@ -807,9 +1120,14 @@ public final class BudgetActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setMinHeight(dp(44));
         button.setMinimumHeight(dp(44));
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setStateListAnimator(null);
         button.setPadding(dp(12), dp(4), dp(12), dp(4));
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x235b347f), background(tint, 12), null));
+        boolean primary = tint == PURPLE && ink == Color.WHITE;
+        int border = tint == Color.TRANSPARENT || primary ? 0 : BORDER;
+        button.setBackground(ripple(surface(primary ? 0xFF704B95 : tint, tint, border, 12)));
+        if (primary) button.setElevation(dp(2));
         button.setOnClickListener(v -> action.run());
         return button;
     }
@@ -823,11 +1141,15 @@ public final class BudgetActivity extends Activity {
         return view;
     }
 
-    private GradientDrawable background(int tint, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(tint);
+    private GradientDrawable surface(int start, int end, int stroke, int radius) {
+        GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {start, end});
         shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
         return shape;
+    }
+
+    private android.graphics.drawable.RippleDrawable ripple(GradientDrawable surface) {
+        return new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x235D3B83), surface, null);
     }
 
     private LinearLayout row() {
