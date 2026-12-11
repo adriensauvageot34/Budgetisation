@@ -33,7 +33,7 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
   return `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Courses · Budgetisation</title><link rel="stylesheet" href="/consumables-mobile/courses.css?v=2"></head>
+<title>Courses · Budgetisation</title><link rel="stylesheet" href="/consumables-mobile/courses.css?v=3"></head>
 <body><main>
   ${native ? "" : '<a class="back" href="/consommables/mobile">← Consommables mobile</a>'}
   <nav aria-label="Consommables"><button type="button" data-view="stock">Il en manque</button><button type="button" data-view="courses">Courses</button></nav>
@@ -56,7 +56,7 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
   <dialog id="detail" aria-labelledby="detail-title"></dialog>
   <noscript>Active JavaScript pour afficher la liste de courses.</noscript>
 </main><script id="shopping-data" type="application/json">${configuration}</script>
-<script src="/consumables-mobile/courses.js?v=2" defer></script></body></html>`;
+<script src="/consumables-mobile/courses.js?v=3" defer></script></body></html>`;
 }
 
 export async function GET(request: Request) {
@@ -107,6 +107,8 @@ export async function POST(request: Request) {
     if (result.updated && ["signal", "checkout", "restock"].includes(command.type)) revalidatePath("/consommables");
     return json(result);
   } catch (error) {
+    if (error instanceof RangeError && error.message === "SHOPPING_EXTRA_LIMIT")
+      return failed("La liste contient déjà 60 articles ponctuels. Termine ou retire quelques articles.", 409);
     if (error instanceof TypeError && error.message === "MONTH_INPUT_STALE")
       return failed("La liste a changé. Réessaie.", 409);
     return failed("Le changement est indisponible. Réessaie.", 503);

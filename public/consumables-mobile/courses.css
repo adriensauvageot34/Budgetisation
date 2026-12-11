@@ -109,6 +109,9 @@ nav [aria-pressed="true"] { background: white; color: var(--accent); box-shadow:
 .check { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #bca2cf; border-radius: 10px; color: var(--accent); font-weight: 850; }
 .row-toggle[aria-pressed="true"] .check { color: white; background: var(--accent); border-color: var(--accent); }
 .line-art { width: 36px; height: 36px; object-fit: contain; }
+.extra-art { display: grid; place-items: center; border-radius: 12px; color: var(--accent); background: #f2e7f8; font-weight: 750; }
+.add-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.extra-form { display: grid; gap: 9px; }
 .line-name { overflow-wrap: anywhere; }
 .line-name strong, .line-name small { display: block; }
 .line-name small { color: var(--muted); font-size: .76rem; margin-top: 2px; }

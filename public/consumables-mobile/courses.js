@@ -76,6 +76,11 @@ function rememberStore(store) {
 }
 
 function image(product, className) {
+  if (!product.art) {
+    const tile = node("span", className + " extra-art", "＋");
+    tile.setAttribute("aria-hidden", "true");
+    return tile;
+  }
   const img = node("img", className);
   img.src = product.art;
   img.alt = "";
@@ -100,7 +105,7 @@ function notify(message, action = null, persistent = false) {
 
 function undoFor(command, result) {
   if (!result.updated) return null;
-  if (command.type === "add" && result.added.length)
+  if ((command.type === "add" || command.type === "add-extra") && result.added.length)
     return { command: { type: "remove", lines: result.added, undo: true }, message: "Ajout annulé" };
   if (command.type === "edit" && command.stage) {
     const line = result.snapshot.lines[command.product];
@@ -146,7 +151,8 @@ function nextCheck() {
   const [product, command] = queuedChecks.entries().next().value;
   queuedChecks.delete(product);
   activeCheck = command;
-  send(command, () => byKey.get(product).label + (command.stage === "picked" ? " · pris" : " · à prendre"))
+  send(command, result => (byKey.get(product)?.label || result.snapshot.lines[product]?.label || "Article")
+    + (command.stage === "picked" ? " · pris" : " · à prendre"))
     .finally(() => { if (activeCheck === command) activeCheck = undefined; });
 }
 
@@ -248,6 +254,36 @@ function restockDetail(product) {
   });
 }
 
+function addExtra() {
+  const id = crypto.randomUUID();
+  const dialog = openDetail("Ajouter un article ponctuel", dialog => {
+    const form = node("form", "extra-form");
+    const label = node("label", "field", "Article");
+    const input = node("input");
+    input.id = "extra-label";
+    input.maxLength = 80;
+    input.required = true;
+    input.placeholder = "Pain, tomates…";
+    input.enterKeyHint = "go";
+    label.append(input);
+    const save = node("button", "primary", "Ajouter à la liste");
+    save.type = "submit";
+    form.append(label, save);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const name = input.value.trim();
+      if (!name) return input.focus();
+      save.disabled = true;
+      const store = activeStore || "Supermarché";
+      const result = await send({ type: "add-extra", label: name, id, store }, () => name + " ajouté à la liste");
+      save.disabled = false;
+      if (result) dialog.close();
+    });
+    return [form];
+  });
+  dialog.querySelector("#extra-label").focus();
+}
+
 function editLine(product, line) {
   openDetail(product.label, dialog => {
     const quantity = numberField(line.quantity);
@@ -264,10 +300,12 @@ function editLine(product, line) {
       if (!quantity.input.reportValidity()) return;
       if (await send({ type: "edit", product: product.key, rev: line.rev,
         quantity: quantity.input.valueAsNumber, store: storeInput.value.trim() }, () => "Article modifié")) dialog.close();
-    }), button("Racheté", "secondary", async () => {
+    }));
+    if (!product.key.startsWith("extra:")) actions.append(button("Racheté", "secondary", async () => {
       if (!quantity.input.reportValidity()) return;
       await submitRestock(product, quantity.input.valueAsNumber, crypto.randomUUID(), dialog, storeInput.value.trim());
-    }), button("Retirer de la liste", "secondary", async () => {
+    }));
+    actions.append(button("Retirer de la liste", "secondary", async () => {
       if (await send({ type: "remove", lines: [{ product: product.key, rev: line.rev }] }, () => "Article retiré")) dialog.close();
     }));
     return [quantity.label, storeLabel, common, actions];
@@ -441,8 +479,7 @@ function renderStores(allGroups, total) {
 
 function checkout(items) {
   return send({ type: "checkout", lines: items.map(({ product, line }) => ({ product: product.key, rev: line.rev })) },
-    result => result.updated === 1 ? "1 produit confirmé. Stock mis à jour."
-      : result.updated + " produits confirmés. Stock mis à jour.");
+    result => result.updated === 1 ? "1 achat confirmé." : result.updated + " achats confirmés.");
 }
 
 function showPicked() {
@@ -483,7 +520,10 @@ function renderCheckout(todo, picked, pickedGroups) {
 }
 
 function renderCourses() {
-  const all = Object.entries(snapshot.lines).flatMap(([key, line]) => byKey.has(key) ? [{ product: byKey.get(key), line }] : []);
+  const all = Object.entries(snapshot.lines).flatMap(([key, line]) => {
+    const product = byKey.get(key) ?? (line.label ? { key, label: line.label, store: "Supermarché" } : null);
+    return product ? [{ product, line }] : [];
+  });
   const allGroups = groupByStore(all);
   renderStores(allGroups, all.length);
   const entries = activeStore ? allGroups.find(([store]) => store === activeStore)?.[1] ?? [] : all;
@@ -491,8 +531,10 @@ function renderCourses() {
   const groups = groupByStore(entries.filter(row => row.line.stage === "todo"));
   const pickedGroups = groupByStore(picked);
   const actions = node("div", "row-title");
-  actions.append(node("h2", "", "À prendre · " + (entries.length - picked.length)),
-    button("+ Ajouter", "primary", () => setView("stock", true)));
+  const addActions = node("div", "add-actions");
+  if (snapshot.supportsExtras) addActions.append(button("+ Article ponctuel", "secondary", addExtra));
+  addActions.append(button("+ Catalogue", "primary", () => setView("stock", true)));
+  actions.append(node("h2", "", "À prendre · " + (entries.length - picked.length)), addActions);
   const sections = groups.map(([store, rows]) => {
     const section = node("section", "store");
     const list = node("ul");
@@ -521,14 +563,14 @@ function renderCourses() {
   }
   const recent = snapshot.purchased.filter(purchase => {
     const product = byKey.get(purchase.product);
-    return !activeStore || (purchase.store ?? (product && storeName(product))) === activeStore;
+    return !activeStore || (purchase.store ?? (product ? storeName(product) : "Supermarché")) === activeStore;
   });
   if (recent.length) {
     const details = node("details", "store");
     details.open = recentOpen;
     details.addEventListener("toggle", () => { if (details.isConnected) recentOpen = details.open; });
     const items = recent.map(purchase => node("li", "purchase",
-      (byKey.get(purchase.product)?.label || purchase.product) + " × " + purchase.quantity
+      (byKey.get(purchase.product)?.label || purchase.label || purchase.product) + " × " + purchase.quantity
         + " · " + purchase.date.split("-").reverse().join("/")));
     const list = node("ul");
     list.append(...items);

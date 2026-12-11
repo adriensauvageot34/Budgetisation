@@ -184,10 +184,44 @@ assert.equal(restocked.snapshot.stock.binBags, "enough");
 assert(!restocked.snapshot.lines.binBags);
 assert.equal((await apply(restock, january)).updated, 0);
 
+const extraId = randomUUID();
+const extra = parseShoppingCommand({ type: "add-extra", id: extraId, label: "  Tomates   cerises  ", store: "Supermarché" });
+assert.deepEqual(extra, { type: "add-extra", id: extraId, label: "Tomates cerises", store: "Supermarché" });
+assert.equal(parseShoppingCommand({ ...extra, label: "\n " }), null);
+assert.equal(parseShoppingCommand({ ...extra, label: "T".repeat(81) }), null);
+assert.equal(parseShoppingCommand({ type: "signal", product: "extra:" + extraId, state: "empty" }), null);
+const customAdded = await apply(extra, january);
+const [customRef] = customAdded.added;
+assert.equal(customRef.product, "extra:" + extraId);
+assert.equal(customAdded.snapshot.lines[customRef.product].label, "Tomates cerises");
+assert(customAdded.snapshot.supportsExtras);
+assert.equal((await apply(extra, january)).updated, 0);
+const february = new Date("2027-01-31T23:15:00Z");
+assert.equal((await readShoppingList(access, february)).lines[customRef.product].stage, "todo");
+const customPicked = await apply({ type: "edit", ...customRef, stage: "picked", quantity: 2 }, february);
+const pickedExtra = customPicked.snapshot.lines[customRef.product];
+assert.equal(pickedExtra.stage, "picked");
+const staleUndo = await apply({ type: "edit", ...customRef, stage: "todo" }, february);
+assert.equal(staleUndo.conflicts, 1);
+const customUndo = await apply({ type: "edit", product: customRef.product, rev: pickedExtra.rev, stage: "todo" }, february);
+assert.equal(customUndo.snapshot.lines[customRef.product].stage, "todo");
+const customAgain = await apply({ type: "edit", product: customRef.product, rev: customUndo.snapshot.lines[customRef.product].rev, stage: "picked" }, february);
+const extraCheckout = { type: "checkout", lines: [{ product: customRef.product, rev: customAgain.snapshot.lines[customRef.product].rev }] };
+const customBought = await apply(extraCheckout, february);
+assert(!customBought.snapshot.lines[customRef.product]);
+assert.equal(customBought.snapshot.stock[customRef.product], undefined);
+assert.deepEqual(customBought.snapshot.purchased[0], {
+  product: customRef.product, label: "Tomates cerises", rev: extraCheckout.lines[0].rev,
+  date: "2027-02-01", quantity: 2, store: "Supermarché",
+});
+assert.equal((await apply(extraCheckout, february)).updated, 0);
+assert.equal((await apply(extra, february)).updated, 0);
+assert.deepEqual(rows.get("2027-02-01").payload.declaredOutflows, initialInputs.declaredOutflows);
+
 const replacement = await setMobileShortcutAccess([...defaultMobileShortcuts]);
 assert.equal(await authorizeMobileReport("Bearer " + token, binBags), null);
 assert(await authorizeMobileReport("Bearer " + replacement, binBags));
 await setMobileShortcutAccess(null);
 assert.equal(await authorizeMobileReport("Bearer " + replacement, binBags), null);
 assert.equal((await readMobileShortcutSetup()).active, false);
-console.log("PASS: Android export, shopping permissions, shared list, undo, cart, checkout, rollover, stock and financial isolation");
+console.log("PASS: Android export, shopping permissions, shared list, one-off articles, undo, checkout, rollover, stock and financial isolation");
