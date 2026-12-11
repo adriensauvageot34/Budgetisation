@@ -49,7 +49,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $work 'classes'), (Join-Path $work 'dex') | Out-Null
     Invoke-BuildTool $aapt2 @('compile', '--dir', $res, '-o', $compiled)
     Invoke-BuildTool $aapt2 @('link', '-I', $platform, '--manifest', (Join-Path $source 'AndroidManifest.xml'),
-        '--java', (Join-Path $work 'generated'), '-A', $assets, '-o', $raw, $compiled)
+        '--java', (Join-Path $work 'generated'), '-o', $raw, $compiled)
     $sourceCode = Get-ChildItem -LiteralPath (Join-Path $source 'java'), (Join-Path $work 'generated') -Recurse -Filter '*.java' |
         ForEach-Object FullName
     Invoke-BuildTool (Join-Path $jdkBin 'javac.exe') (@('-encoding', 'UTF-8', '-classpath', $platform, '-d', (Join-Path $work 'classes')) + $sourceCode)
@@ -58,6 +58,17 @@ try {
         '--min-api', '26', '--lib', $platform, '--output', (Join-Path $work 'dex.zip'), (Join-Path $work 'classes.jar'))
     Invoke-BuildTool 'tar.exe' @('-xf', (Join-Path $work 'dex.zip'), '-C', (Join-Path $work 'dex'))
     Invoke-BuildTool (Join-Path $jdkBin 'jar.exe') @('--update', '--file', $raw, '--no-manifest', '-C', (Join-Path $work 'dex'), 'classes.dex')
+
+    # Android AssetManager uses slash-separated ZIP names, including for APKs built on Windows.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::Open($raw, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        foreach ($asset in Get-ChildItem -LiteralPath $assets -File -Recurse) {
+            $relative = $asset.FullName.Substring($assets.Length + 1).Replace('\', '/')
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $asset.FullName,
+                "assets/$relative", [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $archive.Dispose() }
 
     $aligned = Join-Path $work 'aligned.apk'
     $staged = Join-Path $work 'Budgetisation.apk'
