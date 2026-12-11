@@ -58,6 +58,7 @@ assert.equal(funded.fromSavings, 10000);
 assert.equal(funded.fromReservation, 3000);
 assert.equal(funded.impact, 1900);
 assert.deepEqual(trial({ activity: "delivery", occurrences: 2 }).prices, { low: 6000, high: 9000 });
+assert.deepEqual(trial({ activity: "delivery", goal: travelId }).afterAtPrices, { low: summary.margin, high: summary.margin });
 assert.equal(trial({ activity: "fontes", occurrences: 3 }).amount, 4050);
 assert.equal(trial({ activity: "adrien", occurrences: 3 }).bankCost, 900);
 

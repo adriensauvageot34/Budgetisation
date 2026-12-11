@@ -246,8 +246,16 @@ public final class BudgetActivity extends Activity {
         TextView title = text(trial ? "Simuler un achat" : "Budget", 21, INK, true);
         title.setPadding(dp(12), 0, 0, 0);
         title.setAccessibilityHeading(true);
+        title.setSingleLine(true);
+        title.setAutoSizeTextTypeUniformWithConfiguration(15, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         header.addView(title, weighted());
-        if (model != null && login == null) header.addView(button("⋯", LAVENDER, PURPLE, this::settings));
+        if (model != null && login == null) {
+            TextView menu = button("⋯", LAVENDER, PURPLE, this::settings);
+            menu.setContentDescription("Réglages et widget Budget");
+            menu.setMinWidth(dp(46));
+            menu.setMinimumWidth(dp(46));
+            header.addView(menu);
+        }
         shell.addView(header);
         if (login != null) {
             shell.addView(login, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -705,7 +713,9 @@ public final class BudgetActivity extends Activity {
         if (reading == null) return;
         line(parent, "Sur le compte · " + date(reading.optString("date")), euros(reading, "after"));
         JSONObject low = reading.optJSONObject("lowest");
-        if (low != null) line(parent, "Point bas avant la paie · " + date(low.optString("date")), euros(low, "cents"));
+        JSONObject cash = model.optJSONObject("cash");
+        if (low != null) line(parent, (cash == null || cash.isNull("payday") ? "Point bas" : "Point bas avant la paie")
+            + " · " + date(low.optString("date")), euros(low, "cents"));
     }
 
     private JSONArray items(String key) {

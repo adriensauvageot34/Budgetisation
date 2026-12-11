@@ -134,11 +134,14 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   if (base === null) return { model, priceRequired: true as const, after: null, options: [] };
   if (base > maximumAllocation) throw new TypeError("MOBILE_TRIAL_INVALID");
   const label = input.split ? "Répartition de la marge" : product?.label ?? activity?.label ?? (input.basket ? "Réachats des consommables" : "Achat envisagé");
-  const fromWallet = activity ? Math.min(base, activity.wallet * count) : 0;
-  const bankCost = base - fromWallet;
-  const fromSavings = goal && !input.split ? Math.min(Math.max(0, bankCost - already), Math.max(0, goal.saved)) : 0;
-  const fromReservation = goal && !input.split ? Math.min(Math.max(0, bankCost - already - fromSavings), goal.reserved) : 0;
-  const impact = bankCost - already - fromSavings - fromReservation;
+  function financing(amount: number) {
+    const fromWallet = activity ? Math.min(amount, activity.wallet * count) : 0;
+    const bankCost = amount - fromWallet;
+    const fromSavings = goal && !input.split ? Math.min(Math.max(0, bankCost - already), Math.max(0, goal.saved)) : 0;
+    const fromReservation = goal && !input.split ? Math.min(Math.max(0, bankCost - already - fromSavings), goal.reserved) : 0;
+    return { fromWallet, bankCost, fromSavings, fromReservation, impact: bankCost - already - fromSavings - fromReservation };
+  }
+  const { fromWallet, bankCost, fromSavings, fromReservation, impact } = financing(base);
   const post = input.post ?? product?.post ?? activity?.post;
   const envelope = model.envelopes.find(row => row.key === post);
   const adjustment = envelope?.remaining == null || input.split ? null : envelope.remaining - Math.max(0, impact);
@@ -165,8 +168,8 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const savable = !!draftForSave && meetsMinimum && !model.partial && (allocationBalance(data.facts, draftForSave).free ?? -1) >= 0;
   return { model, label, amount: base, bankCost, fromWallet, already, impact, fromSavings, fromReservation, missingPrices, after, central, prudent, gap,
     prices, envelope: envelope && { ...envelope, after: adjustment },
-    afterAtPrices: prices && model.margin !== null ? { low: model.margin - (impact + prices.high - base),
-      high: model.margin - (impact + prices.low - base) } : null,
+    afterAtPrices: prices && model.margin !== null ? { low: model.margin - financing(prices.high).impact,
+      high: model.margin - financing(prices.low).impact } : null,
     cash: cash(input.date), alternative: cash(input.alternative),
     options: options.map(({ draft: _draft, ...row }) => row), selection: chosen?.strategy,
     afterAdjustment: chosen && after !== null ? after + chosen.freed : null,
