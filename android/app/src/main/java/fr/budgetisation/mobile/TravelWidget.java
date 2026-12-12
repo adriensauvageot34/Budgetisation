@@ -16,10 +16,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class TravelWidget extends AppWidgetProvider {
-    private static final AtomicBoolean refreshing = new AtomicBoolean();
     private static final long MAX_AGE = TimeUnit.HOURS.toMillis(24);
 
     private static SharedPreferences cache(Context context) { return context.getSharedPreferences("travel_widget", Context.MODE_PRIVATE); }
@@ -29,9 +27,17 @@ public final class TravelWidget extends AppWidgetProvider {
     }
 
     static synchronized void save(Context context, JSONObject summary) {
+        saveSnapshot(context, summary, cache(context).getLong("readAt", 0));
+    }
+
+    static synchronized void settingsChanged(Context context, JSONObject summary) {
+        if (cache(context).contains("scope")) render(context);
+        else save(context, summary);
+    }
+
+    static synchronized void saveSnapshot(Context context, JSONObject summary, long readAt) {
         if (summary == null || !summary.has("paymentScope")) { clear(context); return; }
         JSONObject cap = TravelExperience.cap(context, summary);
-        boolean hide = TravelExperience.prefs(context, summary).getBoolean("hidden", false);
         JSONObject journey = summary.optJSONObject("journey");
         JSONObject alternate = null;
         JSONObject project = TravelExperience.find(TravelExperience.rows(journey, "projects"),
@@ -50,11 +56,11 @@ public final class TravelWidget extends AppWidgetProvider {
             .putString("art", cap == null ? "" : cap.optString("art"))
             .putString("secondKey", alternate == null ? "" : alternate.optString("id"))
             .putString("secondLabel", alternate == null ? "" : alternate.optString("label"))
-            .putInt("percent", hide || cap == null || cap.isNull("percent") ? -1 : cap.optInt("percent"))
-            .putString("remaining", hide || cap == null || cap.isNull("remaining") ? "" : eurosText(cap))
+            .putString("scope", summary.optString("paymentScope"))
+            .putInt("percent", cap == null || cap.isNull("percent") ? -1 : cap.optInt("percent"))
+            .putString("remaining", cap == null || cap.isNull("remaining") ? "" : eurosText(cap))
             .putString("bank", journey == null || journey.isNull("bankThrough") ? "" : journey.optString("bankThrough"))
-            .putLong("revision", cache(context).getLong("revision", 0) + 1)
-            .putLong("readAt", System.currentTimeMillis()).apply();
+            .putLong("readAt", readAt).apply();
         render(context);
     }
 
@@ -67,39 +73,18 @@ public final class TravelWidget extends AppWidgetProvider {
     }
 
     static synchronized void clear(Context context) {
-        SharedPreferences current = cache(context);
-        current.edit().clear().putLong("revision", current.getLong("revision", 0) + 1).apply();
+        cache(context).edit().clear().apply();
         render(context);
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         render(context);
-        if (!refreshing.compareAndSet(false, true)) return;
-        Context app = context.getApplicationContext();
-        PendingResult result = goAsync();
-        long start = cache(context).getLong("revision", 0);
-        new Thread(() -> {
-            try {
-                JSONObject summary = BudgetApi.load(null, null);
-                synchronized (TravelWidget.class) {
-                    if (start == cache(app).getLong("revision", 0)) {
-                        save(app, summary);
-                        OutingReminder.update(app, summary);
-                    }
-                }
-            } catch (BudgetApi.Failure error) {
-                synchronized (TravelWidget.class) {
-                    if ((error.status == 401 || error.status == 403) && start == cache(app).getLong("revision", 0)) clear(app);
-                }
-            } catch (Exception ignored) {
-                // Keep the latest state until its next refresh window.
-            } finally { refreshing.set(false); result.finish(); }
-        }, "voyage-widget-refresh").start();
+        BudgetWidget.refreshWidgets(context, goAsync());
     }
 
     @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) { render(context); }
 
-    private static void render(Context context) {
+    static synchronized void render(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         for (int id : manager.getAppWidgetIds(new ComponentName(context, TravelWidget.class))) {
             Bundle sizes = manager.getAppWidgetOptions(id);
@@ -122,36 +107,43 @@ public final class TravelWidget extends AppWidgetProvider {
         SharedPreferences current = cache(context);
         long age = System.currentTimeMillis() - current.getLong("readAt", 0);
         boolean fresh = age >= 0 && age < MAX_AGE;
-        boolean cached = current.contains("readAt");
+        boolean cached = current.getLong("readAt", 0) > 0;
+        boolean discreet = DiscreetMode.enabled(context);
+        boolean hideAmounts = discreet || current.contains("scope")
+            && TravelExperience.scopedPrefs(context, current.getString("scope", "")).getBoolean("hidden", false);
         RemoteViews view = new RemoteViews(context.getPackageName(), large ? R.layout.travel_widget : R.layout.travel_widget_compact);
-        view.setTextViewText(R.id.travel_widget_cap, current.getString("label", "Découvrir les étapes"));
-        view.setImageViewResource(R.id.travel_widget_art, TravelExperience.art(current.getString("art", "")));
-        int percent = current.getInt("percent", -1);
+        view.setTextViewText(R.id.travel_widget_cap, discreet ? "Projet Voyage" : current.getString("label", "Découvrir les étapes"));
+        view.setImageViewResource(R.id.travel_widget_art, discreet ? R.drawable.budget_travel : TravelExperience.art(current.getString("art", "")));
+        int percent = hideAmounts ? -1 : current.getInt("percent", -1);
         String phase = current.getString("phase", "");
         String state = phase + (percent >= 0 ? (phase.isEmpty() ? "" : " · ") + percent + " % acquis" : "");
         view.setTextViewText(R.id.travel_widget_state, state.isEmpty() ? cached ? "Cap à définir" : "Ouvrir Voyage" : state);
         view.setViewVisibility(R.id.travel_widget_state, View.VISIBLE);
         view.setViewVisibility(R.id.travel_widget_progress, percent < 0 ? View.GONE : View.VISIBLE);
+        view.setContentDescription(R.id.travel_widget_progress, percent < 0 ? null : percent + " pour cent du cap financé");
         if (percent >= 0) {
             view.setProgressBar(R.id.travel_widget_progress, 100, percent, false);
-            view.setContentDescription(R.id.travel_widget_progress, percent + " pour cent du cap financé");
         }
         String bank = current.getString("bank", "");
-        String detail = large ? current.getString("remaining", "") : "";
+        String detail = large && !hideAmounts ? current.getString("remaining", "") : "";
         if (!bank.isEmpty()) detail += (detail.isEmpty() ? "" : " · ") + "Banque au " + BudgetWidget.shortDate(bank);
         if (!fresh && cached && (large || detail.isEmpty())) detail += (detail.isEmpty() ? "" : " · ") + "À actualiser";
         view.setTextViewText(R.id.travel_widget_detail, detail);
         view.setViewVisibility(R.id.travel_widget_detail, detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (large) {
             String alternate = current.getString("secondKey", "");
-            if (height >= 142 && !alternate.isEmpty()) {
-                String label = current.getString("secondLabel", "");
+            boolean showAlternate = height >= 142 && !alternate.isEmpty();
+            view.setViewVisibility(R.id.travel_widget_next, showAlternate ? View.VISIBLE : View.GONE);
+            if (showAlternate) {
+                String label = discreet ? "Autre étape" : current.getString("secondLabel", "");
                 view.setTextViewText(R.id.travel_widget_next, label + " ›");
-                view.setContentDescription(R.id.travel_widget_next, "Ouvrir " + label);
-                view.setViewVisibility(R.id.travel_widget_next, View.VISIBLE);
                 view.setOnClickPendingIntent(R.id.travel_widget_next, PendingIntent.getActivity(context, id,
                     BudgetActivity.travelIntent(context, alternate), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            } else {
+                view.setTextViewText(R.id.travel_widget_next, "");
+                view.setOnClickPendingIntent(R.id.travel_widget_next, null);
             }
+            view.setContentDescription(R.id.travel_widget_next, null);
         }
         PendingIntent open = PendingIntent.getActivity(context, id, BudgetActivity.travelIntent(context, current.getString("key", "")),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

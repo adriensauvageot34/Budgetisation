@@ -29,9 +29,14 @@ final class BudgetApi {
 
     static final class Failure extends IOException {
         final int status;
+        final JSONObject response;
         Failure(int status, String message) {
+            this(status, message, null);
+        }
+        Failure(int status, String message, JSONObject response) {
             super(message);
             this.status = status;
+            this.response = response;
         }
     }
 
@@ -45,6 +50,10 @@ final class BudgetApi {
 
     static JSONObject reminder(String month, String card) throws Exception {
         return send("/api/mobile/budget/payment?month=" + month + "&card=" + card, null, 4000);
+    }
+
+    static JSONObject agendaStatus() throws Exception {
+        return send("/api/agenda", null, 8000);
     }
 
     static JSONObject receipt(String photo) throws Exception {
@@ -90,7 +99,7 @@ final class BudgetApi {
                     for (int count; (count = stream.read(buffer)) != -1;) bytes.write(buffer, 0, count);
                 }
                 JSONObject result = new JSONObject(bytes.toString("UTF-8"));
-                if (status != 200) throw new Failure(status, result.optString("message", "Budget indisponible."));
+                if (status != 200) throw new Failure(status, result.optString("message", "Budget indisponible."), result);
                 return result;
             }
         } finally {

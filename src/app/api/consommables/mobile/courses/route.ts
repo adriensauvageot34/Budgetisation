@@ -57,7 +57,7 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
   <dialog id="detail" aria-labelledby="detail-title"></dialog>
   <noscript>Active JavaScript pour afficher la liste de courses.</noscript>
 </main><script id="shopping-data" type="application/json">${configuration}</script>
-<script src="/consumables-mobile/courses.js?v=3" defer></script></body></html>`;
+<script src="/consumables-mobile/courses.js?v=4" defer></script></body></html>`;
 }
 
 export async function GET(request: Request) {
@@ -85,13 +85,24 @@ export async function GET(request: Request) {
       const snapshot = await readShoppingList(access);
       if (part === "snapshot") return snapshotPart(snapshot, after, revision);
       if (part === "counts") {
-        const keys = [...new Set(url.searchParams.getAll("favourite").slice(0, 3))];
+        const detailed = url.searchParams.get("details") === "1";
+        const keys = [...new Set(url.searchParams.getAll("favourite").slice(0, detailed ? 24 : 3))];
         const stock = Object.fromEntries(keys.filter(key => /^[a-zA-Z0-9_:-]{1,120}$/u.test(key))
           .map(key => [key, Object.hasOwn(snapshot.stock, key) ? snapshot.stock[key as keyof typeof snapshot.stock] : "unknown"]));
         const counts = stockCounts(snapshot);
-        return stockReply(keys.length ? { ...counts, favouriteStates: stock } : counts);
+        return stockReply({ ...(detailed ? { ...counts, preferenceKey } : { todo: counts.todo, missing: counts.missing }),
+          ...(keys.length ? { favouriteStates: stock } : {}) });
       }
-      return stockReply({ preferenceKey, favourites, categories: shoppingCategories, ...stockCounts(snapshot) });
+      let householdName: string | undefined;
+      try {
+        const { data } = await access.client.from("households").select("name")
+          .eq("household_id", access.householdId).maybeSingle();
+        householdName = data?.name;
+      } catch {
+        // The household label is optional for clients reading stock.
+      }
+      return stockReply({ preferenceKey, householdName, today: snapshot.today,
+        favourites, categories: shoppingCategories, ...stockCounts(snapshot) });
     }
     const [snapshot, places] = await Promise.all([
       readShoppingList(access),
@@ -107,7 +118,7 @@ export async function GET(request: Request) {
     if (android) return cataloguePart([...catalogue, ...customCatalogue], after);
     const bootstrap = { catalogue: [...catalogue, ...customCatalogue], favourites, categories: shoppingCategories, snapshot, preferenceKey };
     if (url.searchParams.get("format") === "json") return json(bootstrap);
-    return new Response(shoppingPage({ ...bootstrap, catalogue, bearer, view }, !!bearer), {
+    return new Response(shoppingPage({ ...bootstrap, bearer, view }, !!bearer), {
       headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
     });
   } catch {

@@ -8,6 +8,8 @@ import { allocationContext } from "@/server/phase2/month-allocation-context";
 import { applyMobilePayment, MobilePaymentIssue, projectMobilePayment, readMobilePaymentCards } from "@/server/phase2/mobile-payment-service";
 import { plannedMutationIssue } from "@/domain/phase2/planned-mutations";
 import { requireExpense } from "@/server/phase2/planned-expenses";
+import { readBankOperationAccounts } from "@/server/phase2/bank-statements";
+import type { PaymentReview } from "@/server/phase2/mobile-payment-reconciliation";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 
@@ -49,7 +51,17 @@ async function payment(request: Request, write: boolean) {
       }
       const people = auth.context.persons;
       const review = (card: typeof cards[number]) => projectMobilePayment(data, card, people, cards);
-      return json({ card: found ? review(found) : null,
+      let detail = found ? review(found) : null;
+      if (detail) {
+        const ids = detail.reviews.flatMap(row => [...row.candidates, ...(row.observed ? [row.observed] : [])]
+          .flatMap(item => item.operationId ? [item.operationId] : []));
+        const accounts = await readBankOperationAccounts(data.householdId, ids).catch(() => new Map<string, string>());
+        const presentation = ({ operationId, ...candidate }: PaymentReview["candidates"][number]) =>
+          ({ ...candidate, account: operationId ? accounts.get(operationId) : undefined });
+        detail = { ...detail, reviews: detail.reviews.map(row => ({ ...row,
+          candidates: row.candidates.map(presentation), observed: row.observed ? presentation(row.observed) : null })) };
+      }
+      return json({ card: detail,
         recent: id ? [] : cards.filter(card => card.context.mobilePayment && !card.context.cancelledAt)
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 12).map(review),
         people: people.filter(person => person.status === "active").map(({ personId, displayName }) => ({ id: personId, label: displayName })) });
@@ -64,7 +76,7 @@ async function payment(request: Request, write: boolean) {
     return json({ card: await applyMobilePayment(data, month, input.data, auth.context.persons) });
   } catch (error) {
     if (error instanceof BootstrapAuthenticationRequiredError) return json({ message: "Connecte-toi au budget." }, 401);
-    if (error instanceof MobilePaymentIssue) return json({ message: error.message }, error.status);
+    if (error instanceof MobilePaymentIssue) return json({ message: error.message, similar: error.similar }, error.status);
     if (error instanceof SyntaxError) return json({ message: "Déclaration illisible." }, 422);
     if (error instanceof TypeError && error.message === "ALLOCATION_MONTH_CLOSED") return json({ message: "Ce mois est clôturé." }, 409);
     if (error instanceof TypeError && error.message.startsWith("PLANNED_")) return json({ message: plannedMutationIssue(error).message },

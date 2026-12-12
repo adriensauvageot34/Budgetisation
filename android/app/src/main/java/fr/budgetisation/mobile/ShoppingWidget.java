@@ -48,9 +48,15 @@ public final class ShoppingWidget extends AppWidgetProvider {
                 String token = access.load();
                 if (token == null) throw new IllegalStateException("Missing access");
                 JSONObject snapshot = new ShoppingApi(token).widgetCounts(favouriteKeys(app));
-                if (access.configured() && before == access.preferences.getLong("widget_synced_at", 0)) save(app, snapshot);
-            } catch (Exception ignored) {
-                if (before == access.preferences.getLong("widget_synced_at", 0)) markStale(app);
+                String scope = snapshot.optString("preferenceKey");
+                if (token.equals(access.load()) && before == access.preferences.getLong("widget_synced_at", 0)
+                    && (scope.isEmpty() || scope.equals(access.preferences.getString("stock_scope", scope)))) save(app, snapshot);
+            } catch (Exception error) {
+                if (before == access.preferences.getLong("widget_synced_at", 0)) {
+                    if (error instanceof ShoppingApi.Failure problem && problem.problem == ShoppingApi.Problem.ACCESS)
+                        access.preferences.edit().remove("widget_synced_at").apply();
+                    markStale(app);
+                }
             } finally {
                 refreshing.set(false);
                 result.finish();
@@ -59,14 +65,46 @@ public final class ShoppingWidget extends AppWidgetProvider {
     }
 
     static String[] favouriteKeys(Context context) {
-        String[] keys = new String[SLOTS.length];
-        for (int i = 0; i < keys.length; i++) keys[i] = StockExperience.favourite(context, i).key();
-        return keys;
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < SLOTS.length; i++) keys.add(StockExperience.favourite(context, i).key());
+        for (int id : AppWidgetManager.getInstance(context).getAppWidgetIds(new ComponentName(context, ShoppingWidget.class))) {
+            for (int i = 0; i < SLOTS.length; i++) keys.add(favourite(context, id, i).key());
+        }
+        return keys.stream().limit(24).toArray(String[]::new);
+    }
+
+    static JSONObject configuration(Context context, int id) {
+        return decoded(new DeviceAccess(context).preferences.getString("stock_widget_instance_" + id, ""));
+    }
+
+    static void configure(Context context, int id, JSONObject choice) {
+        new DeviceAccess(context).preferences.edit().putString("stock_widget_instance_" + id, choice.toString()).apply();
+        renderAll(context);
+    }
+
+    @Override public void onDeleted(Context context, int[] ids) {
+        var editor = new DeviceAccess(context).preferences.edit();
+        for (int id : ids) editor.remove("stock_widget_instance_" + id);
+        editor.apply();
+    }
+
+    private static JSONObject decoded(String data) {
+        try { return new JSONObject(data); }
+        catch (org.json.JSONException ignored) { return new JSONObject(); }
+    }
+
+    private static StockExperience.Favourite favourite(Context context, int widgetId, int slot) {
+        var slots = configuration(context, widgetId).optJSONArray("products");
+        JSONObject product = slots == null ? null : slots.optJSONObject(slot);
+        if (product == null) return StockExperience.favourite(context, slot);
+        return new StockExperience.Favourite(product.optString("key"), product.optString("label"),
+            product.optString("art"), product.optBoolean("quick"));
     }
 
     static void pin(Context context) { WidgetsActivity.pin(context, ShoppingWidget.class); }
 
     static void save(Context context, JSONObject snapshot) {
+        if (snapshot == null) return;
         JSONObject lines = snapshot.optJSONObject("lines");
         JSONObject stock = snapshot.optJSONObject("stock");
         int todo = snapshot.optInt("todo");
@@ -78,7 +116,9 @@ public final class ShoppingWidget extends AppWidgetProvider {
                 if (line != null && "todo".equals(line.optString("stage"))) todo++;
             }
         }
-        if (stock != null) {
+        JSONObject counts = snapshot.optJSONObject("needsCount");
+        if (counts != null) missing = counts.optInt("requested") + counts.optInt("empty") + counts.optInt("soon");
+        else if (stock != null) {
             var keys = stock.keys();
             while (keys.hasNext()) {
                 String state = stock.optString(keys.next());
@@ -91,7 +131,10 @@ public final class ShoppingWidget extends AppWidgetProvider {
             JSONObject states = stock == null ? favouriteStates : stock;
             for (String key : favouriteKeys(context)) editor.putString("widget_favourite_" + key, states.optString(key, "unknown"));
         }
-        editor.putInt("widget_todo", todo).putInt("widget_missing", missing)
+        var urgent = snapshot.optJSONArray("urgent");
+        editor.putString("widget_needs_counts", counts == null ? null : counts.toString())
+                .putString("widget_urgent", urgent == null || urgent.length() == 0 ? null : urgent.toString())
+                .putInt("widget_todo", todo).putInt("widget_missing", missing)
                 .putLong("widget_synced_at", System.currentTimeMillis()).putBoolean("widget_stale", false).apply();
         renderAll(context);
     }
@@ -101,38 +144,52 @@ public final class ShoppingWidget extends AppWidgetProvider {
         renderAll(context);
     }
 
-    static void renderAll(Context context) {
+    static synchronized void renderAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] widgets = manager.getAppWidgetIds(new ComponentName(context, ShoppingWidget.class));
         for (int id : widgets) render(context, manager, id);
     }
 
-    private static void render(Context context, AppWidgetManager manager, int id) {
+    private static synchronized void render(Context context, AppWidgetManager manager, int id) {
         Bundle options = manager.getAppWidgetOptions(id);
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             java.util.ArrayList<android.util.SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
             if (sizes != null && !sizes.isEmpty()) {
                 var views = new java.util.LinkedHashMap<android.util.SizeF, RemoteViews>();
-                for (android.util.SizeF size : sizes) views.put(size, view(context, id, size.getHeight()));
+                for (android.util.SizeF size : sizes) views.put(size, view(context, id, size.getWidth(), size.getHeight()));
                 manager.updateAppWidget(id, views.size() == 1 ? views.values().iterator().next() : new RemoteViews(views));
                 return;
             }
         }
-        manager.updateAppWidget(id, view(context, id, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 175)));
+        manager.updateAppWidget(id, view(context, id, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 165),
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 175)));
     }
 
-    static RemoteViews preview(Context context, boolean large) { return view(context, -103, large ? 207 : 127); }
+    static RemoteViews preview(Context context, boolean large) { return view(context, -103, large ? 340 : 165, large ? 207 : 127); }
 
-    private static RemoteViews view(Context context, int id, float height) {
+    private static RemoteViews view(Context context, int id, float width, float height) {
         DeviceAccess access = new DeviceAccess(context);
         var prefs = access.preferences;
+        boolean discreet = DiscreetMode.enabled(context);
         boolean populated = access.configured() && prefs.contains("widget_synced_at");
         boolean stale = access.configured() && (prefs.getBoolean("widget_stale", false)
                 || (populated && System.currentTimeMillis() - prefs.getLong("widget_synced_at", 0) > 60 * 60 * 1000));
         RemoteViews card = new RemoteViews(context.getPackageName(), R.layout.shopping_widget);
-        card.setTextViewText(R.id.widget_title, !access.configured() ? "Stock à connecter" : "Stock");
+        JSONObject settings = configuration(context, id);
+        card.setTextViewText(R.id.widget_title, !access.configured() ? "Stock à connecter" : discreet ? "Stock" : settings.optString("label", "Stock"));
         int missing = populated ? prefs.getInt("widget_missing", 0) : 0;
-        String shortage = !populated ? "À vérifier" : missing == 0 ? "Aucun manque" : missing + (missing == 1 ? " produit manque" : " produits manquent");
+        String shortage = !populated ? "À vérifier" : missing == 0 ? "Aucun produit à revoir"
+            : missing + (missing == 1 ? " produit à vérifier" : " produits à vérifier");
+        JSONObject counts = decoded(prefs.getString("widget_needs_counts", ""));
+        if (populated && counts.length() > 0) {
+            java.util.List<String> lines = new java.util.ArrayList<>();
+            if (counts.optInt("empty") > 0) lines.add(counts.optInt("empty") + " épuisé(s)");
+            if (counts.optInt("soon") > 0) lines.add(counts.optInt("soon") + " bientôt");
+            if (counts.optInt("requested") > 0) lines.add(counts.optInt("requested") + " demandé(s)");
+            if (lines.isEmpty() && counts.optInt("refill") > 0) lines.add(counts.optInt("refill") + " recharge(s) à ouvrir");
+            if (lines.isEmpty() && counts.optInt("check") > 0) lines.add(counts.optInt("check") + " réserve(s) à vérifier");
+            if (!lines.isEmpty()) shortage = String.join(" · ", lines);
+        }
         if (stale) shortage += " · à actualiser";
         card.setTextViewText(R.id.widget_status, shortage);
         card.setTextViewText(R.id.widget_courses, "Signaler");
@@ -147,16 +204,39 @@ public final class ShoppingWidget extends AppWidgetProvider {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT) : launch(context, id, 0, "stock", null, false);
         card.setOnClickPendingIntent(R.id.widget_refresh, refresh);
         card.setOnClickPendingIntent(R.id.widget_status, launch(context, id, 2, "stock", null, false));
-        card.setViewVisibility(R.id.widget_favourites, View.VISIBLE);
-        String room = prefs.getString("stock_audit_label", "");
+        String room = discreet ? "" : prefs.getString("stock_audit_label", "");
         boolean resume = height >= 195 && !room.isEmpty();
-        boolean showArt = height - (resume ? 30 : 0) >= (largeText ? 195 : 174);
+        JSONObject urgent = null;
+        if (!discreet && populated && ((!resume && height >= 175) || width >= 320 && height >= 214)) {
+            try {
+                var candidates = new org.json.JSONArray(prefs.getString("widget_urgent", "[]"));
+                urgent = candidates.optJSONObject(0);
+            } catch (org.json.JSONException ignored) {}
+        }
+        boolean showArt = height - (resume ? 30 : 0) - (urgent == null ? 0 : 28) >= (largeText ? 195 : 174);
         for (int icon : SLOTS) card.setViewVisibility(icon, showArt ? View.VISIBLE : View.GONE);
         card.setViewVisibility(R.id.widget_resume, resume ? View.VISIBLE : View.GONE);
-        card.setTextViewText(R.id.widget_resume, "Reprendre · " + room);
+        card.setTextViewText(R.id.widget_resume, resume ? "Reprendre · " + room : "");
         card.setOnClickPendingIntent(R.id.widget_resume, launch(context, id, 6, "resume", null, false));
+        card.setViewVisibility(R.id.widget_urgent, urgent == null ? View.GONE : View.VISIBLE);
+        card.setTextViewText(R.id.widget_urgent, urgent == null ? "" : urgent.optString("label") + " · " + switch (urgent.optString("need")) {
+            case "requested" -> "Demandé";
+            case "empty" -> "Épuisé";
+            case "soon" -> "Dernier exemplaire";
+            default -> "Ouvrir une recharge";
+        });
+        card.setOnClickPendingIntent(R.id.widget_urgent, urgent == null ? null : launch(context, id, 7, "stock", urgent.optString("key"), false));
         for (int i = 0; i < SLOTS.length; i++) {
-            StockExperience.Favourite p = StockExperience.favourite(context, i);
+            if (discreet) {
+                card.setImageViewResource(SLOTS[i], R.drawable.ic_budgetisation);
+                card.setTextViewText(LABELS[i], "");
+                card.setTextViewText(STATES[i], "");
+                card.setContentDescription(TILES[i], null);
+                card.setOnClickPendingIntent(TILES[i], null);
+                continue;
+            }
+            StockExperience.Favourite p = favourite(context, id, i);
+            boolean quick = p.quick() && height >= (largeText ? 146 : 122);
             Bitmap bitmap = StockExperience.clay(context, p.art());
             if (bitmap == null) {
                 int fallback = art(p.key());
@@ -169,11 +249,12 @@ public final class ShoppingWidget extends AppWidgetProvider {
             String state = populated ? prefs.getString("widget_favourite_" + p.key(), "unknown") : "unknown";
             String label = switch (state) { case "empty" -> "Épuisé"; case "soon" -> "Un peu"; case "enough" -> "Assez"; default -> "À vérifier"; };
             card.setTextViewText(LABELS[i], largeText && "binBags".equals(p.key()) ? "Sacs" : p.label());
-            card.setTextViewText(STATES[i], label);
+            card.setTextViewText(STATES[i], quick ? "Signaler un peu" : label);
             card.setTextColor(STATES[i], state.equals("empty") ? 0xFF85324D : state.equals("soon") ? 0xFF82490D : state.equals("enough") ? 0xFF24634F : 0xFF665770);
-            card.setContentDescription(TILES[i], p.label() + " · " + label + (p.quick() ? " · Signaler Un peu directement" : " · Ouvrir le signalement"));
-            card.setOnClickPendingIntent(TILES[i], launch(context, id, i + 3, "stock", p.key(), p.quick()));
+            card.setContentDescription(TILES[i], p.label() + " · " + label + (quick ? " · Signaler Un peu directement" : " · Ouvrir le signalement"));
+            card.setOnClickPendingIntent(TILES[i], launch(context, id, i + 3, "stock", p.key(), quick));
         }
+        card.setViewVisibility(R.id.widget_favourites, discreet ? View.GONE : View.VISIBLE);
         return card;
     }
 

@@ -54,8 +54,11 @@ export function snapshotPart(snapshot: Snapshot, after: string | null, revision:
 }
 
 export function stockCounts(snapshot: Snapshot) {
+  const { needsCount, urgent } = snapshot;
   return {
     todo: Object.values(snapshot.lines).filter(line => line?.stage === "todo").length,
-    missing: Object.values(snapshot.stock).filter(state => state === "soon" || state === "empty").length,
+    missing: needsCount.requested + needsCount.empty + needsCount.soon,
+    needsCount,
+    urgent,
   };
 }

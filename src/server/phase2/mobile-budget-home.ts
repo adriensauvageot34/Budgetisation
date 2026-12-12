@@ -57,6 +57,7 @@ export function projectMobileBudgetHome(data: {
   linkedCards: ReadonlySet<string>;
   fixed: MonthEconomicPlan["certainOutflows"]["items"];
   coverage?: Partial<Record<"BANK" | "MOBILITY", SourceCoverage>>;
+  createdAtById?: ReadonlyMap<string, string>;
   lastBankBalance?: { amount: string; asOfDate: string } | null;
 }) {
   const { month, today, cards, planCards, fixed } = data;
@@ -103,10 +104,20 @@ export function projectMobileBudgetHome(data: {
       estimatedDate: charge.dateCertainty === "HISTORICAL_ESTIMATE", version: null, composer: false });
   }
   const latestCardUpdate = cards.map(card => card.updatedAt).filter(Boolean).sort().at(-1);
+  const coverage = fullCoverage(data.coverage?.BANK);
+  const unscheduled = cards.filter(card => (cardKind(card) === "outing" || cardKind(card) === "meal")
+    && card.status === "PLANNED" && !card.context.cancelledAt && !card.context.noExpense && !card.context.agenda
+    && !card.context.mobilePayment && !data.linkedCards.has(card.id) && !getPlannedExpenseDateRange(card).startDate)
+    .slice(0, 5).map(card => ({ id: card.id, title: card.title, amount: cents(card.grossCost) }));
   return {
     ...mobileBudgetAgenda(entries, today),
-    freshness: { bankThrough: fullCoverage(data.coverage?.BANK), mobilityThrough: fullCoverage(data.coverage?.MOBILITY),
-      cardsOn: latestCardUpdate ? planningDate(data.timezone, new Date(latestCardUpdate)) : null },
+    unscheduled,
+    freshness: { bankThrough: coverage, mobilityThrough: fullCoverage(data.coverage?.MOBILITY),
+      cardsOn: latestCardUpdate ? planningDate(data.timezone, new Date(latestCardUpdate)) : null,
+      ...(coverage !== null && data.createdAtById && { newCards: cards.filter(card => {
+        const created = data.createdAtById?.get(card.id);
+        return !card.context.cancelledAt && !!created && planningDate(data.timezone, new Date(created)) > coverage;
+      }).length }) },
     lastBank: data.lastBankBalance && data.lastBankBalance.asOfDate <= today
       ? { amount: cents(data.lastBankBalance.amount), date: data.lastBankBalance.asOfDate } : null,
   };

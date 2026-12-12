@@ -105,6 +105,7 @@ function notify(message, action = null, persistent = false) {
 
 function undoFor(command, result) {
   if (!result.updated) return null;
+  if (result.stockUndo) return { command: { type: "undo-stock", receipt: result.stockUndo }, message: "Observation annulée" };
   if ((command.type === "add" || command.type === "add-extra") && result.added.length)
     return { command: { type: "remove", lines: result.added, undo: true }, message: "Ajout annulé" };
   if (command.type === "edit" && command.stage) {
@@ -221,13 +222,30 @@ function numberField(value) {
 function productDetail(product) {
   openDetail(product.label, dialog => {
     const options = node("div", "dialog-actions");
+    const detail = snapshot.stockDetails?.[product.key];
+    if (snapshot.supportsStockNeeds) {
+      if (detail?.pack) options.append(node("p", "", detail.pack.remaining + " sur " + detail.pack.total + " dans le pack ouvert"));
+      options.append(node("p", "", detail?.spares == null ? "Réserve inconnue" : detail.spares + " paquet(s) en réserve"));
+    }
     const show = (text, state) => button(text, "secondary", async () => {
-      if (await send({ type: "signal", product: product.key, state }, () => product.label + " · " + text)) {
+      const command = snapshot.supportsStockNeeds ? { type: "observe-stock", product: product.key, state,
+        expected: detail?.revision ?? snapshot.emptyStockRevision, operationId: crypto.randomUUID(),
+        ...(state === "empty" && detail?.pack ? { pack: { ...detail.pack, remaining: 0 } } : {}) }
+        : { type: "signal", product: product.key, state };
+      const result = await send(command, () => product.label + " · Partagé avec le foyer");
+      if (result && !result.conflicts) {
         dialog.close();
         returnToList();
       }
     });
-    options.append(show("Bientôt à racheter", "soon"), show("Épuisé", "empty"),
+    if (snapshot.supportsStockNeeds) options.append(show("Encore assez", "enough"));
+    options.append(show("Il en reste un peu", "soon"), show("Pack ou unité en usage vide", "empty"));
+    if (snapshot.supportsStockNeeds && detail?.spares > 0) options.append(button("Ouvrir une recharge", "secondary", async () => {
+      const result = await send({ type: "open-spare", product: product.key, expected: detail.revision, operationId: crypto.randomUUID() },
+        () => product.label + " · recharge ouverte");
+      if (result && !result.conflicts) dialog.close();
+    }));
+    if (!product.key.startsWith("product:")) options.append(
       button("Je viens de le racheter", "primary", () => submitRestock(product, snapshot.lines[product.key]?.quantity || 1, crypto.randomUUID(), dialog)),
       button("Racheté · préciser la quantité", "secondary", () => restockDetail(product)));
     return [options];
@@ -324,6 +342,7 @@ function productCard(product) {
   const onList = !!snapshot.lines[product.key];
   const state = snapshot.stock[product.key];
   const use = button("", "product-main", async () => {
+    if (product.key.startsWith("product:")) { productDetail(product); return; }
     if (multi) {
       if (!selection.delete(product.key)) selection.add(product.key);
       render();
@@ -332,8 +351,10 @@ function productCard(product) {
   }, (multi ? "Sélectionner " : "Ajouter ") + product.label);
   if (multi) use.setAttribute("aria-pressed", String(selection.has(product.key)));
   use.append(image(product, "product-art"), node("strong", "", product.label));
-  if (onList || state === "empty" || state === "soon")
-    use.append(node("small", onList ? "pill" : "stock-state", onList ? "À acheter" : state === "empty" ? "Épuisé" : "Bientôt"));
+  const need = snapshot.needs?.[product.key];
+  const status = onList ? "À acheter" : { empty: "Épuisé", soon: "À prévoir", refill: "Ouvrir une recharge", check: "Réserve à vérifier" }[need]
+    ?? (!snapshot.supportsStockNeeds && (state === "empty" || state === "soon") ? "À vérifier" : "");
+  if (status) use.append(node("small", onList ? "pill" : "stock-state", status));
   card.append(use);
   if (!multi) card.append(button("⋯", "product-more", () => productDetail(product), "Options pour " + product.label));
   return card;
@@ -394,6 +415,7 @@ function shoppingRow(product, line) {
   const check = node("span", "check", taken ? "✓" : "");
   check.setAttribute("aria-hidden", "true");
   const toggle = button("", "row-toggle", () => {
+    if (line.claim === "other") { notify("Quelqu’un s’occupe déjà de cet article."); return; }
     const stage = line.stage === "picked" ? "todo" : "picked";
     if (activeCheck?.product === product.key && activeCheck.rev === line.rev) return;
     queuedChecks.set(product.key, { type: "edit", product: product.key, rev: line.rev, stage });
@@ -401,9 +423,14 @@ function shoppingRow(product, line) {
   }, (line.stage === "picked" ? "Remettre à prendre " : "Marquer pris ") + product.label);
   toggle.setAttribute("aria-pressed", String(taken));
   const title = node("span", "line-name");
-  title.append(node("strong", "", product.label), node("small", "", "× " + line.quantity + (snapshot.stock[product.key] === "empty" ? " · Épuisé" : "")));
+  const claim = line.claim === "mine" ? " · Je m’en occupe" : line.claim === "other" ? " · Déjà pris en charge" : "";
+  title.append(node("strong", "", product.label), node("small", "", "× " + line.quantity + claim));
   toggle.append(check, image(product, "line-art"), title);
-  row.append(toggle, button("⋯", "icon", () => editLine(product, line), "Modifier " + product.label));
+  row.append(toggle);
+  if (!taken && line.claim !== "other" && snapshot.supportsStockNeeds) row.append(button(line.claim === "mine" ? "Finalement non" : "Je m’en occupe",
+    "", () => void send({ type: "claim", product: product.key, rev: line.rev, active: line.claim !== "mine" },
+      () => line.claim === "mine" ? "Article de nouveau disponible." : "Prise en charge partagée.")));
+  row.append(button("⋯", "icon", () => editLine(product, line), "Modifier " + product.label));
   return row;
 }
 
@@ -529,7 +556,7 @@ function renderCourses() {
   const entries = activeStore ? allGroups.find(([store]) => store === activeStore)?.[1] ?? [] : all;
   const picked = entries.filter(row => row.line.stage === "picked");
   const groups = groupByStore(entries.filter(row => row.line.stage === "todo"));
-  const pickedGroups = groupByStore(picked);
+  const pickedGroups = groupByStore(picked.filter(row => row.line.claim !== "other"));
   const actions = node("div", "row-title");
   const addActions = node("div", "add-actions");
   if (snapshot.supportsExtras) addActions.append(button("+ Article ponctuel", "secondary", addExtra));
@@ -578,7 +605,7 @@ function renderCourses() {
     sections.push(details);
   }
   $("content").replaceChildren(actions, ...sections);
-  renderCheckout(entries.length - picked.length, picked.length, pickedGroups);
+  renderCheckout(entries.length - picked.length, pickedGroups.reduce((count, [, rows]) => count + rows.length, 0), pickedGroups);
 }
 
 function render() {

@@ -8,6 +8,8 @@ import { emptyShoppingList, isShoppingExtraKey, maxShoppingExtras, parseShopping
   type ShoppingPurchase, type ShoppingRef } from "@/domain/phase2/shopping-list";
 import { readStoredMonthInputs, saveMonthInputs } from "./month-inputs";
 import { planningDate } from "./planning-date";
+import { comparableStockInterval, stockNeed } from "@/domain/phase2/stock-needs";
+import { productRows } from "@/domain/phase2/consumables";
 
 export type ShoppingAccess = { client: SupabaseClient; householdId: string; userId: string; timezone: string };
 type Previous = { stock: ConsumableStock | null; shopping: unknown };
@@ -55,21 +57,37 @@ function openStockUndo(access: ShoppingAccess, receipt: string, now: Date): Stoc
   return undo.expires >= now.getTime() ? undo : null;
 }
 
-function shoppingSnapshot(list: ShoppingList, stock: ConsumableStock, today: string) {
+function shoppingSnapshot(list: ShoppingList, stock: ConsumableStock, today: string, userId: string, now: Date) {
+  const lines = Object.fromEntries(Object.entries({ ...list.lines, ...list.extras }).flatMap(([key, row]) => {
+    if (!row) return [];
+    const { claimedBy, ...publicLine } = row;
+    return [[key, { ...publicLine, claim: claimedBy ? claimedBy === userId ? "mine" as const : "other" as const : undefined }] as const];
+  }));
+  const products = new Set([...Object.keys(stock), ...Object.keys(list.lines)] as InventoryKey[]);
+  const needs = Object.fromEntries([...products].map(key => [key, stockNeed(stock[key], Object.hasOwn(list.lines, key))]));
+  const priority = { requested: 0, empty: 1, soon: 2, refill: 3, check: 4, none: 5 };
+  const needsCount = { requested: 0, empty: 0, soon: 0, refill: 0, check: 0, none: 0 };
+  const orderedNeeds = Object.entries(needs);
+  for (const [, need] of orderedNeeds) needsCount[need]++;
+  const urgent = orderedNeeds.filter(([, need]) => priority[need] < priority.check)
+    .sort(([, left], [, right]) => priority[left] - priority[right]).slice(0, 3).map(([key, need]) =>
+      ({ key, need, label: stock[key as InventoryKey]?.custom?.label ?? productRows[key as ProductKey]?.label ?? key }));
   return {
     supportsExtras: true,
     supportsStockAudit: true,
+    supportsStockNeeds: true,
     emptyStockRevision: stockRevision(undefined),
     today,
-    lines: { ...list.lines, ...list.extras }, frequency: list.frequency, recent: list.recent,
+    lines, needs, needsCount, urgent, frequency: list.frequency, recent: list.recent,
+    activeRooms: [...new Set(Object.entries(list.stockVisits ?? {})
+      .filter(([member, visit]) => member !== userId && Date.parse(visit.until) > now.getTime()).map(([, visit]) => visit.room))],
     purchased: [...list.purchased, ...(list.extraPurchases ?? [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12),
     stock: Object.fromEntries(Object.entries(stock).map(([key, row]) => [key, row?.state])),
     stockDetails: Object.fromEntries(Object.entries(stock).flatMap(([key, row]) => row ? [[key, {
       revision: stockRevision(row), state: row.state, checkedOn: row.checkedOn, pack: row.pack,
       spares: row.spares, openedOn: row.openedOn, customLabel: row.custom?.label,
       refillPattern: (row.packRefills ?? 0) >= 2,
-      usualDays: (row.cycles?.length ?? 0) >= 3
-        ? Math.round(row.cycles!.map(cycle => cycle.days).sort((a, b) => a - b)[Math.floor(row.cycles!.length / 2)]) : undefined,
+      usualDays: comparableStockInterval(row.pack ? [] : row.cycles),
     }]] : [])),
   };
 }
@@ -79,7 +97,7 @@ export async function readShoppingList(access: ShoppingAccess, now = new Date())
   const { list, stock, readPrevious } = await loadShopping(access, today);
   const earlier = await readPrevious();
   const inherited = Object.assign({}, ...earlier.toReversed().map(row => row.stock ?? {})) as ConsumableStock;
-  return shoppingSnapshot(list, { ...inherited, ...stock }, today);
+  return shoppingSnapshot(list, { ...inherited, ...stock }, today, access.userId, now);
 }
 
 export async function updateShoppingList(access: ShoppingAccess, command: ShoppingCommand, now = new Date()) {
@@ -87,6 +105,7 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
   for (let attempt = 0; attempt < 3; attempt++) {
     const { month, stored, settings, list, stock, readPrevious } = await loadShopping(access, today);
     const { lines, frequency, purchased, extras = {}, extraPurchases = [] } = structuredClone(list);
+    const stockVisits = Object.fromEntries(Object.entries(list.stockVisits ?? {}).filter(([, visit]) => Date.parse(visit.until) > now.getTime()));
     let recent = list.recent;
     const added: ShoppingRef[] = [];
     let updated = 0;
@@ -109,8 +128,8 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
       return (await readPrevious()).find(row => row.stock?.[product])?.stock?.[product];
     }
 
-    function observe(product: InventoryKey, before: StockObservation | undefined, fields: StockObservation) {
-      const next = { ...fields, mobileRevision: randomUUID() };
+    function observe(product: InventoryKey, before: StockObservation | undefined, fields: StockObservation, operationId?: string) {
+      const next = { ...fields, mobileRevision: operationId ?? randomUUID() };
       stock[product] = next;
       const undo: StockUndo = { product, revision: stockRevision(next), before: before ?? null,
         expires: now.getTime() + 5 * 60 * 1000 };
@@ -143,7 +162,9 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         break;
       case "add-extra": {
         const key = `extra:${command.id}` as const;
-        if (extras[key] || extraPurchases.some(row => row.product === key)) break;
+        const label = command.label.normalize("NFKC").toLocaleLowerCase("fr");
+        if (extras[key] || extraPurchases.some(row => row.product === key)
+          || Object.values(extras).some(row => row?.label.normalize("NFKC").toLocaleLowerCase("fr") === label)) break;
         if (Object.keys(extras).length >= maxShoppingExtras) throw new RangeError("SHOPPING_EXTRA_LIMIT");
         const rev = randomUUID();
         extras[key] = { rev, label: command.label, quantity: 1, stage: "todo", store: command.store };
@@ -163,21 +184,27 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         break;
       }
       case "observe-stock": {
-        const { product, expected, state, pack, spares } = command;
+        const { product, expected, state, pack, spares, operationId } = command;
         const before = await readStock(product);
+        if (operationId && before?.mobileRevision === operationId) break;
+        if (operationId && before?.state === state && before.checkedOn === today
+          && (spares === undefined || (spares ?? undefined) === before.spares)
+          && (pack === undefined || (pack?.total === before.pack?.total && pack?.remaining === before.pack?.remaining))) break;
         if (stockRevision(before) !== expected || (product.startsWith("product:") && !before?.custom)) { conflicts++; break; }
         observe(product, before, { ...before, state, checkedOn: today,
           pack: pack === null ? undefined : pack ?? (state === before?.state ? before.pack : undefined),
-          spares: spares ?? (state === "empty" && before?.spares !== undefined ? 0 : before?.spares),
+          spares: spares === null ? undefined : spares ?? before?.spares,
           openedOn: state === "empty" ? undefined : before?.openedOn,
-          openedPrice: state === "empty" ? undefined : before?.openedPrice });
+          openedPrice: state === "empty" ? undefined : before?.openedPrice }, operationId);
         break;
       }
       case "open-spare": {
         const before = await readStock(command.product);
+        if (command.operationId && before?.mobileRevision === command.operationId) break;
         if (!before?.spares || stockRevision(before) !== command.expected) { conflicts++; break; }
         observe(command.product, before, { ...before, state: "enough", checkedOn: today, openedOn: today,
-          spares: before.spares - 1, openedPrice: undefined, pack: undefined });
+          spares: before.spares - 1, openedPrice: undefined,
+          pack: before.pack && { total: before.pack.total, remaining: before.pack.total } }, command.operationId);
         break;
       }
       case "undo-stock": {
@@ -187,9 +214,28 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         updated++;
         break;
       }
+      case "claim": {
+        const current = findLine(command.product);
+        if (!current || current.rev !== command.rev || current.claimedBy && current.claimedBy !== access.userId) { conflicts++; break; }
+        if (Boolean(current.claimedBy) === command.active) break;
+        const next = { ...current, rev: randomUUID(), claimedBy: command.active ? access.userId : undefined };
+        if (isShoppingExtraKey(command.product)) extras[command.product] = { ...next, label: extras[command.product]!.label };
+        else lines[command.product] = next;
+        updated++;
+        break;
+      }
+      case "stock-visit":
+        if (command.room === null) {
+          if (stockVisits[access.userId]) { delete stockVisits[access.userId]; updated++; }
+        } else if (stockVisits[access.userId]?.room !== command.room) {
+          stockVisits[access.userId] = { room: command.room, until: new Date(now.getTime() + 2 * 60 * 60 * 1000).toISOString() };
+          updated++;
+        }
+        break;
       case "edit": {
         const current = findLine(command.product);
-        if (!current || current.rev !== command.rev) { conflicts++; break; }
+        if (!current || current.rev !== command.rev || command.stage !== undefined
+          && current.claimedBy && current.claimedBy !== access.userId) { conflicts++; break; }
         const next = {
           ...current, quantity: command.quantity ?? current.quantity,
           stage: command.stage ?? current.stage, store: command.store === undefined ? current.store : command.store.trim() || undefined,
@@ -208,7 +254,7 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
           const current = findLine(product);
           if (!current || current.rev !== rev) { conflicts++; continue; }
           if (command.type === "checkout") {
-            if (current.stage !== "picked") { conflicts++; continue; }
+            if (current.stage !== "picked" || current.claimedBy && current.claimedBy !== access.userId) { conflicts++; continue; }
             const purchase = { rev, quantity: current.quantity, store: current.store, date: today };
             if (isShoppingExtraKey(product)) {
               extraPurchases.unshift({ ...purchase, product, label: extras[product]!.label });
@@ -243,9 +289,10 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
 
     const shoppingList: ShoppingList = { lines, frequency, recent, purchased: purchased.slice(0, 100),
       ...(Object.keys(extras).length ? { extras } : {}),
-      ...(extraPurchases.length ? { extraPurchases: extraPurchases.slice(0, 100) } : {}) };
+      ...(extraPurchases.length ? { extraPurchases: extraPurchases.slice(0, 100) } : {}),
+      ...(Object.keys(stockVisits).length ? { stockVisits } : {}) };
     const inherited = Object.assign({}, ...(await readPrevious()).toReversed().map(row => row.stock ?? {})) as ConsumableStock;
-    const snapshot = shoppingSnapshot(shoppingList, { ...inherited, ...stock }, today);
+    const snapshot = shoppingSnapshot(shoppingList, { ...inherited, ...stock }, today, access.userId, now);
     if (!updated) return { snapshot, added, updated, conflicts };
     const decision = parseMonthDecisionSettings({ ...settings, shoppingList, consumableStock: stock });
     try {

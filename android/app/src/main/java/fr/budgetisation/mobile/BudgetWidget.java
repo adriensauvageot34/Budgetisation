@@ -49,6 +49,20 @@ public final class BudgetWidget extends AppWidgetProvider {
     }
 
     static synchronized void save(Context context, JSONObject summary) {
+        long readAt = System.currentTimeMillis();
+        store(context, summary, readAt);
+        TravelWidget.saveSnapshot(context, summary, readAt);
+        renderAll(context);
+    }
+
+    static synchronized void updateReminder(Context context, JSONObject summary) {
+        long readAt = settings(context).getLong("updated", 0);
+        if (readAt == 0) return;
+        store(context, summary, readAt);
+        renderAll(context);
+    }
+
+    private static void store(Context context, JSONObject summary, long readAt) {
         SharedPreferences settings = settings(context);
         JSONObject home = summary.optJSONObject("home");
         JSONObject next = null, review = null;
@@ -84,13 +98,13 @@ public final class BudgetWidget extends AppWidgetProvider {
             .putBoolean("reviewPay", review != null && review.optBoolean("payable"))
             .putString("reviewTitle", review == null ? null : review.optString("title"))
             .putString("reviewDate", review == null ? null : review.optString("date"));
-        edit.putLong("updated", System.currentTimeMillis()).apply();
-        renderAll(context);
+        edit.putLong("updated", readAt).putLong("generation", settings.getLong("generation", 0) + 1).apply();
     }
 
     static synchronized void clear(Context context, boolean disable) {
-        SharedPreferences.Editor edit = settings(context).edit().clear();
-        if (!disable) edit.putBoolean("visible", settings(context).getBoolean("visible", false));
+        SharedPreferences settings = settings(context);
+        SharedPreferences.Editor edit = settings.edit().clear().putLong("generation", settings.getLong("generation", 0) + 1);
+        if (!disable) edit.putBoolean("visible", settings.getBoolean("visible", false));
         edit.apply();
         renderAll(context);
     }
@@ -104,23 +118,32 @@ public final class BudgetWidget extends AppWidgetProvider {
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         renderAll(context);
+        refreshWidgets(context, goAsync());
+    }
+
+    static void refreshWidgets(Context context, PendingResult result) {
         Context app = context.getApplicationContext();
         SharedPreferences settings = settings(app);
-        if (!refreshing.compareAndSet(false, true)) return;
-        long start = settings.getLong("updated", 0);
-        PendingResult result = goAsync();
+        if (!refreshing.compareAndSet(false, true)) {
+            result.finish();
+            return;
+        }
+        long start = settings.getLong("generation", 0);
         new Thread(() -> {
             try {
                 JSONObject summary = BudgetApi.load(null, null);
                 synchronized (BudgetWidget.class) {
-                    if (start == settings.getLong("updated", 0)) {
+                    if (start == settings.getLong("generation", 0)) {
                         save(app, summary);
                         OutingReminder.update(app, summary);
                     }
                 }
             } catch (BudgetApi.Failure error) {
                 synchronized (BudgetWidget.class) {
-                    if ((error.status == 401 || error.status == 403) && start == settings.getLong("updated", 0)) clear(app, true);
+                    if ((error.status == 401 || error.status == 403) && start == settings.getLong("generation", 0)) {
+                        clear(app, true);
+                        TravelWidget.clear(app);
+                    }
                 }
             } catch (Exception ignored) {
                 renderAll(app);
@@ -135,7 +158,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         renderAll(context);
     }
 
-    static void renderAll(Context context) {
+    static synchronized void renderAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         ComponentName provider = new ComponentName(context, BudgetWidget.class);
         SharedPreferences settings = settings(context);
@@ -172,34 +195,57 @@ public final class BudgetWidget extends AppWidgetProvider {
 
     private static RemoteViews view(Context context, int id, SharedPreferences settings, boolean visible, boolean fresh, boolean large) {
         RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.budget_widget);
-        boolean cached = settings.contains("updated");
+        long updated = settings.getLong("updated", 0);
+        boolean cached = updated > 0;
+        boolean discreet = DiscreetMode.enabled(context);
+        visible = visible && !discreet;
         String bank = settings.getString("bank", null);
         String nextKey = settings.getString("nextKey", null);
         String reviewKey = settings.getString("reviewKey", null);
+        String reviewTitle = settings.getString("reviewTitle", "");
+        String reviewDate = settings.getString("reviewDate", "");
         String title = settings.getString("nextTitle", cached ? "Aucune date prévue" : "Ouvrir pour actualiser");
         String day = settings.getString("nextDate", "");
         String time = settings.getString("nextTime", null);
-        if (nextKey == null && reviewKey != null) {
+        boolean reviewEvent = reviewKey != null && (nextKey == null || reviewKey.equals(nextKey));
+        if (nextKey == null && reviewEvent) {
             nextKey = reviewKey;
-            title = settings.getString("reviewTitle", "À déclarer");
-            day = settings.getString("reviewDate", "");
+            title = reviewTitle;
+            day = reviewDate;
+        }
+        if (nextKey != null) {
+            if (discreet) title = reviewEvent ? "Sortie à vérifier" : "Sortie prévue";
+            else if (reviewEvent) title = title.isEmpty() ? "Sortie à vérifier" : "À vérifier · " + title;
+            else if (title.isEmpty()) title = "Sortie prévue";
         }
         view.setTextViewText(R.id.budget_widget_title, "Marge prévue");
         String source = bank == null ? "Banque · date inconnue" : "Banque au " + shortDate(bank);
         boolean partial = settings.getBoolean("partial", false);
-        String estimate = !cached || !fresh ? "À actualiser" : partial ? "Prévision partielle" : "Prévision";
-        view.setTextViewText(R.id.budget_widget_stamp, source + (large ? "" : " · " + (partial && fresh ? "Partiel" : estimate)));
+        String estimate = !cached ? "À actualiser" : !fresh ? lastRead(updated) + (partial ? " · Partiel" : "")
+            : partial ? "Prévision partielle" : "Prévision";
+        String compactStatus = !cached ? "À actualiser" : !fresh ? (partial ? "Ancien · Partiel" : "À actualiser")
+            : partial ? "Partiel" : "";
+        view.setTextViewText(R.id.budget_widget_stamp, source + (large || compactStatus.isEmpty() ? "" : " · " + compactStatus));
         view.setTextViewText(R.id.budget_widget_amount, visible && cached ? settings.getString("amount", "À confirmer") : "•••• €");
+        view.setContentDescription(R.id.budget_widget_amount, visible && cached ? null : "Montant masqué");
         view.setTextColor(R.id.budget_widget_amount, visible && cached && settings.getBoolean("shortfall", false) ? 0xFF85324D : 0xFF38234D);
         view.setTextViewText(R.id.budget_widget_detail, title);
         view.setTextViewText(R.id.budget_widget_date, day.isEmpty() ? "" : shortDate(day)
             + (!large || time == null ? "" : " · " + time.replace(":", " h ")));
         view.setViewVisibility(R.id.budget_widget_date, day.isEmpty() ? View.GONE : View.VISIBLE);
-        view.setViewVisibility(R.id.budget_widget_review, large ? View.VISIBLE : View.GONE);
-        boolean pay = settings.getBoolean("reviewPay", false);
-        view.setTextViewText(R.id.budget_widget_review, reviewKey != null ? pay ? "J’ai payé" : "À déclarer" : "Noter");
+        boolean showReview = large && (reviewKey == null || reviewEvent || !reviewTitle.isEmpty() || !reviewDate.isEmpty());
+        String verb = settings.getBoolean("reviewPay", false) ? "Déclarer" : "Vérifier";
+        String target = discreet || reviewTitle.isEmpty()
+            ? reviewDate.isEmpty() ? "cette sortie" : "sortie du " + shortDate(reviewDate)
+            : reviewTitle;
+        if (!discreet && !reviewEvent && reviewTitle.equals(title) && !reviewDate.isEmpty())
+            target += " · " + shortDate(reviewDate);
+        view.setViewVisibility(R.id.budget_widget_review, showReview ? View.VISIBLE : View.GONE);
+        view.setTextViewText(R.id.budget_widget_review, reviewKey == null ? "Noter" : reviewEvent ? verb : verb + " · " + target);
+        view.setContentDescription(R.id.budget_widget_review, reviewKey == null ? "Noter une dépense" : verb + " · " + target);
         view.setTextViewText(R.id.budget_widget_partial, estimate);
         view.setViewVisibility(R.id.budget_widget_partial, large ? View.VISIBLE : View.GONE);
+        view.setContentDescription(R.id.budget_widget_stamp, source + " · " + estimate);
 
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent home = PendingIntent.getActivity(context, id * 4, BudgetActivity.intent(context, false), flags);
@@ -207,7 +253,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         PendingIntent next = nextKey == null ? home
             : PendingIntent.getActivity(context, id * 4 + 2, BudgetActivity.cardIntent(context, nextKey), flags);
         PendingIntent review = reviewKey == null ? PendingIntent.getActivity(context, id * 4 + 3, BudgetActivity.noteExpense(context), flags)
-            : PendingIntent.getActivity(context, id * 4 + 3, pay ? BudgetActivity.paymentIntent(context, reviewKey) : BudgetActivity.cardIntent(context, reviewKey), flags);
+            : PendingIntent.getActivity(context, id * 4 + 3, BudgetActivity.cardIntent(context, reviewKey), flags);
         view.setOnClickPendingIntent(R.id.budget_widget_title, home);
         view.setOnClickPendingIntent(R.id.budget_widget_stamp, home);
         view.setOnClickPendingIntent(R.id.budget_widget_art, home);
@@ -216,5 +262,13 @@ public final class BudgetWidget extends AppWidgetProvider {
         view.setOnClickPendingIntent(R.id.budget_widget_trial, trial);
         view.setOnClickPendingIntent(R.id.budget_widget_review, review);
         return view;
+    }
+
+    private static String lastRead(long updated) {
+        java.time.ZonedDateTime read = java.time.Instant.ofEpochMilli(updated).atZone(java.time.ZoneId.systemDefault());
+        LocalDate today = LocalDate.now();
+        if (read.toLocalDate().equals(today)) return "Dernière lecture à " + read.format(DateTimeFormatter.ofPattern("HH:mm"));
+        if (read.toLocalDate().equals(today.minusDays(1))) return "Dernière lecture hier";
+        return "Dernière lecture le " + shortDate(read.toLocalDate().toString());
     }
 }

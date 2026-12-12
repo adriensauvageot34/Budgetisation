@@ -15,6 +15,7 @@ const name = z.string().trim().min(1).max(120);
 const instrument = z.enum(["CARD", "CASH", "SWILE", "EDENRED", "UNSPECIFIED"]);
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/u);
 const line = z.object({ label: name, amount: money, originalId: uuidSchema.optional(),
+  settlesOriginal: z.literal(true).optional(),
   post: z.string().refine(value => budgetPost(value) !== undefined).optional(), date: day.optional(), time: time.optional() });
 const receipt = z.object({ total: money, photo: z.string().max(152_000).regex(/^[a-zA-Z0-9+/]+={0,2}$/u).optional() });
 const origin = z.enum(["bar", "outing", "tobacco", "bakery", "work", "uber", "pleasure"]);
@@ -28,9 +29,10 @@ const undo = z.object({ id: uuidSchema, kind: z.literal("undo"), target: uuidSch
 const match = z.object({ id: uuidSchema, kind: z.literal("match"), target: z.string().regex(/^[a-f0-9-]{36}(?::(?:[0-9]|1[01]))?$/u),
   observed: z.string().regex(/^(?:purchase|operation):[a-f0-9-]{36}$/u) });
 const link = z.object({ id: uuidSchema, kind: z.literal("link"), target: uuidSchema.nullable() });
-export const paymentCommandSchema = z.discriminatedUnion("kind", [payment, refund, undo, match, link]);
+const skip = z.object({ id: uuidSchema, kind: z.literal("skip-line"), target: uuidSchema });
+export const paymentCommandSchema = z.discriminatedUnion("kind", [payment, refund, undo, match, link, skip]);
 export const paymentRequestSchema = z.object({ card: uuidSchema, version: z.string().max(100).optional(),
-  origin: origin.optional(), action: paymentCommandSchema });
+  origin: origin.optional(), confirmSimilar: uuidSchema.optional(), action: paymentCommandSchema });
 export type PaymentCommand = z.infer<typeof paymentCommandSchema>;
 export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
 export type Payment = z.infer<typeof payment>;
@@ -85,8 +87,20 @@ export function mobilePaymentState(ledger: MobilePaymentLedger) {
   const refunds = active.filter((row): row is Refund => row.kind === "refund" && payments.some(pay => pay.id === row.paymentId));
   const paid = payments.reduce((sum, row) => sum + paymentTotal(row), 0);
   const planned = originalTotal(ledger);
-  const remaining = payments.some(row => row.complete) ? 0 : Math.max(0, planned - paid);
-  return { payments, refunds, paid, planned, remaining, total: paid + remaining, complete: paid > 0 && !remaining,
+  const originalAmounts = new Map(ledger.base.map(item => [item.id, Math.round(Number(plannedLineGross(item)) * 100)]));
+  const settledOriginals = new Set<string>();
+  const skippedLines = active.filter(row => row.kind === "skip-line").filter(row => originalAmounts.has(row.target));
+  const skipped = new Set(skippedLines.map(row => row.target));
+  const skippedCost = [...skipped].reduce((sum, id) => sum + originalAmounts.get(id)!, 0);
+  const credited = payments.flatMap(row => row.lines).reduce((sum, item) => {
+    const plannedLine = item.settlesOriginal && item.originalId ? originalAmounts.get(item.originalId) : undefined;
+    if (plannedLine === undefined || !item.originalId) return sum + item.amount;
+    if (settledOriginals.has(item.originalId) || skipped.has(item.originalId)) return sum;
+    settledOriginals.add(item.originalId);
+    return sum + plannedLine;
+  }, 0);
+  const remaining = payments.some(row => row.complete) ? 0 : Math.max(0, planned - credited - skippedCost);
+  return { payments, refunds, paid, planned, remaining, settledOriginals, skippedLines, total: paid + remaining, complete: paid > 0 && !remaining,
     linkedCard: active.findLast(row => row.kind === "link")?.target ?? null,
     matched: new Map(active.flatMap(row => row.kind === "match" ? [[row.target, row.observed] as const] : [])) };
 }

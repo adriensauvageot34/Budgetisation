@@ -5,10 +5,14 @@ export type ShoppingStage = "todo" | "picked";
 export type ShoppingExtraKey = `extra:${string}`;
 export type ShoppingKey = ProductKey | ShoppingExtraKey;
 export type ShoppingRef = { product: ShoppingKey; rev: string };
-export type ShoppingLine = { rev: string; quantity: number; stage: ShoppingStage; store?: string };
-export type ShoppingPurchase = Omit<ShoppingLine, "stage"> & { product: ProductKey; date: string; receiptAttached?: boolean };
+export type ShoppingLine = { rev: string; quantity: number; stage: ShoppingStage; store?: string; claimedBy?: string };
+export type ShoppingPurchase = Omit<ShoppingLine, "stage" | "claimedBy"> & { product: ProductKey; date: string; receiptAttached?: boolean };
 type ShoppingExtraLine = ShoppingLine & { label: string };
 type ShoppingExtraPurchase = Omit<ShoppingExtraLine, "stage"> & { product: ShoppingExtraKey; date: string };
+const stockRooms = ["Toute la maison", "Cuisine", "Salle de bain", "Entretien", "Placard"] as const;
+type StockRoom = typeof stockRooms[number];
+const isRoom = (value: unknown): value is StockRoom => stockRooms.some(room => room === value);
+type StockVisit = { room: StockRoom; until: string };
 export type ShoppingList = {
   lines: Partial<Record<ProductKey, ShoppingLine>>;
   frequency: Partial<Record<ProductKey, number>>;
@@ -16,6 +20,7 @@ export type ShoppingList = {
   purchased: ShoppingPurchase[];
   extras?: Partial<Record<ShoppingExtraKey, ShoppingExtraLine>>;
   extraPurchases?: ShoppingExtraPurchase[];
+  stockVisits?: Record<string, StockVisit>;
 };
 export const emptyShoppingList = (): ShoppingList => ({ lines: {}, frequency: {}, recent: [], purchased: [] });
 
@@ -24,8 +29,10 @@ export type ShoppingCommand =
   | { type: "add-extra"; id: string; label: string; store?: string }
   | { type: "signal"; product: ProductKey; state: "soon" | "empty" }
   | { type: "observe-stock"; product: InventoryKey; state: "enough" | "soon" | "empty"; expected: string;
-      pack?: StockPack | null; spares?: number }
-  | { type: "open-spare"; product: InventoryKey; expected: string }
+      pack?: StockPack | null; spares?: number | null; operationId?: string }
+  | { type: "open-spare"; product: InventoryKey; expected: string; operationId?: string }
+  | ({ type: "claim"; active: boolean } & ShoppingRef)
+  | { type: "stock-visit"; room: StockRoom | null }
   | { type: "undo-stock"; receipt: string }
   | ({ type: "edit"; quantity?: number; store?: string; stage?: ShoppingStage } & ShoppingRef)
   | { type: "remove"; lines: ShoppingRef[]; undo?: boolean }
@@ -52,7 +59,8 @@ const extraLabel = (value: unknown): value is string => typeof value === "string
   && value.length <= 80 && value.trim().length > 0 && !/[\p{Cc}\p{Cf}]/u.test(value);
 
 const line = (value: unknown): value is ShoppingLine => record(value) && rev(value.rev)
-  && integer(value.quantity, 99) && stage(value.stage) && (value.store === undefined || store(value.store));
+  && integer(value.quantity, 99) && stage(value.stage) && (value.store === undefined || store(value.store))
+  && (value.claimedBy === undefined || rev(value.claimedBy));
 const receipt = (value: unknown): value is ShoppingPurchase => record(value) && rev(value.rev)
   && product(value.product) && integer(value.quantity, 99) && day(value.date) && (value.store === undefined || store(value.store))
   && (value.receiptAttached === undefined || typeof value.receiptAttached === "boolean");
@@ -74,11 +82,15 @@ export function parseShoppingList(value: unknown): ShoppingList {
     || (value.extras !== undefined && !extraLines(value.extras))
     || (value.extraPurchases !== undefined && (!Array.isArray(value.extraPurchases) || value.extraPurchases.length > 100
       || !value.extraPurchases.every(extraReceipt)))
+    || (value.stockVisits !== undefined && (!record(value.stockVisits) || Object.keys(value.stockVisits).length > 32
+      || !Object.entries(value.stockVisits).every(([member, visit]) => rev(member) && record(visit) && isRoom(visit.room)
+        && typeof visit.until === "string" && Number.isFinite(Date.parse(visit.until)))))
     || !Object.entries(value.frequency).every(([key, count]) => product(key) && integer(count, 999)))
     throw new TypeError("SHOPPING_LIST_INVALID");
   return { lines: value.lines, frequency: value.frequency, recent: value.recent ?? [], purchased: value.purchased,
     ...(value.extras === undefined ? {} : { extras: value.extras }),
-    ...(value.extraPurchases === undefined ? {} : { extraPurchases: value.extraPurchases }) };
+    ...(value.extraPurchases === undefined ? {} : { extraPurchases: value.extraPurchases }),
+    ...(value.stockVisits === undefined ? {} : { stockVisits: value.stockVisits as Record<string, StockVisit> }) };
 }
 
 export function parseShoppingCommand(value: unknown): ShoppingCommand | null {
@@ -98,18 +110,24 @@ export function parseShoppingCommand(value: unknown): ShoppingCommand | null {
     case "observe-stock": {
       if (!inventory(value.product) || !stockRevision(value.expected)
         || (value.state !== "enough" && value.state !== "soon" && value.state !== "empty")
-        || (value.spares !== undefined && value.spares !== 0 && !integer(value.spares, 99))) return null;
+        || (value.spares != null && value.spares !== 0 && !integer(value.spares, 99))
+        || (value.operationId !== undefined && !rev(value.operationId))) return null;
       let pack: StockPack | null | undefined;
       try { pack = value.pack == null ? value.pack : parseStockPack(value.pack); }
       catch { return null; }
-      if (value.state === "empty" && ((pack?.remaining ?? 0) > 0 || (Number(value.spares) || 0) > 0)) return null;
+      if (value.state === "empty" && (pack?.remaining ?? 0) > 0) return null;
       if (value.state !== "empty" && pack?.remaining === 0) return null;
       return { type: "observe-stock", product: value.product, state: value.state, expected: value.expected,
-        pack, spares: value.spares };
+        pack, spares: value.spares, operationId: value.operationId };
     }
     case "open-spare":
-      return inventory(value.product) && stockRevision(value.expected)
-        ? { type: "open-spare", product: value.product, expected: value.expected } : null;
+      return inventory(value.product) && stockRevision(value.expected) && (value.operationId === undefined || rev(value.operationId))
+        ? { type: "open-spare", product: value.product, expected: value.expected, operationId: value.operationId } : null;
+    case "claim":
+      return reference(value) && typeof value.active === "boolean"
+        ? { type: "claim", product: value.product, rev: value.rev, active: value.active } : null;
+    case "stock-visit":
+      return value.room === null || isRoom(value.room) ? { type: "stock-visit", room: value.room } : null;
     case "undo-stock":
       return typeof value.receipt === "string" && value.receipt.length <= 2048 && /^[\w-]+\.[\w-]+$/u.test(value.receipt)
         ? { type: "undo-stock", receipt: value.receipt } : null;

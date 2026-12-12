@@ -26,6 +26,7 @@ public final class OutingReminder extends BroadcastReceiver {
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
 
     static SharedPreferences settings(Context context) { return context.getSharedPreferences("outing_reminders", Context.MODE_PRIVATE); }
+    static SharedPreferences quietSettings(Context context) { return context.getSharedPreferences("mobile_notifications", Context.MODE_PRIVATE); }
 
     static boolean allowed(Context context) {
         return (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -71,7 +72,34 @@ public final class OutingReminder extends BroadcastReceiver {
 
     private static void queue(Context context, String key, long instant, boolean retry) {
         PendingIntent pending = PendingIntent.getBroadcast(context, 0, signal(context, key).putExtra("retry", retry), FLAGS);
-        context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, instant, pending);
+        context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, outsideQuietHours(context, instant), pending);
+    }
+
+    static long outsideQuietHours(Context context, long instant) {
+        var date = Instant.ofEpochMilli(instant).atZone(java.time.ZoneId.systemDefault());
+        var preferences = quietSettings(context);
+        int start = preferences.getInt("quietStart", 22), end = preferences.getInt("quietEnd", 8);
+        int hour = date.getHour();
+        if (start == end) return instant;
+        if (start < end && (hour < start || hour >= end)) return instant;
+        if (start > end && hour >= end && hour < start) return instant;
+        var day = start > end && hour >= start ? date.toLocalDate().plusDays(1) : date.toLocalDate();
+        return day.atTime(end, 0).atZone(date.getZone()).toInstant().toEpochMilli();
+    }
+
+    static void travelMilestone(Context context, JSONObject row) {
+        if (!quietSettings(context).getBoolean("travel", false) || !allowed(context)) return;
+        long now = System.currentTimeMillis();
+        if (outsideQuietHours(context, now) != now) return;
+        String channel = "travel-milestones";
+        NotificationManager notifications = context.getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(channel, "Caps Voyage", NotificationManager.IMPORTANCE_DEFAULT));
+        PendingIntent open = PendingIntent.getActivity(context, 0, BudgetActivity.travelIntent(context, row.optString("id")), FLAGS);
+        // A neutral title also protects the notification if discreet mode is enabled later.
+        notifications.notify("travel-milestone", 0, new Notification.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_menu_today).setContentTitle("Budgetisation · Voyage")
+            .setContentText("Un cap a été franchi.").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open)
+            .setAutoCancel(true).setOnlyAlertOnce(true).build());
     }
 
     static void clear(Context context, boolean disable) {
@@ -134,7 +162,18 @@ public final class OutingReminder extends BroadcastReceiver {
         }, "after-outing-reminder").start();
     }
 
-    private static void show(Context context, String key, String card, String month, String title) {
+    static synchronized void redactVisible(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        for (var notification : manager.getActiveNotifications()) {
+            if (!CHANNEL.equals(notification.getNotification().getChannelId())) continue;
+            String key = notification.getTag();
+            if (key == null) continue;
+            String[] parts = key.split(":", 3);
+            if (parts.length == 3) show(context, key, parts[0], parts[1], "Sortie terminée");
+        }
+    }
+
+    private static synchronized void show(Context context, String key, String card, String month, String title) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Après une sortie", NotificationManager.IMPORTANCE_DEFAULT));
         Intent payment = BudgetActivity.paymentIntent(context, "card:" + card).putExtra("paymentMonth", month);
@@ -143,7 +182,8 @@ public final class OutingReminder extends BroadcastReceiver {
         Notification publicView = new Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_today)
             .setContentTitle("Budgetisation · Après une sortie").build();
         manager.notify(key, 0, new Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_today)
-            .setContentTitle(title).setContentText("Tu peux noter ce que tu as payé.").setAutoCancel(true)
+            .setContentTitle(DiscreetMode.enabled(context) ? "Sortie terminée" : title)
+            .setContentText("Tu peux noter ce que tu as payé.").setAutoCancel(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicView).setContentIntent(pay)
             .addAction(new Notification.Action.Builder(null, "J’ai payé", pay).build())
             .addAction(new Notification.Action.Builder(null, "Plus tard", later).build()).build());

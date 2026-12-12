@@ -36,6 +36,11 @@ final class OutingMotion {
 
     static boolean enabled() { return ValueAnimator.areAnimatorsEnabled(); }
 
+    private static boolean animateOn(View view) {
+        android.os.PowerManager power = view.getContext().getSystemService(android.os.PowerManager.class);
+        return enabled() && (power == null || !power.isPowerSaveMode());
+    }
+
     static void press(View tile) {
         tile.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touch(view, true);
@@ -337,7 +342,7 @@ final class OutingMotion {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (!enabled() || !hasWindowFocus() || !getGlobalVisibleRect(visible)) return;
+            if (!animateOn(this) || !hasWindowFocus() || !getGlobalVisibleRect(visible)) return;
             float w = getWidth(), h = getHeight();
             float t = (SystemClock.uptimeMillis() - start) % 12000L / 12000f;
             float breath = (float) (.5 - .5 * Math.cos(t * Math.PI * 2));
@@ -423,7 +428,7 @@ final class OutingMotion {
             paint.setColor(locked ? 0xFFE9E6EC : 0xFFF0EAF6);
             canvas.drawRoundRect(vessel, radius, radius, paint);
             long elapsed = SystemClock.uptimeMillis() - start;
-            boolean motion = !locked && enabled();
+            boolean motion = !locked && animateOn(this) && isShown();
             float phase = motion && moves ? Math.min(1f, elapsed / 550f) : 1f;
             float value = before + (target - before) * (1f - (1f - phase) * (1f - phase));
             int liquid = value < 0 ? 0xFFA44961 : ink;

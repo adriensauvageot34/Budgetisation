@@ -10,15 +10,24 @@ import { mobileBudgetAgenda } from "@/server/phase2/mobile-budget-home";
 import { planningDate } from "@/server/phase2/planning-date";
 import { addCalendarDays } from "@/server/phase2/forecast-opportunities";
 import { calculateMobileOuting, mobileOutingCard, mobileOutingCommand, parseMobileOuting } from "@/server/phase2/mobile-outing";
-import { grossPlannedExpenseCost } from "@/server/phase2/planned-expenses";
+import { attachPlannedPlaceLink, grossPlannedExpenseCost } from "@/server/phase2/planned-expenses";
 import { persistMobileOuting } from "@/server/phase2/mobile-outing-persistence";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import { projectMobileJourney } from "@/server/phase2/mobile-journey";
-import { readSavingsStatements } from "@/server/phase2/bank-statements";
+import { readBankStatementDates, readSavingsStatements } from "@/server/phase2/bank-statements";
+import { mobileReplaceableCards, previewMobileReplacement, saveMobileReplacement } from "@/server/phase2/mobile-replacement";
+import { maximumAllocation, readAllocationAmount } from "@/domain/phase2/month-allocation";
+import { placeLink } from "@/domain/phase2/outing-agenda";
+import { revalidatePath } from "next/cache";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "private, no-store" },
 });
+
+function fundingRoom(data: Awaited<ReturnType<typeof allocationContext>>, reading: ReturnType<typeof mobileBudgetSummary>) {
+  const forecast = data.range ? Math.round(Number(data.range.usual) * 100) - reading.minimum : reading.free;
+  return reading.free === null || forecast === null ? null : Math.min(reading.free, forecast);
+}
 
 async function budget(request: Request, simulate: boolean) {
   try {
@@ -32,14 +41,33 @@ async function budget(request: Request, simulate: boolean) {
     if (!forecastWindowMonths.includes(month) || month < current) return json({ message: "Prévisions indisponibles pour ce mois." }, 404);
     if (!simulate) {
       const next = addCalendarDays(today, 7).slice(0, 7);
-      const [data, statements] = await Promise.all([allocationContext(auth, month, false, true),
-        readSavingsStatements(auth.context.household.householdId).catch(() => [])]);
+      const [data, statements, bankReading] = await Promise.all([allocationContext(auth, month, false, true),
+        readSavingsStatements(auth.context.household.householdId).catch(() => []),
+        readBankStatementDates(auth.context.household.householdId, today, month)
+          .catch(() => ({ accounts: [], commonThrough: undefined }))]);
       const reading = mobileBudgetSummary(data, month);
-      const forecastFree = data.range ? Math.round(Number(data.range.usual) * 100) - reading.minimum : reading.free;
-      const free = reading.free === null || forecastFree === null ? null : Math.min(reading.free, forecastFree);
+      const freshness = reading.home?.freshness;
+      if (freshness && bankReading.commonThrough !== undefined && freshness.bankThrough !== bankReading.commonThrough) {
+        const common = bankReading.commonThrough;
+        const earlierReading = freshness.bankThrough;
+        freshness.bankThrough = common === null || earlierReading === null ? null : common < earlierReading ? common : earlierReading;
+        const bankThrough = freshness.bankThrough;
+        if (bankThrough === null) delete freshness.newCards;
+        else freshness.newCards = (data.cardScope?.expenses ?? []).filter(card => !card.context.cancelledAt
+          && planningDate(auth.context.household!.timezone, new Date(card.createdAt)) > bankThrough).length;
+      }
+      const free = fundingRoom(data, reading);
       const journey = projectMobileJourney({ goals: data.savingsGoals, month, today, free, partial: reading.partial,
         bankThrough: reading.home?.freshness.bankThrough ?? null, statements, reservedProjects: data.saved ? data.draft.projects : [] });
-      const summary = { ...reading, journey,
+      const yesterday = addCalendarDays(today, -1);
+      const hour = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: auth.context.household.timezone, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+      const nightHome = hour < 4 && month === current ? yesterday.startsWith(month)
+        ? reading.home : await allocationContext(auth, yesterday.slice(0, 7), false, true, true).then(value => value.mobileHome, () => undefined)
+        : undefined;
+      const nightOutings = (nightHome?.toDeclare ?? []).filter(card => card.payable && ["meal", "outing"].includes(card.kind)
+        && (card.endDate ?? card.date) === yesterday).slice(0, 3);
+      const summary = { ...reading, journey, replaceable: mobileReplaceableCards(data),
+        nightOutings, bankAccounts: bankReading.accounts, householdName: auth.context.household.name,
         paymentScope: auth.context.household.householdId + ":" + auth.session.user.id,
         paymentPeople: auth.context.persons.filter(person => person.status === "active")
           .map(({ personId, displayName }) => ({ id: personId, label: displayName })) };
@@ -57,6 +85,60 @@ async function budget(request: Request, simulate: boolean) {
     const body = await request.text();
     if (body.length > 8192) return json({ message: "Simulation trop longue." }, 413);
     const raw = JSON.parse(body);
+    if (raw && Object.hasOwn(raw, "attachPlace")) {
+      const input = raw.attachPlace;
+      const link = placeLink.safeParse(input?.url);
+      if (!link.success || typeof input.id !== "string" || typeof input.version !== "string")
+        return json({ message: "Vérifie le lien et la carte." }, 422);
+      const data = await allocationContext(auth, month, false, true);
+      const scope = data.cardScope;
+      const card = scope?.expenses.find(row => row.id === input.id);
+      if (!scope || !card) return json({ message: "Cette carte est indisponible." }, 409);
+      scope.assertIndependent(card.id);
+      try {
+        await attachPlannedPlaceLink(data.supabase, card, data.userId, link.data, input.version, scope.assertCurrent);
+      } catch (error) {
+        if (error instanceof TypeError && /STALE|INVALID/u.test(error.message))
+          return json({ message: "La carte a changé. Vérifie le lieu avant de rattacher le lien." }, 409);
+        throw error;
+      }
+      revalidatePath("/mois-a-venir");
+      return json({ ok: true });
+    }
+    if (raw && Object.hasOwn(raw, "journeyScenario")) {
+      const scenario = raw.journeyScenario;
+      const additional = typeof scenario?.additional === "string" ? readAllocationAmount(scenario.additional) : null;
+      const priority = scenario?.priority;
+      if (additional === null || additional > maximumAllocation
+        || priority !== undefined && (typeof priority !== "string" || !/^[\w:-]{1,120}$/u.test(priority)))
+        return json({ message: "Vérifie le prix et le projet choisi." }, 422);
+      const data = await allocationContext(auth, month, false, true);
+      const reading = mobileBudgetSummary(data, month);
+      return json(projectMobileJourney({ goals: data.savingsGoals, month, today, free: fundingRoom(data, reading),
+        partial: reading.partial, bankThrough: reading.home?.freshness.bankThrough ?? null,
+        reservedProjects: data.saved ? data.draft.projects : [], scenario: { additional, priority } }));
+    }
+    if (raw && Object.hasOwn(raw, "replacement")) {
+      const data = await allocationContext(auth, month, false, true);
+      if (raw.saveReplacement === true) {
+        try {
+          const result = await saveMobileReplacement(data, month, raw.replacement, raw.proof);
+          if (!result) return json({ message: "Vérifie la carte et les données du mois." }, 409);
+          if (!result.ok) return json({ ...result.preview, message: "L’impact a changé. Vérifie la nouvelle simulation." }, 409);
+          revalidatePath("/mois-a-venir");
+          revalidatePath("/objectifs");
+          return json(result);
+        } catch (error) {
+          if (error instanceof TypeError && /STALE|INVALID|LINKED/u.test(error.message))
+            return json({ message: "La carte a changé. Actualise la simulation." }, 409);
+          throw error;
+        }
+      }
+      const preview = await previewMobileReplacement(data, month, raw.replacement);
+      if (!preview) return json({ message: "Vérifie le prix et la carte à remplacer." }, 422);
+      if ("unavailable" in preview) return json({ message: "Ouvre la carte pour vérifier ses lignes et ses paiements." }, 409);
+      return json(preview);
+    }
     if (raw && Object.hasOwn(raw, "cardAction")) {
       if ((raw.cardAction !== "cancel" && raw.cardAction !== "move") || typeof raw.id !== "string"
         || !raw.id || raw.id.length > 100 || typeof raw.version !== "string" || !raw.version || raw.version.length > 100

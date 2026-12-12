@@ -39,6 +39,7 @@ final class TravelExperience {
     static final int PHOTO = 8094;
     private static final int INK = 0xFF2C2138, PURPLE = 0xFF5D3B83, MUTED = 0xFF665770, PAPER = 0xFFFFFCF8;
     private static final int BORDER = 0xFFE9D9F0, SAND = 0xFFF9EADB, LAVENDER = 0xFFF0E6F8, GREEN = 0xFF255F4F;
+    private static final int ROSE = 0xFF85324D;
     private static final String MASK = "•••• €";
     private final BudgetActivity ui;
     private JSONObject model;
@@ -67,6 +68,9 @@ final class TravelExperience {
     }
     static SharedPreferences prefs(Context context, JSONObject summary) {
         String scope = summary == null ? "" : summary.optString("paymentScope");
+        return scopedPrefs(context, scope);
+    }
+    static SharedPreferences scopedPrefs(Context context, String scope) {
         String key = scope.matches("[0-9a-f:-]{73}") ? scope.replace(':', '_') : "unavailable";
         return context.getSharedPreferences("travel_" + key, Context.MODE_PRIVATE);
     }
@@ -119,6 +123,8 @@ final class TravelExperience {
         Imported current = imported(journey(model));
         if (prior != null && prior.date != null && current.date != null && current.date.compareTo(prior.date) > 0) previousImport = prior;
         SharedPreferences store = prefs(ui, model);
+        String bankThrough = journey(model).optString("bankThrough");
+        String previousThrough = store.getString("seen_bank_through", "");
         var editor = store.edit();
         JSONArray rows = rows(journey(model), "milestones");
         for (int i = 0; i < rows.length(); i++) {
@@ -127,12 +133,14 @@ final class TravelExperience {
             if (!previous.isEmpty() && !previous.equals(next) && achieved(row)
                 && !(previous.equals("purchased") || previous.equals("funded") && next.equals("funded"))) {
                 crossed = row;
+                if (!previousThrough.isEmpty() && bankThrough.compareTo(previousThrough) > 0) OutingReminder.travelMilestone(ui, row);
                 int funded = store.getInt(name + "_percent", -1);
                 crossedLevel = funded >= 0 ? funded / 100f : null;
             }
             editor.putString(name, next);
             editor.putInt(name + "_percent", row.optInt("percent", -1));
         }
+        if (!bankThrough.isEmpty() && bankThrough.compareTo(previousThrough) > 0) editor.putString("seen_bank_through", bankThrough);
         editor.apply();
     }
     void clear() {
@@ -150,7 +158,7 @@ final class TravelExperience {
 
     static void setHidden(Context context, JSONObject summary, boolean hidden) {
         prefs(context, summary).edit().putBoolean("hidden", hidden).apply();
-        TravelWidget.save(context, summary);
+        TravelWidget.settingsChanged(context, summary);
     }
     private String money(JSONObject row, String field) { return row == null || row.isNull(field) ? "À confirmer" : hidden() ? MASK : euros(row, field); }
     private String money(long value) { return hidden() ? MASK : euros(value); }
@@ -216,15 +224,7 @@ final class TravelExperience {
             animateImport(balanceLabel, balance, earlier);
         }
         ui.add(surface, title, 0);
-        if (full && (showImported || !data.isNull("assignedSavings"))) {
-            TextView balanceLabel = ui.money(showImported ? money(balance.total) : money(data, "assignedSavings"), 33, 18, INK, true);
-            ui.add(surface, balanceLabel, 4);
-            animateImport(balanceLabel, balance, earlier);
-            if (privacyChanged) OutingMotion.enter(balanceLabel, 0, 3);
-            ui.add(surface, ui.text(showImported ? "Sur les livrets Voyage · au " + BudgetWidget.shortDate(balance.date)
-                : "Affecté aux cagnottes Voyage · date du livret à confirmer", 13, MUTED, false), 0);
-        } else if (full) ui.add(surface, ui.text("À renseigner dans les cagnottes", 14, MUTED, false), 5);
-        else if (showImported) ui.add(surface, ui.text("Épargne Voyage au " + BudgetWidget.shortDate(balance.date), 11, MUTED, false), 1);
+        if (!full && showImported) ui.add(surface, ui.text("Épargne Voyage au " + BudgetWidget.shortDate(balance.date), 11, MUTED, false), 1);
         JSONArray list = rows(data, "milestones");
         JSONArray projects = rows(data, "projects");
         JSONObject pinned = find(projects, prefs(ui, model).getString("project", ""));
@@ -284,9 +284,17 @@ final class TravelExperience {
             }
             return;
         }
+        if (showImported || !data.isNull("assignedSavings")) {
+            TextView balanceLabel = ui.money(showImported ? money(balance.total) : money(data, "assignedSavings"), 22, 14, INK, true);
+            ui.add(surface, balanceLabel, 9);
+            animateImport(balanceLabel, balance, earlier);
+            if (privacyChanged) OutingMotion.enter(balanceLabel, 0, 3);
+            ui.add(surface, ui.text(showImported ? "Sur les livrets Voyage · au " + BudgetWidget.shortDate(balance.date)
+                : "Affecté aux cagnottes Voyage · date du livret à confirmer", 13, MUTED, false), 0);
+        }
         ui.line(surface, "Réservé pour le voyage ce mois-ci", money(data, "reserved"), INK);
         ui.line(surface, "Reste à financer · Voyage", data.optBoolean("hasUnpriced") ? "Total à chiffrer" : money(data, "remaining"), INK);
-        if (data.optBoolean("hasUnpriced")) ui.add(surface, ui.text("Certains objectifs restent à chiffrer.", 13, MUTED, false), 5);
+        if (data.optBoolean("hasUnpriced")) ui.add(surface, ui.text(data.optInt("unpriced", 1) + " objectif(s) à chiffrer.", 13, MUTED, false), 5);
         if (!data.isNull("bankThrough")) ui.add(surface, ui.text("Banque au " + BudgetWidget.shortDate(data.optString("bankThrough")), 12, MUTED, false), 6);
         if (balance.week != null && balance.week != 0) {
             ui.add(surface, ui.text("7 derniers jours du relevé · " + money(Math.abs(balance.week))
@@ -322,12 +330,100 @@ final class TravelExperience {
         ui.add(couple, button(projects.length() > 0 ? "Épingler un projet" : "Voir les projets dans les cagnottes",
             () -> { if (projects.length() > 0) chooseGoal("project", projects); else ui.openSavings(null, false); }), 7);
         ui.add(parent, couple, 10);
+        if (data.has("scenario")) ui.add(parent, button("Tester l’effet d’un achat sur les projets", () -> simulateProjects(data)), 8);
+        JSONArray postcards = new JSONArray();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if ("purchased".equals(item.optString("state")) && !item.isNull("finishedOn")) postcards.put(item);
+        }
+        if (postcards.length() > 0) ui.add(parent, button("Carnet des caps franchis", () -> showPostcards(postcards)), 6);
         if (projectChanged) {
             OutingMotion.enter(couple, 0, 18);
             OutingMotion.pulse(couple, PURPLE);
             projectChanged = false;
         }
         ui.add(parent, button("Épingler le widget Voyage", () -> TravelWidget.pin(ui)), 8);
+    }
+
+    private void simulateProjects(JSONObject journey) {
+        JSONArray choices = new JSONArray();
+        for (String section : new String[]{"milestones", "projects"}) {
+            JSONArray items = rows(journey, section);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null && item.optLong("needed") > 0) choices.put(item);
+            }
+        }
+        LinearLayout form = ui.column();
+        form.setPadding(ui.dp(20), 0, ui.dp(20), 0);
+        android.widget.EditText price = new android.widget.EditText(ui);
+        price.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        price.setHint("Montant du nouvel achat");
+        price.setSingleLine(true);
+        form.addView(price);
+        android.widget.Spinner priority = new android.widget.Spinner(ui);
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        labels.add("Scénarios alternatifs");
+        for (int i = 0; i < choices.length(); i++) labels.add("Priorité · " + choices.optJSONObject(i).optString("label"));
+        priority.setAdapter(new android.widget.ArrayAdapter<>(ui, android.R.layout.simple_spinner_dropdown_item, labels));
+        priority.setContentDescription("Priorité de financement");
+        ui.add(form, priority, 8);
+        TextView status = ui.text("", 14, ROSE, true);
+        ui.add(form, status, 5);
+        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Financement des projets").setView(form)
+            .setNegativeButton("Retour", null).setPositiveButton("Calculer", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String amount = price.getText().toString().trim();
+            if (amount.isEmpty()) amount = "0";
+            if (!amount.matches("[0-9]{1,9}([,.][0-9]{1,2})?")) { price.setError("Vérifie le montant."); return; }
+            JSONObject picked = choices.optJSONObject(priority.getSelectedItemPosition() - 1);
+            JSONObject command = ShoppingApi.object("journeyScenario", ShoppingApi.object("additional", amount,
+                "priority", picked == null ? null : picked.optString("id")));
+            status.setText("Calcul…");
+            ui.previewJourney(command, answer -> {
+                if (!dialog.isShowing()) return;
+                dialog.dismiss();
+                showScenario(answer);
+            }, status::setText);
+        }));
+        dialog.show();
+    }
+
+    private void showScenario(JSONObject answer) {
+        JSONObject scenario = answer.optJSONObject("scenario");
+        if (scenario == null) return;
+        LinearLayout content = ui.column();
+        content.setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(10));
+        ui.add(content, ui.text("priority".equals(scenario.optString("mode"))
+            ? "Marge répartie dans l’ordre choisi" : "Scénarios alternatifs · même marge pour chaque essai", 14, MUTED, true), 4);
+        if (scenario.isNull("available")) ui.add(content, ui.text("Base incomplète · financement possible à confirmer.", 14, ROSE, true), 6);
+        else ui.line(content, "Marge après le nouvel achat", money(scenario, "available"), INK);
+        for (String section : new String[]{"milestones", "projects"}) {
+            JSONArray items = rows(answer, section);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject project = items.optJSONObject(i);
+                if (project == null || achieved(project)) continue;
+                ui.add(content, ui.text(project.optString("label"), 16, PURPLE, true), 10);
+                ui.line(content, "Acquis", money(project, "acquired"), INK);
+                ui.line(content, "Réservé", money(project, "reserved"), INK);
+                ui.line(content, "Possible si le mois tient", money(project, "conditional"), INK);
+                ui.line(content, "Resterait à trouver", money(project, "afterScenario"), INK);
+                if (project.optLong("scenarioLoss") > 0) ui.line(content, "Effet de l’achat sur ce cap", "−" + money(project, "scenarioLoss"), ROSE);
+            }
+        }
+        if (!scenario.isNull("freeAfterProjects")) ui.line(content, "Encore libre pour un autre projet", money(scenario, "freeAfterProjects"), INK);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
+        scroll.addView(content);
+        new AlertDialog.Builder(ui).setTitle("Financement simulé").setView(scroll).setPositiveButton("Fermer", null).show();
+    }
+
+    private void showPostcards(JSONArray items) {
+        LinearLayout content = ui.column();
+        content.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(12));
+        for (int i = 0; i < items.length(); i++) milestone(content, items.optJSONObject(i), false, false);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
+        scroll.addView(content);
+        new AlertDialog.Builder(ui).setTitle("Carnet des caps franchis").setView(scroll).setPositiveButton("Fermer", null).show();
     }
 
     private void openFrom(View source) {
@@ -500,15 +596,11 @@ final class TravelExperience {
         }
         if (amounts) {
             if (!hidden() && !item.isNull("percent")) {
-                int percent = item.optInt("percent");
-                TextView progress = ui.text(percent + " % acquis", 14, GREEN, true);
+                long target = item.optLong("target"), acquired = Math.max(0, item.optLong("acquired"));
+                TextView progress = ui.text(money(acquired) + " acquis sur " + money(target), 14, GREEN, true);
                 ui.add(view, progress, 3);
-                android.widget.ProgressBar track = new android.widget.ProgressBar(ui, null, android.R.attr.progressBarStyleHorizontal);
-                track.setMax(100);
-                track.setProgress(percent);
-                track.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));
-                track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                ui.add(view, track, 2);
+                if (target > 0) ui.add(view, new FundingTrack(ui, target, acquired,
+                    item.optLong("reserved"), item.optLong("conditional")), 3);
             }
             if (header) ui.line(view, "Reste à financer pour ce cap", item.isNull("remaining") ? "À chiffrer" : money(item, "remaining"), PURPLE);
             ui.line(view, "Financement acquis", money(item, "acquired"), INK);
@@ -520,6 +612,43 @@ final class TravelExperience {
                 "Complément si les enveloppes tiennent · à confirmer", 12, MUTED, false), 5);
             if (!item.isNull("coverageMonth")) ui.add(view, ui.text("Couvert si les versements prévus sont effectués · "
                 + YearMonth.parse(item.optString("coverageMonth")).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRANCE)), 13, MUTED, false), 4);
+        }
+    }
+
+    private static final class FundingTrack extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final float acquired, reserved, possible;
+
+        FundingTrack(Context context, long target, long secured, long scheduled, long conditional) {
+            super(context);
+            acquired = Math.min(1f, (float) Math.max(0, secured) / target);
+            reserved = Math.min(1f, acquired + (float) Math.max(0, scheduled) / target);
+            possible = Math.min(1f, reserved + (float) Math.max(0, conditional) / target);
+            setMinimumHeight(Math.round(12 * getResources().getDisplayMetrics().density));
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            float width = getWidth(), height = getHeight(), radius = height / 2;
+            android.graphics.Path shape = new android.graphics.Path();
+            shape.addRoundRect(0, 0, width, height, radius, radius, android.graphics.Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(shape);
+            canvas.drawColor(0xFFE9E0F2);
+            paint.setColor(GREEN);
+            canvas.drawRect(0, 0, acquired * width, height, paint);
+            paint.setColor(0xFFA183C4);
+            canvas.drawRect(reserved * width, 0, possible * width, height, paint);
+            canvas.save();
+            if (canvas.clipRect(acquired * width, 0, reserved * width, height)) {
+                canvas.drawColor(0xFFCEDFD2);
+                paint.setColor(GREEN);
+                paint.setStrokeWidth(Math.max(1, height / 7f));
+                for (float x = acquired * width - height; x < reserved * width; x += Math.max(2, height / 2))
+                    canvas.drawLine(x, height, x + height, 0, paint);
+            }
+            canvas.restore();
+            canvas.restore();
         }
     }
 

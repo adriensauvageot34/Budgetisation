@@ -76,6 +76,9 @@ function Workspace({ initial, query, initialMessage, intent }: { initial: Model;
   const dayStrip = useRef<HTMLDivElement | null>(null);
   const [dayThumb, setDayThumb] = useState<{ left: number; width: number }>();
   const [consulted, setConsulted] = useState<string[]>([]);
+  const [unavailableCalendars, setUnavailableCalendars] = useState<string[]>([]);
+  const [alternatePlace, setAlternatePlace] = useState("");
+  const [allSlots, setAllSlots] = useState(false);
   const initialCancellation = useRef(intent === "annuler");
   useEffect(() => {
     if (!initialCancellation.current || !initial.card?.agenda || !initial.card.editable) return;
@@ -143,12 +146,26 @@ function Workspace({ initial, query, initialMessage, intent }: { initial: Model;
   };
   const search = () => {
     clearSearch(); setManual(false);
+    setAllSlots(false);
     void run(async () => {
-      const result = await agendaRequest<{ slots: Slot[]; calendars?: { key: string; label: string }[] }>("", { action: "slots", card: card!.id, from, to,
+      const result = await agendaRequest<{ slots: Slot[]; calendars?: { key: string; label: string }[]; unavailableCalendars?: string[] }>("", { action: "slots", card: card!.id, from, to,
         intent: preferences.intent, duration: preferences.duration, weekendDay: preferences.weekendDay, calendars: selectedBusy, destination });
       setSlots(result.slots);
       setConsulted((result.calendars ?? model.calendars.filter(row => selectedBusy.includes(row.key))).map(row => row.label));
+      setUnavailableCalendars(result.unavailableCalendars ?? []);
     });
+  };
+  const shareSlots = async (options: Slot[]) => {
+    const proposals = options.slice(0, 2).map(slot => dateLabel(slot.date) + " · " + hourLabel(slot.time));
+    const places = [...new Set([place.trim(), alternatePlace.trim()].filter(Boolean))];
+    const text = ["Quel créneau te convient ?", ...proposals, ...places.map(name => "Lieu proposé · " + name)].join("\n");
+    try {
+      if (navigator.share) await navigator.share({ title: "Propositions de rendez-vous", text });
+      else if (navigator.clipboard) { await navigator.clipboard.writeText(text); setMessage("Propositions copiées."); }
+      else setMessage(text);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setMessage(text);
+    }
   };
   const consentHref = "/api/agenda/connect" + query;
   const meetingTime = card?.agenda && new Intl.DateTimeFormat("fr-FR", { hour: "numeric", minute: "2-digit", timeZone: model.timeZone })
@@ -222,8 +239,10 @@ function Workspace({ initial, query, initialMessage, intent }: { initial: Model;
             })}>Garder ces préférences</button>
           </div>
         </div> : null}
-        {slots && !manual && <section className={styles.panel} aria-live="polite"><h2>Créneaux libres en commun</h2>
+        {slots && !manual && <section className={styles.panel} aria-live="polite"><h2>Créneaux selon les calendriers consultés</h2>
           {!!consulted.length && <div><p>Calendriers consultés</p><ul className={styles.consulted}>{consulted.map((name, i) => <li key={i}>{name}</li>)}</ul></div>}
+          {unavailableCalendars.length > 0 ? <p>Disponibilités à vérifier · {unavailableCalendars.join(", ")}</p>
+            : consulted.length < 2 && <p>Les disponibilités de l’autre personne restent à vérifier.</p>}
           {days.length > 1 && <div ref={dayStrip} className={styles.days} role="group" aria-label="Filtrer les créneaux par jour">
             {dayThumb && <span className={styles.dayThumb} aria-hidden="true" style={{ left: dayThumb.left, width: dayThumb.width }} />}
             <button type="button" aria-pressed={day === null} onClick={() => setDay(null)}>Tous les jours</button>
@@ -235,11 +254,16 @@ function Workspace({ initial, query, initialMessage, intent }: { initial: Model;
                   behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
               }}>{dateLabel(date)}</button>)}
           </div>}
-          {visibleSlots.length ? <div className={`${styles.slots} ${styles.slotArrival}`} key={day ?? "all"}>{visibleSlots.map(slot => <button type="button" key={slot.date + slot.time}
+          {visibleSlots.length ? <div className={`${styles.slots} ${styles.slotArrival}`} key={day ?? "all"}>{(allSlots ? visibleSlots : visibleSlots.slice(0, 2)).map(slot => <button type="button" key={slot.date + slot.time}
             aria-pressed={choice?.date === slot.date && choice.time === slot.time} onClick={() => choose(slot)}>
             <Clock3 size={17} /><span>{dateLabel(slot.date)}</span><strong>{hourLabel(slot.time)}</strong></button>)}</div>
             : <p>Aucun créneau sur cette plage. Essaie une durée plus courte ou d’autres dates.</p>}
           {!reading && <div className={styles.actions}>
+            {!!visibleSlots.length && <label>Autre lieu à proposer<input value={alternatePlace} onChange={event => setAlternatePlace(event.target.value)} maxLength={120} /></label>}
+            {visibleSlots.length > 2 && <button type="button" className="button-ghost" onClick={() => setAllSlots(value => !value)}>
+              {allSlots ? "Voir deux propositions" : "Voir les autres créneaux"}</button>}
+            {!!visibleSlots.length && <button type="button" className="button-ghost" onClick={() => void shareSlots(visibleSlots)}>
+              Partager les propositions</button>}
             <button type="button" className="button-ghost" onClick={clearSearch}>Ajuster la recherche</button>
             <button type="button" className="button-ghost" onClick={() => { reset(); setManual(true); }}>Choisir une date manuellement</button>
           </div>}

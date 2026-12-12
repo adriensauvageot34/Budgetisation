@@ -16,7 +16,8 @@ import { agendaPaymentMonths } from "./agenda-budget-slices";
 type Scope = Awaited<ReturnType<typeof allocationContext>>;
 type Person = { personId: string; displayName: string; status: string | null };
 export class MobilePaymentIssue extends Error {
-  constructor(message: string, readonly status = 422) { super(message); }
+  constructor(message: string, readonly status = 422,
+    readonly similar?: { card: string; payment: string; title: string; date: string; amount: number }) { super(message); }
 }
 const cents = (amount: string) => Math.round(Number(amount) * 100);
 const unavailable = () => new MobilePaymentIssue("Cette carte a changé. Recharge-la avant de confirmer à nouveau.", 409);
@@ -60,6 +61,11 @@ export function projectMobilePayment(data: Scope, card: PlannedExpense, people: 
     candidateCount, reviews, settledDelta: reviews.reduce((sum, row) => sum + (row.observed?.difference ?? 0), 0),
     expenseLines: card.costItems.map(item => ({ id: item.id, label: item.label, amount: cents(plannedLineGross(item)),
       post: card.context.budgetFunding?.lines.find(part => part.id === item.id)?.post })),
+    unpaidLines: !state.complete && state.paid > 0 ? ledger.base.filter(line => !state.settledOriginals.has(line.id)
+      && !state.skippedLines.some(skipped => skipped.target === line.id))
+      .map(line => ({ id: line.id, label: line.label, amount: cents(plannedLineGross(line)),
+        post: ledger.funding?.lines.find(part => part.id === line.id)?.post })) : [],
+    skippedLines: state.skippedLines.map(row => ({ id: row.id, label: ledger.base.find(line => line.id === row.target)?.label })),
     payments: state.payments.map(row => ({ id: row.id, date: row.date, time: row.time, amount: paymentTotal(row),
       bank: paymentDebit(row), cash: paymentCash(row), wallet: paymentWallets(row), payerId: row.payer,
       payer: people.find(person => person.personId === row.payer)?.displayName, merchant: row.merchant, complete: row.complete,
@@ -99,6 +105,22 @@ export async function applyMobilePayment(data: Scope, month: string, request: Pa
   if ("date" in action && (action.date > data.today ||
     action.payer && !people.some(person => person.personId === action.payer && person.status === "active")))
     throw new MobilePaymentIssue("Vérifie la date du paiement et le payeur.");
+  if (action.kind === "pay" && !action.replaces) {
+    const normalize = (label: string) => label.trim().toLocaleLowerCase("fr");
+    const amount = paymentTotal(action);
+    const possible = cards.filter(card => !card.context.cancelledAt && card.context.mobilePayment
+      && (prior ? card.id === prior.id : card.context.mobilePayment.origin === request.origin));
+    for (const candidate of possible) {
+      const similar = mobilePaymentState(candidate.context.mobilePayment!).payments.find(row =>
+        row.date === action.date && paymentTotal(row) === amount && (!row.payer || !action.payer || row.payer === action.payer)
+        && (prior || Boolean(row.merchant && action.merchant && normalize(row.merchant) === normalize(action.merchant))
+          || row.lines.length === action.lines.length && row.lines.every((line, index) => normalize(line.label) === normalize(action.lines[index]!.label))));
+      if (!similar) continue;
+      if (similar.id === request.confirmSimilar) break;
+      throw new MobilePaymentIssue("Un paiement partagé ressemble à cette saisie. Vérifie s’il s’agit d’un deuxième paiement.", 409,
+        { card: candidate.id, payment: similar.id, title: candidate.title, date: similar.date, amount });
+    }
+  }
   const draft: PlannedExpenseDraft = prior ? { familyKey: prior.familyKey, subtypeKey: prior.subtypeKey,
     title: prior.title, plannedDate: prior.plannedDate, costItems: prior.costItems, context: prior.context }
     : spontaneousPaymentDraft(request.origin!, action.kind === "pay" ? action.date : data.today);
@@ -123,7 +145,15 @@ export async function applyMobilePayment(data: Scope, month: string, request: Pa
       throw new MobilePaymentIssue("Vérifie la date de chaque ligne du paiement.");
     if (action.lines.some(line => line.date && line.date !== action.date) && (action.receipt || paymentWallets(action) || paymentCash(action)))
       throw new MobilePaymentIssue("Enregistre séparément les paiements de dates différentes avec ticket ou moyens mixtes.");
-    if (!action.complete && state.paid - (previous ? paymentTotal(previous) : 0) + total >= state.planned)
+    const settled = action.lines.filter(line => line.settlesOriginal);
+    const settledIds = new Set(settled.map(line => line.originalId));
+    if (settledIds.size !== settled.length || settled.some(line => !ledger.base.some(item => item.id === line.originalId)
+      || state.skippedLines.some(item => item.target === line.originalId)
+      || state.payments.some(payment => payment.id !== previous?.id && payment.lines.some(item =>
+        item.settlesOriginal && item.originalId === line.originalId))))
+      throw new MobilePaymentIssue("Une ligne a déjà été soldée ou a changé.", 409);
+    const nextState = !action.complete ? mobilePaymentState({ ...ledger, commands: [...ledger.commands, action] }) : null;
+    if (nextState?.complete && !settled.length)
       throw new MobilePaymentIssue("Ce montant solde la carte. Choisis Paiement complet.");
     if (paymentWallets(action) && !action.lines.some(item => /repas|déjeuner|plat/iu.test(item.label) ||
       ledger.base.some(line => line.id === item.originalId && line.assetKey?.startsWith("restaurant:"))))
@@ -136,8 +166,14 @@ export async function applyMobilePayment(data: Scope, month: string, request: Pa
       || returned + action.amount > paymentTotal(paid))
       throw new MobilePaymentIssue("Le remboursement doit correspondre à un paiement de cette carte.");
   }
-  if (action.kind === "undo" && (!state.payments.some(row => row.id === action.target) || isMatched(action.target)
-    || state.refunds.some(row => row.paymentId === action.target))) throw unavailable();
+  if (action.kind === "skip-line" && (!state.paid || state.complete || prior?.context.agenda?.cancelled
+    || !ledger.base.some(row => row.id === action.target) || state.settledOriginals.has(action.target)
+    || state.skippedLines.some(row => row.target === action.target))) throw unavailable();
+  if (action.kind === "undo" && !state.skippedLines.some(row => row.id === action.target)
+    && (!state.payments.some(row => row.id === action.target) || isMatched(action.target)
+      || state.refunds.some(row => row.paymentId === action.target))) throw unavailable();
+  if (action.kind === "undo" && state.skippedLines.length && state.payments.length === 1 && state.payments[0]!.id === action.target)
+    throw new MobilePaymentIssue("Rétablis d’abord les lignes retirées de cette sortie.", 409);
   if (action.kind === "match" && !reviews.some(review => review.id === action.target && !review.observed
     && review.candidates.some(candidate => candidate.id === action.observed))) throw unavailable();
   if (action.kind === "link" && (!ledger.origin || !state.paid || action.target && !cards.some(row => row.id === action.target

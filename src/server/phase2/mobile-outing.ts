@@ -108,8 +108,10 @@ export function calculateMobileOuting(data: Context, month: string, input: Mobil
     const floor = envelopeFloor(floors, row.key, data.draft.envelopes[row.key]);
     const before = target === null ? null : target - engaged;
     const after = before === null ? null : before - cost;
+    const high = linePrices.filter(line => line.post === row.key).reduce((sum, line) => sum + line.bankHigh, 0);
     return { key: row.key, label: postLabel(row.key), target, estimate, locked: row.locked, floor,
       before, cost, after, final: after, missing: after === null ? null : Math.max(0, -after),
+      missingHigh: before === null ? null : Math.max(0, high - before),
       room: row.locked || target === null || estimate ? 0 : Math.max(0, target - Math.max(floor, engaged + cost)) };
   });
   const accepted: (PlannedBudgetTransfer & { fromLabel: string; toLabel: string; fromBefore: number; toBefore: number;
@@ -142,7 +144,9 @@ export function calculateMobileOuting(data: Context, month: string, input: Mobil
   const after = model.margin === null ? null : model.margin - bank;
   return { revision: model.revision, lines: linePrices, total: totals("total"), share: totals("share"),
     expected: totals("expected"), swile: totals("swile"), edenred: totals("edenred"), bank,
-    before: model.margin, after, partial: model.partial || model.margin === null, minimum: model.minimum,
+    before: model.margin, after, central: model.central === null ? null : model.central - bank,
+    prudent: model.prudent === null ? null : model.prudent - bank,
+    partial: model.partial || model.margin === null, minimum: model.minimum,
     gap: after === null ? null : Math.max(0, model.minimum - after),
     priceRange: totals("low") === totals("high") ? null : { low: totals("low"), high: totals("high"),
       marginLow: model.margin === null ? null : model.margin - totals("bankHigh"),

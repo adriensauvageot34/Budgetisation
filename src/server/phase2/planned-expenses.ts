@@ -1070,3 +1070,28 @@ export async function writePlannedAgenda(client: SupabaseClient, previous: Plann
   return compareAndSet(client, previous, user, cancelledAt ? { ...parsed, context: { ...parsed.context, cancelledAt } } : parsed,
     status, previous.updatedAt, month);
 }
+
+export async function attachPlannedPlaceLink(client: SupabaseClient, previous: PlannedExpense, userId: string,
+  sharedPlaceLink: string, version: string, beforeWrite: () => Promise<void>) {
+  assertVersion(previous, version);
+  if (previous.status !== "PLANNED" || previous.context.cancelledAt || previous.context.agenda?.cancelled
+    || previous.context.agenda?.lease && Date.parse(previous.context.agenda.lease) > Date.now())
+    throw new TypeError("PLANNED_EXPENSE_STALE");
+  const parsed = parsePlannedExpenseDraft({ familyKey: previous.familyKey, subtypeKey: previous.subtypeKey,
+    title: previous.title, plannedDate: previous.plannedDate, costItems: previous.costItems,
+    context: { ...previous.context, sharedPlaceLink } }, previous.targetMonth);
+  await beforeWrite();
+  return compareAndSet(client, previous, userId, parsed, previous.status, version);
+}
+
+export async function writeMobileReplacement(client: SupabaseClient, previous: PlannedExpense,
+  replacement: Pick<PlannedExpenseDraft, "costItems" | "context">, userId: string, beforeWrite: () => Promise<void>) {
+  if (previous.status !== "PLANNED" || previous.context.cancelledAt || previous.context.mobilePayment
+    || previous.context.realityLink || previous.context.agenda?.lease && Date.parse(previous.context.agenda.lease) > Date.now())
+    throw new TypeError("PLANNED_EXPENSE_STALE");
+  const parsed = parsePlannedExpenseDraft({ familyKey: previous.familyKey, subtypeKey: previous.subtypeKey,
+    title: previous.title, plannedDate: previous.plannedDate, costItems: replacement.costItems,
+    context: { ...previous.context, budgetFunding: replacement.context.budgetFunding } }, previous.targetMonth);
+  await beforeWrite();
+  return compareAndSet(client, previous, userId, parsed, previous.status, previous.updatedAt);
+}

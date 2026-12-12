@@ -14,8 +14,9 @@ import { forecastWindowMonths } from "@/app/mois-a-venir/month-entry";
 import { withUndatedForecastEdits } from "./forecast-adjustments";
 import { projectForecastSavings } from "./forecast-savings";
 import type { allocationContext } from "./month-allocation-context";
+import { stockNeed } from "@/domain/phase2/stock-needs";
 
-type Context = Awaited<ReturnType<typeof allocationContext>>;
+type Context = Omit<Awaited<ReturnType<typeof allocationContext>>, "previewExpenses">;
 const cents = (value: string | null | undefined) => value == null ? null : Math.round(Number(value) * 100);
 const values = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const money = (v: unknown) => typeof v === "string" ? readAllocationAmount(v) ?? undefined : undefined;
@@ -33,6 +34,7 @@ type Trial = {
   date?: string;
   alternative?: string;
   next: boolean;
+  fuelUsage?: boolean;
   split?: { savings: number; clothes: number; friends: number };
   strategy?: "protect-groceries" | "spread";
 };
@@ -56,7 +58,10 @@ export function parseMobileTrial(raw: unknown): Trial {
     || !Number.isInteger(occurrences) || occurrences < 1 || occurrences > 20
     || Number(!!product) + Number(!!activity) + Number(raw.basket === true) + Number(!!split) > 1
     || (split && split.savings > 0 && !goal)) return invalid();
-  return { amount, product, basket: raw.basket === true, activity, occurrences, post, goal,
+  const fuelUsage = raw.fuelUsage === true;
+  if (fuelUsage && (!activity || !["fontes", "servian", "loop"].includes(activity) || goal || dates.some(Boolean) || split))
+    return invalid();
+  return { amount, product, basket: raw.basket === true, activity, occurrences, post, goal, fuelUsage,
     replace: raw.replace === true, date: dates[0], alternative: dates[1], next: raw.next === true, split, strategy };
 }
 
@@ -73,7 +78,7 @@ function consumables(data: Context) {
     const line = stockList?.[key as keyof NonNullable<typeof stockList>];
     return [{ key, label: product.label, post: product.post, price: detail.price ?? null, planned: detail.cost,
       quantity: line?.quantity ?? plan.products[key]?.quantity ?? 1,
-      suggested: ["soon", "empty"].includes(data.stock[key]?.state ?? ""), listed: line !== undefined }];
+      suggested: ["soon", "empty"].includes(stockNeed(data.stock[key], false)), listed: line !== undefined }];
   });
 }
 
@@ -88,7 +93,8 @@ export function mobileBudgetSummary(data: Context, month: string) {
     const activityFacts = facts.activityPlan;
     const wallet = id === "adrien" || id === "manon"
       ? plan?.activities[id]?.wallet ?? activityFacts?.meals[id]?.wallet ?? 0 : 0;
-    return { id, label: row.label, post: row.post, unit: row.unit, low: cost.low ?? null, high: cost.high ?? null, wallet };
+    return { id, label: row.label, post: row.post, unit: row.unit, low: cost.low ?? null, high: cost.high ?? null, wallet,
+      used: cost.used, mealLimit: id === "adrien" || id === "manon" ? plan?.activities[id]?.count ?? null : null };
   });
   const targets: Partial<Record<AllocationPost, number>> = data.saved
     ? { ...allocationTargets(facts, draft), "other-leisure": draft.envelopes["other-leisure"].cents } : {};
@@ -100,9 +106,14 @@ export function mobileBudgetSummary(data: Context, month: string) {
   const pleasureBudget = pleasureTarget ?? (facts.central === null ? null : pleasureEstimate);
   const current = allocationBalance(facts, draft);
   const central = allocationBalance(facts, { ...draft, basis: "central" }).remainder;
+  const prudent = allocationBalance(facts, { ...draft, basis: "prudent" }).remainder;
+  const spendingLimit = (margin: number | null) => facts.partial || margin === null ? null : {
+    available: Math.max(0, margin - draft.minimum), gap: Math.max(0, draft.minimum - margin),
+  };
   return { month, today: data.today, calculatedAt: new Date().toISOString(), revision: data.revision,
-    margin: current.remainder, basis: draft.basis, central, prudent: allocationBalance(facts, { ...draft, basis: "prudent" }).remainder,
-    minimum: draft.minimum, free: current.free, partial: facts.partial,
+    margin: current.remainder, basis: draft.basis, central, prudent,
+    spendingLimits: { central: spendingLimit(central), prudent: spendingLimit(prudent) },
+    minimum: draft.minimum, free: current.free, partial: facts.partial, partialReasons: data.partialReasons ?? [],
     home: data.mobileHome && { ...data.mobileHome, pleasure: { target: pleasureTarget,
       estimate: pleasureBudget, engaged: pleasureCommitted, remaining: pleasureBudget === null ? null : pleasureBudget - pleasureCommitted } },
     range: data.saved || !data.range ? null : { low: cents(data.range.expensive), high: cents(data.range.quiet) },
@@ -144,7 +155,7 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const label = input.split ? "Répartition de la marge" : product?.label ?? activity?.label ?? (input.basket ? "Réachats des consommables" : "Achat envisagé");
   function financing(amount: number) {
     const fromWallet = activity ? Math.min(amount, activity.wallet * count) : 0;
-    const bankCost = amount - fromWallet;
+    const bankCost = input.fuelUsage ? 0 : amount - fromWallet;
     const fromSavings = goal && !input.split ? Math.min(Math.max(0, bankCost - already), Math.max(0, goal.saved)) : 0;
     const fromReservation = goal && !input.split ? Math.min(Math.max(0, bankCost - already - fromSavings), goal.reserved) : 0;
     return { fromWallet, bankCost, fromSavings, fromReservation, impact: bankCost - already - fromSavings - fromReservation };
@@ -175,6 +186,7 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const meetsMinimum = !chosen || after !== null && after + chosen.freed >= model.minimum;
   const savable = !!draftForSave && meetsMinimum && !model.partial && (allocationBalance(data.facts, draftForSave).free ?? -1) >= 0;
   return { model, label, amount: base, bankCost, fromWallet, already, impact, fromSavings, fromReservation, missingPrices, after, central, prudent, gap,
+    fuelUsage: input.fuelUsage,
     prices, envelope: envelope && { ...envelope, after: adjustment },
     afterAtPrices: prices && model.margin !== null ? { low: model.margin - financing(prices.high).impact,
       high: model.margin - financing(prices.low).impact } : null,

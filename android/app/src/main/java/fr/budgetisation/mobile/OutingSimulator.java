@@ -122,8 +122,8 @@ final class OutingSimulator {
         }
         Version version = current();
         JSONObject answer = version.answer;
-        LinearLayout summary = card(parent, answer != null && answer.optLong("gap") > 0 ? CREAM : MINT);
-        ui.heading(summary, "Marge prévue", GREEN);
+        LinearLayout summary = card(parent, PAPER);
+        ui.heading(summary, "Marge prévue", INK);
         line(summary, "Avant la sortie", euros(budget, "margin"));
         if (answer != null) {
             Long after = answer.isNull("after") ? null : answer.optLong("after");
@@ -135,10 +135,13 @@ final class OutingSimulator {
             if (priorMargin != null && after != null && !priorMargin.equals(after)) OutingMotion.amount(resulting, priorMargin, after);
             priorMargin = after;
             line(summary, "Écart sur la marge", euros(-answer.optLong("bank")));
+            line(summary, "Hypothèse centrale", euros(answer, "central"));
+            line(summary, "Hypothèse prudente", euros(answer, "prudent"));
             if (!answer.isNull("priceRange")) {
                 JSONObject range = answer.optJSONObject("priceRange");
                 line(summary, "Prix estimé", euros(range, "low") + " – " + euros(range, "high"));
-                line(summary, "Marge selon le prix", euros(range, "marginLow") + " – " + euros(range, "marginHigh"));
+                line(summary, "Marge au prix haut", euros(range, "marginLow"));
+                line(summary, "Marge au prix bas", euros(range, "marginHigh"));
             }
             if (answer.optBoolean("partial")) ui.add(summary, ui.text("Données partielles · marges selon les montants connus", 12, MUTED, true), 7);
             if (answer.optLong("gap") > 0) {
@@ -278,6 +281,9 @@ final class OutingSimulator {
             line(detail, "Disponible avant", euros(envelope, "before"));
             line(detail, "Affecté à la sortie avant transfert", euros(envelope, "cost"));
             if (!envelope.isNull("floor")) line(detail, "Plancher protégé", euros(envelope, "floor"));
+            if (envelope.optLong("missingHigh") > envelope.optLong("missing"))
+                line(detail, "Jusqu’à couvrir au prix haut", euros(envelope, "missingHigh"));
+            if (locked) ui.add(detail, ui.text("Enveloppe verrouillée · aucun transfert possible.", 12, MUTED, false), 3);
             if (envelope.optBoolean("estimate")) ui.add(detail, ui.text("Base estimée", 12, MUTED, false), 4);
             detail.setVisibility(expanded ? View.VISIBLE : View.GONE);
             ui.add(tile, detail, 0);
@@ -310,9 +316,20 @@ final class OutingSimulator {
             line(strip, "Transfert retenu", euros(route, "cents"));
             line(strip, route.optString("fromLabel"), transferAmounts(route, "from"));
             line(strip, route.optString("toLabel"), transferAmounts(route, "to"));
+            ui.add(strip, button("Annuler ce transfert", () -> {
+                current().transfers.removeIf(row -> row.optString("to").equals(route.optString("to")));
+                refresh();
+            }), 4);
             ui.add(area, strip, 6);
         }
         JSONArray offers = rows(answer, "offers");
+        boolean uncovered = false;
+        for (int i = 0; i < impacted.length(); i++) {
+            JSONObject row = impacted.optJSONObject(i);
+            if (row != null && !row.isNull("final") && row.optLong("final") < 0) uncovered = true;
+        }
+        if (offers.length() == 0 && (answer.optLong("gap") > 0 || uncovered)) ui.add(area,
+            ui.text("Aucun transfert disponible. Ajuste une ligne, retire un extra ou décale la sortie.", 13, MUTED, true), 5);
         java.util.Set<String> shown = new java.util.HashSet<>();
         for (int i = 0; i < offers.length(); i++) {
             JSONObject offer = offers.optJSONObject(i);
@@ -352,7 +369,8 @@ final class OutingSimulator {
     private void previewTransfer(JSONObject route) {
         if (loading || saving) return;
         LinearLayout details = ui.card(PAPER, PAPER, 0, 0);
-        ui.heading(details, route.optString("toLabel") + " · " + euros(route, "cents") + " à couvrir", PURPLE);
+        ui.heading(details, route.optString("fromLabel") + " → " + route.optString("toLabel") + " · " + euros(route, "cents"), PURPLE);
+        line(details, "Total de la sortie", euros(current().answer, "share"));
         LinearLayout impact = ui.row();
         for (String side : new String[]{"from", "to"}) {
             boolean source = side.equals("from");
@@ -360,7 +378,7 @@ final class OutingSimulator {
             ui.heading(tile, route.optString(side + "Label"), INK);
             ui.add(tile, ui.text((source ? "−" : "+") + euros(route, "cents"), 14, source ? ROSE : GREEN, true), 4);
             ui.add(tile, ui.text("Reste avant → après\n" + transferAmounts(route, side), 13, INK, true), 3);
-            if (!route.isNull(side + "Floor")) ui.add(tile, ui.text("🔒 Plancher " + euros(route, side + "Floor"), 12, MUTED, false), 4);
+            if (!route.isNull(side + "Floor")) ui.add(tile, ui.text("Minimum protégé " + euros(route, side + "Floor"), 12, MUTED, false), 4);
             LinearLayout.LayoutParams placement = ui.weighted();
             if (source) placement.setMarginEnd(ui.dp(5));
             impact.addView(tile, placement);

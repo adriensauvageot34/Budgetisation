@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="fr.budgetisation.mobile" android:versionCode="17" android:versionName="0.17">
+    package="fr.budgetisation.mobile" android:versionCode="19" android:versionName="0.19">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
         android:label="Budgetisation" android:icon="@drawable/ic_budgetisation" android:theme="@style/AppTheme">
         <activity android:name=".ShoppingActivity" android:exported="true" android:launchMode="singleTop">
@@ -15,6 +17,11 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="budgetisation" android:host="stock" android:pathPrefix="/room/" />
             </intent-filter>
         </activity>
         <activity-alias android:name=".QuickStock" android:targetActivity=".ShoppingActivity" android:exported="false" />

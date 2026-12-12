@@ -133,7 +133,7 @@ final class ShoppingApi {
 
     JSONObject widgetCounts(String[] favourites) throws Exception {
         try {
-            StringBuilder query = new StringBuilder("?android=1&part=counts");
+            StringBuilder query = new StringBuilder("?android=1&part=counts&details=1");
             for (String key : favourites) query.append("&favourite=").append(Uri.encode(key));
             return new JSONObject(request(query.toString(), null, true));
         } catch (LegacyServer older) {

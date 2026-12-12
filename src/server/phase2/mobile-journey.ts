@@ -12,7 +12,7 @@ type ReservedProject = { marginGoal?: string | null; cents: number };
 
 export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; month: string; today: string;
   free: number | null; partial: boolean; bankThrough: string | null; statements?: readonly Statement[];
-  reservedProjects?: readonly ReservedProject[] }) {
+  reservedProjects?: readonly ReservedProject[]; scenario?: { additional: number; priority?: string } }) {
   const { month, today } = input;
   const goals = input.goals.filter(row => !row.abandoned);
   const travel = goals.filter(row => row.project === "travel");
@@ -23,13 +23,13 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
     const reading = projectForecastSavings(goal, month);
     return reading.eligible ? reading.reserved + (reading.recurring?.toReserve ?? 0) + (reservations.get(goal.goalId) ?? 0) : 0;
   };
-  const available = input.partial || input.free === null ? null : Math.max(0, input.free);
+  const baseline = input.partial || input.free === null ? null : Math.max(0, input.free);
+  const available = baseline === null ? null : Math.max(0, baseline - (input.scenario?.additional ?? 0));
   const single = (goal: SavingsGoal) => {
     const progress = savingsGoalProgress(goal);
     const reserved = planned(goal);
     const state = progress.complete ? "purchased" : progress.fundedComplete ? "funded" : reserved > 0 ? "reserved" : "remaining";
     const needed = progress.remaining === null ? null : Math.max(0, progress.remaining - reserved);
-    const conditional = available === null || needed === null || progress.complete ? null : Math.min(available, needed);
     const byMonth = Map.groupBy(effectiveSavingsAllocations(goal).filter(row => row.status === "planned" && !row.accounted && row.month > month), row => row.month);
     let combined = reserved;
     let coverageMonth: string | null = progress.remaining !== null && progress.remaining > 0 && reserved >= progress.remaining ? month : null;
@@ -43,13 +43,29 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
     return { id: goal.goalId, label: goal.label, art, state, project: goal.project, target: goal.targetCents, estimated: goal.budgetKind !== "exact",
       acquired: progress.funded, saved: progress.saved, purchased: progress.purchased, reserved, remaining: progress.remaining,
       percent: goal.targetCents ? savingsProgressPercent(Math.max(0, progress.funded), goal.targetCents) : null,
-      conditional, afterScenario: conditional === null || needed === null ? null : needed - conditional, coverageMonth,
+      needed, coverageMonth,
       finishedOn: progress.complete ? (goal.purchaseAmounts ?? []).map(row => row.date).filter(date => date <= today).sort().at(-1) ?? null : null };
   };
   const ordered = travel.filter(row => row.templateKey !== "travel-monthly-contribution").toSorted((a, b) =>
     Number(!!a.purchasedComplete) - Number(!!b.purchasedComplete) || Number(a.targetCents === null) - Number(b.targetCents === null) ||
     (savingsFundingDate(a) ?? "9999").localeCompare(savingsFundingDate(b) ?? "9999") || a.label.localeCompare(b.label, "fr"));
   const milestones = ordered.map(single);
+  const projects = goals.filter(row => row.project === "other").map(single);
+  const all = [...milestones, ...projects];
+  const priority = all.find(row => row.id === input.scenario?.priority && row.needed != null && row.needed > 0) ?? null;
+  const queue = priority ? [priority, ...all.filter(row => row.id !== priority.id)] : all;
+  const funding = new Map<string, { conditional: number | null; afterScenario: number | null; scenarioLoss: number | null }>();
+  let free = available, freeBefore = baseline;
+  for (const project of queue) {
+    const needed = project.state === "purchased" ? null : project.needed;
+    const conditional = free === null || needed === null ? null : Math.min(free, needed);
+    const conditionalBefore = freeBefore === null || needed === null ? null : Math.min(freeBefore, needed);
+    funding.set(project.id, { conditional, afterScenario: conditional === null || needed === null ? null : needed - conditional,
+      scenarioLoss: conditionalBefore === null || conditional === null ? null : conditionalBefore - conditional });
+    if (priority && free !== null && conditional !== null) free -= conditional;
+    if (priority && freeBefore !== null && conditionalBefore !== null) freeBefore -= conditionalBefore;
+  }
+  const withFunding = (row: typeof milestones[number]) => ({ ...row, ...funding.get(row.id)! });
   const cap = milestones.find(row => row.state !== "purchased" && row.state !== "funded" && row.remaining !== null)
     ?? milestones.find(row => row.state !== "purchased") ?? milestones[0] ?? null;
   const total = summarizeSavingsGoals(travel);
@@ -63,6 +79,8 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
   return { assignedSavings: travel.length ? total.saved : null,
     reserved: travel.length ? travel.reduce((sum, goal) => sum + planned(goal), 0) : null,
     remaining: travel.length && !total.unpriced ? total.remaining : null, hasUnpriced: total.unpriced > 0,
-    cap: cap?.id ?? null, milestones, projects: goals.filter(row => row.project === "other").map(single),
+    unpriced: total.unpriced, cap: cap?.id ?? null, milestones: milestones.map(withFunding), projects: projects.map(withFunding),
+    scenario: { mode: priority ? "priority" : "alternatives", priority: priority?.id ?? null,
+      available, freeAfterProjects: priority ? free : null, additional: input.scenario?.additional ?? 0 },
     bankThrough: input.bankThrough, bank };
 }

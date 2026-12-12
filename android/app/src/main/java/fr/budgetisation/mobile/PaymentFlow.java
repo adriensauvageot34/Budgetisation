@@ -146,8 +146,14 @@ final class PaymentFlow {
     }
 
     void chooseSpontaneous() {
-        new AlertDialog.Builder(ui).setTitle("Noter un paiement").setItems(NAMES, (dialog, index) ->
-            edit(null, index, null)).setNegativeButton("Retour", null).show();
+        JSONArray night = ui.nightOutings();
+        String[] choices = new String[night.length() + NAMES.length];
+        for (int i = 0; i < night.length(); i++) choices[i] = "Rattacher à hier · " + night.optJSONObject(i).optString("title");
+        System.arraycopy(NAMES, 0, choices, night.length(), NAMES.length);
+        new AlertDialog.Builder(ui).setTitle("Noter un paiement").setItems(choices, (dialog, index) -> {
+            if (index < night.length()) openEntry(night.optJSONObject(index), true);
+            else edit(null, index - night.length(), null);
+        }).setNegativeButton("Retour", null).show();
     }
 
     void openEntry(JSONObject row, boolean pay) {
@@ -247,6 +253,10 @@ final class PaymentFlow {
     }
 
     private void edit(JSONObject card, int origin, JSONObject correction, Rect source, int illustration) {
+        edit(card, origin, correction, source, illustration, null);
+    }
+
+    private void edit(JSONObject card, int origin, JSONObject correction, Rect source, int illustration, JSONObject selectedLine) {
         String title = origin >= 0 ? NAMES[origin] : card.optString("title");
         String cardId = card == null ? UUID.randomUUID().toString() : card.optString("id");
         if (card != null && ui.hasQueuedPayment(cardId)) {
@@ -256,7 +266,8 @@ final class PaymentFlow {
         String today = ui.paymentToday();
         String month = card == null ? today.substring(0, 7) : card.optString("month");
         long planned = card == null ? 0 : card.optLong("planned");
-        long expected = card == null ? 0 : correction == null ? card.optLong("remaining") : correction.optLong("amount");
+        long expected = selectedLine != null ? selectedLine.optLong("amount")
+            : card == null ? 0 : correction == null ? card.optLong("remaining") : correction.optLong("amount");
         LinearLayout view = openSheet("J’ai payé · " + title);
         Dialog formSheet = sheet;
         LinearLayout formSurface = sheetSurface;
@@ -278,8 +289,9 @@ final class PaymentFlow {
         List<Row> lines = new ArrayList<>();
         Runnable[] caption = {() -> {}};
         Runnable changed = () -> caption[0].run();
-        JSONArray initial = correction == null ? rows(card, "expenseLines") : rows(correction, "lines");
-        boolean keepParts = initial.length() > 0 && (correction != null || card.optLong("paid") == 0);
+        JSONArray initial = selectedLine != null ? new JSONArray().put(selectedLine)
+            : correction == null ? rows(card, "expenseLines") : rows(correction, "lines");
+        boolean keepParts = initial.length() > 0 && (selectedLine != null || correction != null || card.optLong("paid") == 0);
         for (int i = 0; keepParts && i < initial.length(); i++) {
             JSONObject item = initial.optJSONObject(i);
             Row row = addRow(extras, lines, item.optString("label"), item.optLong("amount"),
@@ -313,7 +325,9 @@ final class PaymentFlow {
         String[] day = {correction == null ? today : correction.optString("date", today)};
         String[] time = {correction == null ? null : opt(correction, "time")};
         String[] payer = {correction == null ? null : opt(correction, "payerId")};
-        boolean[] partial = {correction != null && !correction.optBoolean("complete")};
+        boolean[] partial = {selectedLine != null || correction != null && !correction.optBoolean("complete")};
+        JSONObject correctedLine = correction != null && initial.length() == 1 && initial.optJSONObject(0).optBoolean("settlesOriginal")
+            ? initial.optJSONObject(0) : null;
         String[] photo = {null};
         TextView date = button("Date du paiement · " + BudgetWidget.shortDate(day[0]), () -> {});
         date.setOnClickListener(v -> pickDay(day, date, "Date du paiement · "));
@@ -410,7 +424,7 @@ final class PaymentFlow {
                 scan.setText("Lecture indisponible · tu peux saisir le total.");
             });
         })), 5);
-        if (card != null && correction == null) {
+        if (card != null && correction == null && selectedLine == null) {
             TextView deposit = button("Déclarer un acompte", () -> {});
             deposit.setOnClickListener(v -> {
                 partial[0] = !partial[0];
@@ -421,6 +435,12 @@ final class PaymentFlow {
                 changed.run();
             });
             ui.add(metadata, deposit, 5);
+            if (card.has("unpaidLines") && initial.length() > 1) ui.add(view, button("Déclarer une seule ligne", () -> {
+                String[] choices = new String[initial.length()];
+                for (int i = 0; i < choices.length; i++) choices[i] = initial.optJSONObject(i).optString("label");
+                new AlertDialog.Builder(ui).setTitle("Quelle ligne as-tu payée ?").setItems(choices, (dialog, index) ->
+                    edit(card, -1, null, null, 0, initial.optJSONObject(index))).setNegativeButton("Retour", null).show();
+            }), 4);
         }
         details.setVisibility(correction != null ? View.VISIBLE : View.GONE);
         TextView expand = button(details.getVisibility() == View.VISIBLE ? "Réduire les lignes" : "Modifier les lignes", () -> {});
@@ -458,6 +478,8 @@ final class PaymentFlow {
             addLines.setVisibility(partial[0] ? View.GONE : View.VISIBLE);
             amount.setVisibility(readingFromLines ? View.GONE : View.VISIBLE);
             String nextCaption = reading > 0 && !ambiguous ? "Déclarer " + euros(reading) : "Déclarer le paiement";
+            if (!partial[0] && card != null && correction == null && reading > 0 && !ambiguous && expected != reading)
+                nextCaption += " · " + (reading > expected ? "+" : "") + euros(reading - expected);
             if (!nextCaption.contentEquals(save.getText())) {
                 save.setText(nextCaption);
                 OutingMotion.threshold(save);
@@ -529,8 +551,10 @@ final class PaymentFlow {
             if (items.length() == 0 || total == expected && headline > 0 && headline != expected) {
                 items = new JSONArray();
                 Row baseline = lines.size() == 1 ? lines.get(0) : null;
-                String label = partial[0] ? "Acompte" : baseline != null ? value(baseline.label) : "Paiement · " + title;
+                boolean settlesLine = selectedLine != null || correctedLine != null;
+                String label = partial[0] && !settlesLine ? "Acompte" : baseline != null ? value(baseline.label) : "Paiement · " + title;
                 items.put(object("label", label, "amount", headline, "originalId", baseline == null ? null : baseline.original,
+                    "settlesOriginal", settlesLine ? true : null,
                     "post", baseline == null ? null : baseline.post, "date", baseline == null ? null : baseline.timing[0],
                     "time", baseline == null ? null : baseline.timing[1]));
                 total = headline;
@@ -736,6 +760,25 @@ final class PaymentFlow {
         if (card.optLong("paid") > 0) line(view, "Déclaré" + (status.equals("matched") && card.optLong("paid") == card.optLong("observed")
             ? " et rapproché" : ""), euros(card, "paid"));
         if (card.optLong("remaining") > 0) line(view, "Reste à payer", euros(card, "remaining"));
+        JSONArray unpaid = rows(card, "unpaidLines");
+        for (int i = 0; i < unpaid.length(); i++) {
+            JSONObject item = unpaid.optJSONObject(i);
+            line(view, item.optString("label") + " · encore prévu", euros(item, "amount"));
+            if (card.optLong("paid") > 0 && "partial".equals(status)) ui.add(view,
+                button("Décider · " + item.optString("label"), () -> new AlertDialog.Builder(ui)
+                    .setTitle(item.optString("label")).setItems(new String[]{"Pris · Noter le paiement", "Pas pris · Retirer du prévu"}, (d, choice) -> {
+                        if (choice == 0) edit(card, -1, null, null, 0, item);
+                        else new AlertDialog.Builder(ui).setTitle("Retirer " + item.optString("label") + " du prévu ?")
+                            .setNegativeButton("Retour", null).setPositiveButton("Retirer", (confirmation, index) ->
+                                command(card, object("id", UUID.randomUUID().toString(), "kind", "skip-line", "target", item.optString("id")))).show();
+                    }).setNegativeButton("Plus tard", null).show()), 3);
+        }
+        JSONArray skipped = rows(card, "skippedLines");
+        for (int i = 0; i < skipped.length(); i++) {
+            JSONObject item = skipped.optJSONObject(i);
+            ui.add(view, button("Rétablir · " + item.optString("label"), () ->
+                command(card, object("id", UUID.randomUUID().toString(), "kind", "undo", "target", item.optString("id")))), 3);
+        }
         if (card.optLong("paid") > 0 && card.optLong("remaining") > 0) {
             long paid = card.optLong("paid"), remaining = card.optLong("remaining");
             android.widget.ProgressBar fraction = new android.widget.ProgressBar(ui, null, android.R.attr.progressBarStyleHorizontal);
@@ -753,7 +796,7 @@ final class PaymentFlow {
         for (int i = 0; i < payments.length(); i++) {
             JSONObject payment = payments.optJSONObject(i);
             LinearLayout panel = ui.card(PAPER, SOFT, BORDER, 13);
-            String subtitle = BudgetWidget.shortDate(payment.optString("date"));
+            String subtitle = "Paiement déclaré pour le " + BudgetWidget.shortDate(payment.optString("date"));
             if (!payment.isNull("time")) subtitle += " · " + payment.optString("time");
             if (!payment.isNull("payer")) subtitle += " · " + payment.optString("payer");
             ui.heading(panel, subtitle, PURPLE);
@@ -862,7 +905,11 @@ final class PaymentFlow {
                 OutingMotion.pulse(pair, GREEN);
             }
         } else if (candidates > 0) {
-            ui.add(pair, button(candidates > 1 ? "Choisir parmi " + candidates + " débits" : "Vérifier le débit",
+            String key = "review_later_" + card.optString("id") + "_" + review.optString("id");
+            String until = ui.getPreferences(android.content.Context.MODE_PRIVATE).getString(key, "");
+            boolean deferred = until.compareTo(ui.paymentToday()) > 0;
+            ui.add(pair, button(deferred ? "Débit à revoir · " + BudgetWidget.shortDate(until)
+                : candidates > 1 ? "Choisir parmi " + candidates + " débits" : "Vérifier le débit",
                 () -> chooseDebit(card, review)), 4);
         } else label(pair, review.optLong("expectedDebit") > 0 ? "En attente du débit bancaire" : "Aucun débit bancaire attendu");
     }
@@ -888,13 +935,21 @@ final class PaymentFlow {
         String[] labels = new String[choices.length()];
         for (int i = 0; i < choices.length(); i++) {
             JSONObject row = choices.optJSONObject(i);
-            labels[i] = row.optString("label") + " · " + BudgetWidget.shortDate(row.optString("date")) + " · " + euros(row, "amount")
+            labels[i] = row.optString("label") + " · débité le " + BudgetWidget.shortDate(row.optString("date")) + " · " + euros(row, "amount")
+                + (row.isNull("account") ? "" : " · " + row.optString("account"))
                 + (row.optLong("difference") == 0 ? "" : " · écart " + euros(row, "difference"));
         }
         new AlertDialog.Builder(ui).setTitle(review.optString("label", "Paiement") + " · " + euros(review, "declared")).setItems(labels, (dialog, index) ->
             command(card, object("id", UUID.randomUUID().toString(), "kind", "match", "target", review.optString("id"),
                 "observed", choices.optJSONObject(index).optString("id"))))
-            .setNegativeButton("Vérifier plus tard", null).show();
+            .setNeutralButton("Aucun des deux", (dialog, index) -> ui.paymentNotice("Débit laissé à identifier."))
+            .setNegativeButton("Revoir dimanche", (dialog, index) -> {
+                String key = "review_later_" + card.optString("id") + "_" + review.optString("id");
+                String sunday = java.time.LocalDate.parse(ui.paymentToday())
+                    .with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.SUNDAY)).toString();
+                ui.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString(key, sunday).apply();
+                showCard(card);
+            }).show();
     }
 
     private void refund(JSONObject card, JSONObject payment) {

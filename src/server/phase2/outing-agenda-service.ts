@@ -159,17 +159,29 @@ export async function runAgendaAction(context: Context, action: Exclude<AgendaAc
   if (action.action === "slots") {
     if (!canBook(card) || card.context.cancelledAt || card.context.agenda?.cancelled) throw conflict();
     const keys = [...new Set([...action.calendars, ...(action.destination ? [action.destination] : [])])];
-    const calendars = keys.map(key => context.connection?.calendars.find(row => row.key === key));
-    if (calendars.some(row => !row)) throw new AgendaError("Sélectionne les calendriers autorisés.", 422);
+    const calendars = keys.flatMap(key => context.connection?.calendars.filter(row => row.key === key) ?? []);
+    if (calendars.length !== keys.length) throw new AgendaError("Sélectionne les calendriers autorisés.", 422);
     const end = Temporal.PlainDate.from(action.to).add({ days: 1 });
     if (Temporal.PlainDate.from(action.from).until(end).days > 32 || Temporal.PlainDate.compare(action.from, end) >= 0)
       throw new AgendaError("Cherche sur une période de 32 jours maximum.", 422);
     const startBoundary = agendaTimes(action.from, "00:00", 30, context.zone).start;
     const endBoundary = agendaTimes(end.toString(), "00:00", 30, context.zone).start;
     const provider = await context.provider();
-    const busy = await provider.busy(calendars.map(row => row!.id), startBoundary, endBoundary, context.zone);
+    let consulted = calendars;
+    let unavailableCalendars: string[] = [];
+    const readBusy = (ids: string[]) => provider.busy(ids, startBoundary, endBoundary, context.zone);
+    let busy: Awaited<ReturnType<typeof readBusy>>;
+    try { busy = await readBusy(calendars.map(row => row.id)); }
+    catch (error) {
+      if (!(error instanceof AgendaError) || error.status !== 422 || calendars.length < 2) throw error;
+      const individual = await Promise.allSettled(calendars.map(row => readBusy([row.id])));
+      consulted = calendars.filter((_, index) => individual[index]?.status === "fulfilled");
+      if (!consulted.length) throw error;
+      unavailableCalendars = calendars.filter((_, index) => individual[index]?.status === "rejected").map(row => row.label);
+      busy = individual.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    }
     return { slots: suggestAgendaSlots({ ...action, zone: context.zone, now: context.now, busy }), card: show(card, context.zone),
-      calendars: calendars.flatMap(row => row ? [{ key: row.key, label: row.label }] : []) };
+      calendars: consulted.map(({ key, label }) => ({ key, label })), unavailableCalendars };
   }
   if ("command" in action && card.context.agenda?.command === action.command) return { card: await syncAgendaCard(context, card) };
   const reading = await preview(context, card, action);

@@ -12,7 +12,7 @@ export function paymentLineId(id: string, index: number) {
 const normalized = (name?: string | null) => name?.normalize("NFD").replace(/\p{Diacritic}/gu, "").toUpperCase().replace(/[^A-Z0-9]/gu, "");
 const identity = (row: EconomicReferenceEntry) => row.purchaseEventId ? "purchase:" + row.purchaseEventId : "operation:" + row.operationId;
 const amount = (euro: string) => Math.round(Number(euro) * 100);
-type ReviewCandidate = { id: string; date: string; label: string; amount: number; difference: number; walletObserved: number };
+type ReviewCandidate = { id: string; operationId?: string; date: string; label: string; amount: number; difference: number; walletObserved: number };
 export type PaymentReview = { id: string; paymentId: string; lineIndex?: number; label?: string; declared: number;
   expectedDebit: number; observed: ReviewCandidate | null; candidates: ReviewCandidate[] };
 type PaymentCard = { expense: PlannedExpenseScenarioEntry; state: ReturnType<typeof mobilePaymentState>; reviews: PaymentReview[] };
@@ -38,7 +38,8 @@ export function projectMobilePaymentReconciliation(expenses: readonly PlannedExp
       const observedMerchant = normalized(row.merchant);
       const sameMerchant = !!merchant && (merchant === observedMerchant || merchant === "UBER" && observedMerchant?.startsWith("UBER"));
       if (!sameMerchant && (gap > 2 || observed !== wanted)) return [];
-      return [{ id: identity(row), date: row.date, label: row.merchant ?? row.subcategory,
+      return [{ id: identity(row), operationId: row.purchaseEventId ? undefined : row.operationId,
+        date: row.date, label: row.merchant ?? row.subcategory,
         amount: observed, difference: observed - wanted, exact: gap <= 2 && sameMerchant && observed === wanted,
         walletObserved: amount(row.funding?.SWILE ?? "0") + amount(row.funding?.EDENRED ?? "0") }];
     }) : [];

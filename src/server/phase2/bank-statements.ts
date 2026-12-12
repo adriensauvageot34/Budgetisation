@@ -9,6 +9,7 @@ import { createAuthorizedRuntimeContext, type AuthorizedRuntimeContext } from "@
 import { CanonicalRepository } from "@/server/canonical/repository";
 import { optionalCanonicalString, type CanonicalRecord } from "@/server/canonical/record";
 import { realizedPlaceKey } from "./planner/realized-places";
+import { continuousCoverage } from "./forecast-opportunities";
 
 type StatementRecord = {
   import_batch_id: string;
@@ -103,6 +104,52 @@ async function readStatements(householdId: string, source: "BANK" | "CA_SAVINGS"
 
 export function readSavingsStatements(householdId: string) {
   return readStatements(householdId, "CA_SAVINGS");
+}
+
+export async function readBankStatementDates(householdId: string, today: string, month: string) {
+  const { data, error } = await createCanonicalReadClient().from("import_batches")
+    .select("bank_account_id,period_start,period_end,coverage_status,bank_accounts!inner(account_label)").eq("household_id", householdId)
+    .eq("source_system", "BANK").eq("status", "imported").order("period_end", { ascending: false });
+  if (error) throw error;
+  type AccountReading = { label: string; date: string | null; intervals: { start: string; end: string }[] };
+  const accounts = new Map<string, AccountReading>();
+  for (const row of data ?? []) {
+    const account = Array.isArray(row.bank_accounts) ? row.bank_accounts[0] : row.bank_accounts;
+    if (!row.bank_account_id || !account?.account_label) continue;
+    const reading: AccountReading = accounts.get(row.bank_account_id) ?? { label: account.account_label, date: null, intervals: [] };
+    if (row.coverage_status === "FULL" && row.period_start && row.period_end && row.period_start <= today) {
+      if (row.period_end <= today && (reading.date === null || reading.date < row.period_end)) reading.date = row.period_end;
+      reading.intervals.push({ start: row.period_start, end: row.period_end > today ? today : row.period_end });
+    }
+    accounts.set(row.bank_account_id, reading);
+  }
+  const readings = [...accounts.values()];
+  const covered = readings.map(row => continuousCoverage(row.intervals, month + "-01"));
+  const commonThrough = readings.length < 2 ? undefined : covered.includes(null) ? null : covered.filter(value => value !== null).sort()[0];
+  return { accounts: readings.map(({ label, date }) => ({ label, date })), commonThrough };
+}
+
+export async function readBankOperationAccounts(householdId: string, operationIds: string[]) {
+  const accounts = new Map<string, string>();
+  const ids = [...new Set(operationIds)].slice(0, 100);
+  if (!ids.length) return accounts;
+  const client = createCanonicalReadClient();
+  const operations = await client.from("operations").select("operation_id,import_batch_id").in("operation_id", ids);
+  if (operations.error) throw operations.error;
+  const batches = [...new Set((operations.data ?? []).flatMap(row => row.import_batch_id ? [row.import_batch_id] : []))];
+  if (!batches.length) return accounts;
+  const imports = await client.from("import_batches").select("import_batch_id,bank_accounts!inner(account_label)")
+    .eq("household_id", householdId).eq("source_system", "BANK").in("import_batch_id", batches);
+  if (imports.error) throw imports.error;
+  const byBatch = new Map((imports.data ?? []).flatMap(row => {
+    const account = Array.isArray(row.bank_accounts) ? row.bank_accounts[0] : row.bank_accounts;
+    return account?.account_label ? [[row.import_batch_id, account.account_label] as const] : [];
+  }));
+  for (const row of operations.data ?? []) {
+    const label = byBatch.get(row.import_batch_id);
+    if (label) accounts.set(row.operation_id, label);
+  }
+  return accounts;
 }
 
 export async function readSavingsStatementMonth(householdId: string, month: YearMonth) {
