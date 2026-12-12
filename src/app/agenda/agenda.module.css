@@ -1,0 +1,55 @@
+.page{max-width:980px;margin:0 auto;padding:clamp(16px,4vw,36px);color:var(--color-text,#28193c)}
+.page,.page *{box-sizing:border-box}.impact{scroll-margin-block-start:120px}
+.title,.row,.actions{display:flex;align-items:center;gap:12px}.title{margin-bottom:20px}.title h1{font-size:clamp(24px,4vw,38px);font-weight:900;margin:0;line-height:1.07}.title p,.row p{margin:4px 0 0;color:var(--color-muted,#6b537d)}
+.icon{display:grid;place-items:center;flex:none;width:48px;height:48px;background:#eee3f9;border-radius:16px;color:#664092}.summary{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;background:#e6d6ee;border:1px solid #e6d6ee;border-radius:16px;overflow:hidden;margin-bottom:14px;box-shadow:0 6px 20px #41196710}.summary div{background:#fbf6fe;padding:12px min(3vw,20px);display:grid;gap:2px}.summary strong{font-size:clamp(19px,3vw,28px)}
+.panel{background:#fffcff;border:1px solid #e3d3ee;border-radius:16px;padding:clamp(12px,2.4vw,22px);margin:0 0 14px;display:grid;gap:12px;min-width:0}.panel h2{margin:0;font-size:19px;font-weight:850}.panel p{margin:0;color:var(--color-muted,#6b537d)}.form{border:0;padding:0;min-width:0}.fields,.slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.fields label{display:grid;gap:4px;font-size:13px;font-weight:700;min-width:0}.fields input,.fields select{height:42px;width:100%;border:1px solid #deccea;border-radius:9px;padding:0 9px;background:#fcf8ff}.actions,.choices{flex-wrap:wrap}.actions :is(button,a){max-width:100%;height:auto;min-height:40px;text-align:left}.choices{display:flex;gap:6px}.choices button,.slots button{background:#f8f0fd;border:1px solid #dfcbec;border-radius:11px;padding:9px 13px;font-weight:750;color:#512f79}.choices button[aria-pressed=true],.slots button[aria-pressed=true]{background:#e8d9f6;box-shadow:0 4px 0 #b592ce;border-color:#956cb7}.slots button{display:grid;gap:5px;text-align:left;min-height:89px;transition:transform 150ms ease,box-shadow 150ms ease}.slots button[aria-pressed=true]{transform:translateY(-3px)}.slots b,.slots strong{font-weight:850}.calendars{display:flex;gap:7px;flex-wrap:wrap;border:0;padding:0}.calendars legend{font-weight:750;font-size:13px;margin:0 0 6px}.calendars label{display:flex;align-items:center;gap:6px;background:#f8f0fd;border-radius:8px;padding:6px 9px;min-height:39px}.notice{color:#7d4b14;background:#fff2dc;border-radius:8px;padding:5px 8px;display:block;margin:4px 0}.cancel{color:#8f365b;text-decoration:underline;background:none;border:0;padding-inline:5px}.place{display:inline-flex;gap:6px;align-items:center;color:#643a8b;margin:0 0 11px}.impact,.confirmed{animation:appear 220ms ease-out}.margin{display:grid;gap:5px;background:#f4ecfa;border-radius:10px;padding:12px}.margin b{text-transform:capitalize}.margin small{color:#5d456f}
+@keyframes appear{from{opacity:.55;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.impact,.confirmed,.slots button{animation:none;transition:none}.slots button[aria-pressed=true]{transform:none}}
+.days{display:flex;gap:7px;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;padding:2px 2px 6px;scroll-padding-inline:6px;scroll-snap-type:x proximity}
+.days button{flex:none;min-height:48px;scroll-snap-align:start;border:1px solid #dfcbec;border-radius:11px;padding:8px 13px;background:#f8f0fd;color:#512f79;font-weight:750}
+.days button[aria-pressed=true]{border-color:#956cb7;background:#e8d9f6}
+.days button:focus-visible{outline:2px solid #664092;outline-offset:-3px}
+.marginComparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.marginComparison>:only-child{grid-column:1/-1}
+.marginComparison .margin{min-width:0;overflow-wrap:anywhere}
+@media(max-width:450px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.summary>div:nth-child(n+3){grid-column:1/-1}.summary div{padding:9px 10px}.marginComparison .margin{padding:9px}}
+.days{position:relative;isolation:isolate}
+.days button{position:relative;background:transparent}
+.days button[aria-pressed=true]{background:transparent}
+.dayThumb{position:absolute;inset-block:2px 6px;border-radius:11px;background:#e8d9f6;pointer-events:none;transition:left 220ms ease,width 220ms ease}
+.slotArrival{animation:appear 220ms ease-out}
+.choices button,.actions :is(button,a){transition:background-color 160ms ease,scale 100ms ease}
+.choices button:active,.slots button:active,.actions :is(button,a):active{scale:.98}
+.bookingLink{display:inline-flex;align-items:center;gap:4px;padding:8px 7px;border-radius:12px;background:#eee3f9;color:#664092;flex:none}
+.bookingState{display:grid;place-items:center;width:22px;height:20px;border-block-end:2px solid #aa85c7}
+.bookingLink[data-pending=true] .bookingState{border-block-end-style:dashed;color:#79522c}
+.confirmed .bookingState{animation:agendaStamp 310ms cubic-bezier(.22,.72,.26,1.15)}
+.confirmed .bookingLink>svg:first-child{animation:linkCard 290ms ease-out}
+.confirmed .bookingLink>svg:last-child{animation:linkCalendar 290ms ease-out}
+.place svg{animation:pinLand 380ms ease-out}
+.waiting{position:relative;overflow:hidden;padding:0 0 8px;color:#62506f}
+.waiting::after{content:"";position:absolute;bottom:1px;left:0;width:38%;height:3px;border-radius:3px;background:#9270b8;animation:agendaSearch 1.15s ease-in-out infinite}
+.moveRoute{position:relative;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;container-type:inline-size}
+.moveTrack{position:absolute;inset-inline:20%;height:2px;background:#b9a2c9}
+.moveToken{position:relative;grid-column:2;justify-self:center;max-width:100%;padding:5px 8px;border:1px solid #d5c1e4;border-radius:10px;background:#f8edf9;color:#512f79;font-size:.81rem;font-weight:750;overflow-wrap:anywhere;animation:budgetMove 520ms cubic-bezier(.2,.68,.38,1)}
+.moveRoute[data-backward=true] .moveToken{grid-column:1;animation-name:budgetMoveBack}
+.marginComparison .margin{animation:marginSettle 380ms ease-out}
+.retained{border-inline-start:3px solid #80a58f;padding-inline-start:9px}
+.dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:7px}.dates:empty{display:none}
+.dates div{display:grid;gap:4px;padding:8px 10px;border-radius:9px;background:#f4ecfa}
+.dates small,.consulted{color:#5d456f}
+.consulted{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0;padding:0;list-style:none}
+.consulted li{padding:4px 8px;background:#f4ecfa;border-radius:8px;font-size:13px;font-weight:650}
+@keyframes budgetMove{from{transform:translateX(-50cqi);opacity:.5}to{transform:none;opacity:1}}
+@keyframes budgetMoveBack{from{transform:translateX(50cqi);opacity:.5}to{transform:none;opacity:1}}
+@keyframes agendaStamp{from{transform:scale(.62) rotate(-8deg);opacity:.55}to{transform:none;opacity:1}}
+@keyframes linkCard{from{transform:translateX(-6px)}to{transform:none}}
+@keyframes linkCalendar{from{transform:translateX(6px)}to{transform:none}}
+@keyframes pinLand{from{transform:translateY(-8px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes marginSettle{from{background:#e8d9f6}to{background:#f4ecfa}}
+@keyframes agendaSearch{from{transform:translateX(-80%)}to{transform:translateX(280%)}}
+@media(prefers-reduced-motion:reduce){
+  .dayThumb,.choices button,.actions :is(button,a){transition:none}
+  .slotArrival,.confirmed .bookingLink>svg,.confirmed .bookingState,.place svg,.waiting::after,.moveRoute .moveToken,.moveRoute[data-backward=true] .moveToken,.marginComparison .margin{animation:none}
+  .choices button:active,.slots button:active,.actions :is(button,a):active{scale:1}
+}

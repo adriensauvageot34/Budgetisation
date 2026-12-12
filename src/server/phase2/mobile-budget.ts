@@ -92,11 +92,19 @@ export function mobileBudgetSummary(data: Context, month: string) {
   });
   const targets: Partial<Record<AllocationPost, number>> = data.saved
     ? { ...allocationTargets(facts, draft), "other-leisure": draft.envelopes["other-leisure"].cents } : {};
+  const pleasurePosts = ["household-restaurants", "activities", "other-leisure"] as const;
+  const pleasureTarget = data.saved ? allocationTargets(facts, draft).leisure ?? null
+    : cents(data.stored.inputs.decision?.categoryTargets.leisure);
+  const pleasureEstimate = pleasurePosts.reduce((sum, key) => sum + facts.posts[key].estimate, 0);
+  const pleasureCommitted = pleasurePosts.reduce((sum, key) => sum + facts.posts[key].engaged, 0);
+  const pleasureBudget = pleasureTarget ?? (facts.central === null ? null : pleasureEstimate);
   const current = allocationBalance(facts, draft);
   const central = allocationBalance(facts, { ...draft, basis: "central" }).remainder;
   return { month, today: data.today, calculatedAt: new Date().toISOString(), revision: data.revision,
     margin: current.remainder, basis: draft.basis, central, prudent: allocationBalance(facts, { ...draft, basis: "prudent" }).remainder,
     minimum: draft.minimum, free: current.free, partial: facts.partial,
+    home: data.mobileHome && { ...data.mobileHome, pleasure: { target: pleasureTarget,
+      estimate: pleasureBudget, engaged: pleasureCommitted, remaining: pleasureBudget === null ? null : pleasureBudget - pleasureCommitted } },
     range: data.saved || !data.range ? null : { low: cents(data.range.expensive), high: cents(data.range.quiet) },
     bank: { amount: cents(data.bankBalance.amount), date: "asOfDate" in data.bankBalance ? data.bankBalance.asOfDate ?? null : null },
     nextFixed: data.nextFixed ? { label: data.nextFixed.label, date: data.nextFixed.date, amount: cents(data.nextFixed.amount) } : null,
@@ -128,7 +136,7 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const missingPrices = products.filter(row => row.price === null).map(row => row.label);
   const basketTotal = products.reduce((sum, row) => sum + (row.price ?? 0) * row.quantity, 0);
   const base = input.split ? input.split.savings + input.split.clothes + input.split.friends
-    : input.amount ?? (input.basket ? basketTotal : product ? product.price === null ? null : product.price * count
+    : (input.amount === undefined ? undefined : input.amount * (activity ? count : 1)) ?? (input.basket ? basketTotal : product ? product.price === null ? null : product.price * count
       : activity?.low != null && activity.high != null ? Math.round((activity.low + activity.high) * count / 2) : null);
   const already = input.replace ? input.basket ? products.reduce((sum, row) => sum + row.planned, 0) : product?.planned ?? 0 : 0;
   if (base === null) return { model, priceRequired: true as const, after: null, options: [] };

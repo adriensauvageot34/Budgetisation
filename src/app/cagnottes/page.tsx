@@ -194,7 +194,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       }))}
       overview={<section className={styles.monthPanel} aria-labelledby="savings-margin">
         <div className={styles.fundingLead}>
-          <div><h2>Reste à financer</h2><strong data-budget-amount="lead">{outstanding.unpriced && !outstanding.budget ? "À chiffrer" : savingsMoney(outstanding.remaining)}</strong></div>
+          <div><h2>{outstanding.unpriced && outstanding.budget ? "Reste sur les postes chiffrés" : "Reste à financer"}</h2><strong data-budget-amount="lead">{outstanding.unpriced && !outstanding.budget ? "À chiffrer" : savingsMoney(outstanding.remaining)}</strong></div>
           {outstanding.unpriced > 0 && <span>{outstanding.unpriced} {outstanding.unpriced === 1 ? "poste à chiffrer" : "postes à chiffrer"}</span>}
         </div>
         <div className={styles.marginHeading}>

@@ -9,6 +9,7 @@ import { productRows } from "@/domain/phase2/consumables";
 import { shoppingCategories, shoppingCategory, shoppingPlace, shoppingProducts } from "@/domain/phase2/consumables-shopping";
 import { parseShoppingCommand } from "@/domain/phase2/shopping-list";
 import { defaultMobileShortcuts } from "@/domain/phase2/consumables-mobile";
+import { cataloguePart, snapshotPart, stockCounts, stockReply } from "./android";
 
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
@@ -60,14 +61,38 @@ function shoppingPage(bootstrap: unknown, native: boolean) {
 }
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const android = url.searchParams.get("android") === "1";
   try {
     const bearer = request.headers.get("authorization");
-    const url = new URL(request.url);
     const view = url.searchParams.get("view") === "stock" ? "stock" : "courses";
     const access = await authorize(request);
+    if (!access && android) return stockReply({ code: "access" }, 401);
     if (!access) return bearer ? failed("Réimporte le fichier des raccourcis depuis Budgetisation.", 401)
       : Response.redirect(new URL("/connexion?retour=" + encodeURIComponent(url.pathname + url.search), url), 307);
-    if (url.searchParams.get("snapshot") === "1") return json(await readShoppingList(access));
+    const part = url.searchParams.get("part");
+    const after = url.searchParams.get("after");
+    const revision = url.searchParams.get("revision");
+    if (android && (after !== null && !/^[a-zA-Z0-9_:-]{1,120}$/u.test(after)
+      || revision !== null && !/^[a-f0-9]{64}$/u.test(revision)
+      || part === "snapshot" && (after === null) !== (revision === null)
+      || !["access", "catalogue", "snapshot", "counts"].includes(part ?? ""))) return stockReply({ code: "request" }, 400);
+    if (!android && url.searchParams.get("snapshot") === "1") return json(await readShoppingList(access));
+    const preferenceKey = "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
+    const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
+    const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
+    if (android && part !== "catalogue") {
+      const snapshot = await readShoppingList(access);
+      if (part === "snapshot") return snapshotPart(snapshot, after, revision);
+      if (part === "counts") {
+        const keys = [...new Set(url.searchParams.getAll("favourite").slice(0, 3))];
+        const stock = Object.fromEntries(keys.filter(key => /^[a-zA-Z0-9_:-]{1,120}$/u.test(key))
+          .map(key => [key, Object.hasOwn(snapshot.stock, key) ? snapshot.stock[key as keyof typeof snapshot.stock] : "unknown"]));
+        const counts = stockCounts(snapshot);
+        return stockReply(keys.length ? { ...counts, favouriteStates: stock } : counts);
+      }
+      return stockReply({ preferenceKey, favourites, categories: shoppingCategories, ...stockCounts(snapshot) });
+    }
     const [snapshot, places] = await Promise.all([
       readShoppingList(access),
       readMobilePlaces(access.client, access.householdId, access.timezone).catch(() => ({} as Awaited<ReturnType<typeof readMobilePlaces>>)),
@@ -79,16 +104,14 @@ export async function GET(request: Request) {
     const customCatalogue = Object.entries(snapshot.stockDetails).flatMap(([key, detail]) =>
       detail.customLabel ? [{ key, category: "home", label: detail.customLabel,
         art: "", store: "Supermarché" }] : []);
-    const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
-    const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
-    const preferenceKey = "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
+    if (android) return cataloguePart([...catalogue, ...customCatalogue], after);
     const bootstrap = { catalogue: [...catalogue, ...customCatalogue], favourites, categories: shoppingCategories, snapshot, preferenceKey };
     if (url.searchParams.get("format") === "json") return json(bootstrap);
     return new Response(shoppingPage({ ...bootstrap, catalogue, bearer, view }, !!bearer), {
       headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
     });
   } catch {
-    return failed("La liste de courses est indisponible.", 503);
+    return android ? stockReply({ code: "unavailable" }, 503) : failed("La liste de courses est indisponible.", 503);
   }
 }
 
@@ -111,6 +134,10 @@ export async function POST(request: Request) {
     const result = await updateShoppingList(access, command);
     if (result.updated && ["signal", "checkout", "restock", "observe-stock", "open-spare", "undo-stock"].includes(command.type))
       revalidatePath("/consommables");
+    if (new URL(request.url).searchParams.get("android") === "1") return stockReply({
+      added: result.added, updated: result.updated, conflicts: result.conflicts,
+      stockUndo: "stockUndo" in result ? result.stockUndo : undefined,
+    });
     return json(result);
   } catch (error) {
     if (error instanceof RangeError && error.message === "SHOPPING_EXTRA_LIMIT")

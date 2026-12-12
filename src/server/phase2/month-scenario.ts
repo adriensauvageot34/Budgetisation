@@ -440,7 +440,7 @@ function deriveEconomicPlan(forecast: MonthForecastSnapshot, inputs: MonthInputs
   const bankCash = projectBankCashAsOf({ context: asOf, savingsBudgetReservation: euros(savingsTotal),
     balance: planning.balance,
     income: resolveIncomeOccurrences(resources, evidence?.bankObservations ?? [], asOf), fixed: planning.fixedOccurrences,
-    expenses: plannedExpenses, matchedExpenseIds: reconciliation.matches.map(m => m.plannedExpenseId),
+    expenses: reconciliation.unmatchedExpenses, matchedExpenseIds: reconciliation.matches.map(m => m.plannedExpenseId),
     reconciliation: reconciliation.matches, observedPurchases: evidence?.currentEconomicEntries,
     essential: prediction?.essential ?? [], optional: prediction?.optional ?? [], forecastAvailable: prediction !== null }, path => { datedCash = path; });
   const observations = economicObservations(evidence?.currentEconomicEntries.filter(r => r.date <= asOfDate) ?? []);

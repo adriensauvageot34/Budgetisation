@@ -5,6 +5,7 @@ import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import type { EconomicReferenceEntry } from "./month-reference";
 import type { ObservationRef } from "./forecast-opportunities";
 import { forecastHistorySlot } from "./forecast-monthly-history";
+import { effectiveMobileCosts, projectMobilePaymentReconciliation } from "./mobile-payment-reconciliation";
 
 export type BankObservation = Readonly<{ id: string; date: string; amount: string; direction: "IN" | "OUT" | "TRANSFER";
   sourceSystem?: string | null;
@@ -53,9 +54,10 @@ export function coherentPlannedObservation(expense: Pick<PlannedExpenseScenarioE
     && (row.person === null || refs.some(id => personNames[id] === row.person));
 }
 export function reconcilePlannedObservations(expenses: readonly PlannedExpenseScenarioEntry[], observations: readonly EconomicReferenceEntry[],
-  matchesCategory: (key: string, row: EconomicReferenceEntry) => boolean, personNames: Readonly<Record<string, string>>) {
+  matchesCategory: (key: string, row: EconomicReferenceEntry) => boolean, personNames: Readonly<Record<string, string>>, monthSlices = true) {
   const facts = economicObservations(observations), candidates = new Map<string, { row: EconomicReferenceEntry; level: PlannedObservationMatch["level"] }[]>();
   for (const expense of expenses) {
+    if (expense.context?.mobilePayment) { candidates.set(expense.id, []); continue; }
     const link = expense.context?.realityLink;
     const gross = expense.costItems.reduce((n, item) => n.plus(plannedLineGross(item)), new Big(0));
     const refs = [...(expense.context?.participantPersonIds ?? []), ...(expense.context?.participantRefs ?? []).flatMap(r => r.kind === "HOUSEHOLD_PERSON" ? [r.personId] : [])];
@@ -90,8 +92,27 @@ export function reconcilePlannedObservations(expenses: readonly PlannedExpenseSc
       bankObserved: !row.purchaseEventId || row.bankPaymentObserved === true,
       unbookedBankAmount: row.fundingComplete ? row.funding?.BANK ?? "0.00" : null });
   }
+  const reserved = new Set(matches.map(match => (match.observedRef.kind === "OPERATION" ? "operation:" : "purchase:") + match.observedRef.id));
+  const paymentReviews = projectMobilePaymentReconciliation(expenses, facts, reserved, monthSlices);
+  const remainingMobile = new Map<string, readonly PlannedExpenseScenarioEntry["costItems"][number][]>();
+  for (const [id, card] of paymentReviews) {
+    const costs = effectiveMobileCosts(card);
+    remainingMobile.set(id, costs);
+    if (costs.length || !card.reviews.length || card.reviews.some(row => !row.observed)) continue;
+    const first = card.reviews[0]!.observed!;
+    const matched = card.reviews.reduce((sum, row) => sum + (row.observed?.amount ?? 0), 0);
+    const declared = card.reviews.reduce((sum, row) => sum + row.declared, 0);
+    const variance = card.reviews.reduce((sum, row) => sum + (row.observed?.difference ?? 0), 0);
+    matches.push({ plannedExpenseId: id, observedRef: { kind: first.id.startsWith("purchase:") ? "PURCHASE_EVENT" : "OPERATION", id: first.id.split(":")[1]! },
+      plannedEconomic: (declared / 100).toFixed(2), observedEconomic: ((declared + variance) / 100).toFixed(2),
+      variance: (variance / 100).toFixed(2), declared: true, level: card.state.matched.size ? "USER_CONFIRMED" : "EXACT_UNIQUE",
+      bankObserved: true, unbookedBankAmount: (matched / 100).toFixed(2) });
+  }
   const matchedIds = new Set(matches.map(m => m.plannedExpenseId));
-  return { matches, unmatchedExpenses: expenses.filter(e => !matchedIds.has(e.id)),
+  return { matches, paymentReviews, unmatchedExpenses: expenses.flatMap(expense => {
+    const costs = remainingMobile.get(expense.id);
+    return matchedIds.has(expense.id) ? [] : costs ? [{ ...expense, costItems: costs }] : [expense];
+  }),
     candidates: [...candidates.entries()].filter(([id, rows]) => !matchedIds.has(id) && rows.length).map(([id, rows]) => ({ plannedExpenseId: id, observedIds: rows.map(r => economicObservationIdentity(r.row)) })) };
 }
 

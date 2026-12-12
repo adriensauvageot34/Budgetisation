@@ -1,5 +1,7 @@
 package fr.budgetisation.mobile;
 
+import android.content.Context;
+
 import android.webkit.CookieManager;
 
 import org.json.JSONObject;
@@ -15,6 +17,16 @@ final class BudgetApi {
     static final String ORIGIN = ShoppingApi.ORIGIN;
     static final String LOGIN = "/connexion?retour=%2Fbudget-mobile%2Fconnecte";
 
+    static void rememberSession(Context context, boolean connected) {
+        context.getSharedPreferences("budget-session", Context.MODE_PRIVATE).edit().putBoolean("validated", connected).apply();
+    }
+
+    static boolean sessionKnown(Context context) {
+        if (!context.getSharedPreferences("budget-session", Context.MODE_PRIVATE).getBoolean("validated", false)) return false;
+        String cookie = CookieManager.getInstance().getCookie(ORIGIN + "/api/mobile/budget");
+        return cookie != null && !cookie.isEmpty();
+    }
+
     static final class Failure extends IOException {
         final int status;
         Failure(int status, String message) {
@@ -24,15 +36,35 @@ final class BudgetApi {
     }
 
     static JSONObject load(String month, JSONObject trial) throws Exception {
+        return send("/api/mobile/budget" + (month == null ? "" : "?month=" + month), trial, 12000);
+    }
+
+    static JSONObject payment(String month, String card, JSONObject command) throws Exception {
+        return send("/api/mobile/budget/payment?month=" + month + (card == null ? "" : "&card=" + card), command, 15000);
+    }
+
+    static JSONObject reminder(String month, String card) throws Exception {
+        return send("/api/mobile/budget/payment?month=" + month + "&card=" + card, null, 4000);
+    }
+
+    static JSONObject receipt(String photo) throws Exception {
+        return send("/api/mobile/budget/receipt", ShoppingApi.object("photo", photo), 27000);
+    }
+
+    static JSONObject paymentPhoto(String month, String card, String ticket) throws Exception {
+        return send("/api/mobile/budget/payment?month=" + month + "&card=" + card + "&ticket=" + ticket, null, 12000);
+    }
+
+    private static JSONObject send(String resource, JSONObject trial, int timeout) throws Exception {
         CookieManager cookies = CookieManager.getInstance();
-        String path = ORIGIN + "/api/mobile/budget" + (month == null ? "" : "?month=" + month);
+        String path = ORIGIN + resource;
         String cookie = cookies.getCookie(path);
         if (cookie == null || cookie.isEmpty()) throw new Failure(401, "Connecte-toi au budget.");
         HttpURLConnection connection = (HttpURLConnection) URI.create(path).toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(5000);
-            connection.setReadTimeout(12000);
+            connection.setReadTimeout(timeout);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Cookie", cookie);
             if (trial != null) {

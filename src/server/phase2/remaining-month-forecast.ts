@@ -9,7 +9,7 @@ import { FORECAST_POLICY, occurrenceDistribution, type OccurrenceDistribution } 
 import { forecastTemporalPolicy, type ForecastTemporalMode } from "./forecast-temporal-policy";
 import { makeAsOfContext, opportunityState, requiredForecastSources, safeToExpire, emptyCostRange, sumCostRanges,
   type AsOfContext, type EvidenceSource, type SourceCoverage, type ForecastOpportunity, type OpportunityState } from "./forecast-opportunities";
-import { economicObservations, reconcilePlannedObservations, type BankObservation, type PlannedObservationMatch } from "./planned-observation-reconciliation";
+import { economicObservationIdentity, economicObservations, reconcilePlannedObservations, type BankObservation, type PlannedObservationMatch } from "./planned-observation-reconciliation";
 import { cashFuelSubcategory, forecastHistorySlot, historicalMonthRange, isAdditionalLeisure, isForecastFuelUsage, isOtherConstraint, monthlyEssentialKey, monthlyFuelKey, monthlyHistoricalKeys,
   monthlyLeisureKey, MONTHLY_FORECAST_FIRST_TARGET, type HistoricalMonthRange } from "./forecast-monthly-history";
 import { forecastFuelUse, type ForecastFuelUse } from "./forecast-fuel-use";
@@ -489,7 +489,15 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
   const absorbedByHabit = sumCostRanges([...categories.map(c => c.absorbedByHabit), range(() => cardFuelUsage)]);
   const gross = activeExpenses.reduce((n, e) => e.costItems.reduce((s, i) => s.plus(plannedLineGross(i)), n), new Big(0));
   const projectImpact = range(k => gross.minus(absorbedByHabit[k]));
-  const essentialProvision = sumCostRanges(essential.map(c => c.baselineProvision)), optionalProvision = sumCostRanges(optional.map(c => c.baselineProvision));
+  // An imported debit replaces the declared amount even when its category has no forecast envelope.
+  const reconciledDebits = new Set([...reconciliation.paymentReviews.values()].flatMap(card =>
+    card.reviews.flatMap(review => review.observed ? [review.observed.id] : [])));
+  const outsideBaseline = economicObservations(current).filter(row => reconciledDebits.has(economicObservationIdentity(row))
+    && !categories.some(category => matchesForecastCategory(category.key, row)))
+    .reduce((sum, row) => sum.plus(row.amount), new Big(0));
+  const essentialProvision = sumCostRanges(essential.map(c => c.baselineProvision));
+  const usualOptional = sumCostRanges(optional.map(c => c.baselineProvision));
+  const optionalProvision = range(key => outsideBaseline.plus(usualOptional[key]));
   const fuel = essential.find(category => category.key === monthlyFuelKey);
   const fuelUse = fuel ? forecastFuelUse(evidence, allDays, asOf, fuel.projectedMonth) : undefined;
   return { essential, optional, modelVersion: policy.modelVersion, forecastTemporalMode: policy.mode, temporalMode: context.temporalMode, asOfContext: context,
@@ -497,7 +505,8 @@ export function forecastRemainingMonth(reference: MonthReferencePlan, evidence: 
       low: { essential: essentialProvision.low, optional: optionalProvision.low, impact: projectImpact.low },
       high: { essential: essentialProvision.high, optional: optionalProvision.high, impact: projectImpact.high } },
     essentialProvision, optionalProvision, projectImpact, absorbedByHabit, essentialRemaining: sumCostRanges(essential.map(c => c.remaining)), optionalRemaining: sumCostRanges(optional.map(c => c.remaining)),
-    importedEssential: money(essential.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))), importedOptional: money(optional.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))),
+    importedEssential: money(essential.reduce((n, c) => n.plus(c.observedEconomic), new Big(0))),
+    importedOptional: money(optional.reduce((n, c) => n.plus(c.observedEconomic), outsideBaseline)),
     remainingDays: days.length, remainingWorkdays: working.length, observedThrough: evidence.latestObservedBookingDate ?? evidence.observedThrough,
     latestObservedBookingDate: evidence.latestObservedBookingDate ?? evidence.observedThrough,
     ...(fuelPurchaseHistory ? { fuelPurchaseHistory, fuelUse, fuelUsageIncluded: money(cardFuelUsage) } : {}),

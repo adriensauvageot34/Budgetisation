@@ -8,6 +8,8 @@ import type { PlannedExpenseScenarioEntry } from "./planned-expenses";
 import { economicObservations, type BankObservation, type FixedOccurrence, type PlannedObservationMatch } from "./planned-observation-reconciliation";
 import type { EconomicReferenceEntry } from "./month-reference";
 import type { RemainingCategory, FundingRange } from "./remaining-month-forecast";
+import { mobilePaymentState, paymentCash } from "@/domain/phase2/mobile-payment";
+import { paymentLineId } from "./mobile-payment-reconciliation";
 
 export type MoneyKnowledge = Readonly<{ status: "KNOWN"; amount: string; asOfDate?: string; provenance: readonly string[] }>
   | Readonly<{ status: "UNKNOWN"; amount: null; reason: string }>;
@@ -86,16 +88,34 @@ export function projectBankCashAsOf(input: { context: AsOfContext; balance: Mone
     else if (item.state === "OVERDUE_UNOBSERVED" || item.state === "PENDING_OBSERVATION") missing.add("Débits passés à confirmer");
   }
   let planned = new Big(0), pending = new Big(0);
-  for (const expense of input.expenses.filter(e => !input.matchedExpenseIds.includes(e.id))) for (const item of expense.costItems) {
-    if (costItemCashTreatment(item) === "ECONOMIC_ONLY") continue;
-    const bank = (item.fundingAllocations ?? [{ source: "BANK", amount: plannedLineGross(item) }]).filter(a => a.source === "BANK").reduce((n, a) => n.plus(a.amount), new Big(0));
-    if (expense.status === "DECLARED_REALIZED") pending = pending.plus(bank);
-    else {
-      planned = planned.plus(bank);
-      const repair = expense.context?.repair;
-      const deposit = repair?.deposit?.costItemId === item.id ? repair.deposit : undefined;
-      dateMovement(deposit?.date ?? expense.plannedDate, bank.neg().toFixed(2),
-        deposit ? "Acompte garage" : repair ? "Paiement de la réparation" : "Achat prévu", true);
+  for (const expense of input.expenses.filter(e => !input.matchedExpenseIds.includes(e.id))) {
+    const ledger = expense.context?.mobilePayment;
+    const cashByLine = new Map<string, number>();
+    if (ledger) for (const payment of mobilePaymentState(ledger).payments) {
+      let cash = paymentCash(payment);
+      for (let index = 0; index < payment.lines.length; index++) {
+        const item = expense.costItems.find(row => row.id === paymentLineId(payment.id, index));
+        if (!item) continue;
+        const bank = item.fundingAllocations?.find(part => part.source === "BANK")?.amount ?? "0";
+        const covered = Math.min(cash, Math.round(Number(bank) * 100));
+        cashByLine.set(item.id, covered);
+        cash -= covered;
+      }
+    }
+    for (const item of expense.costItems) {
+      if (costItemCashTreatment(item) === "ECONOMIC_ONLY") continue;
+      const bank = (item.fundingAllocations ?? [{ source: "BANK", amount: plannedLineGross(item) }])
+        .filter(a => a.source === "BANK").reduce((n, a) => n.plus(a.amount), new Big(0));
+      const cash = cashByLine.get(item.id);
+      if (cash !== undefined) pending = pending.plus(bank.minus((cash / 100).toFixed(2)));
+      else if (expense.status === "DECLARED_REALIZED") pending = pending.plus(bank);
+      else {
+        planned = planned.plus(bank);
+        const repair = expense.context?.repair;
+        const deposit = repair?.deposit?.costItemId === item.id ? repair.deposit : undefined;
+        dateMovement(deposit?.date ?? expense.plannedDate, bank.neg().toFixed(2),
+          deposit ? "Acompte garage" : repair ? "Paiement de la réparation" : "Achat prévu", true);
+      }
     }
   }
   const unbookedPurchases = economicObservations((input.observedPurchases ?? []).filter(r => r.date <= input.context.today

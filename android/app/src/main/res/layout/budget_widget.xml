@@ -1,35 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp"
+    android:orientation="vertical" android:paddingHorizontal="10dp" android:paddingVertical="7dp"
     android:background="@drawable/widget_background">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center_vertical" android:orientation="horizontal">
-        <TextView android:id="@+id/budget_widget_title" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="Marge du mois" android:textColor="#50366B"
-            android:textSize="12sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
-        <TextView android:id="@+id/budget_widget_stamp" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:visibility="gone" android:textColor="#655671"
-            android:textSize="10sp" android:layout_marginStart="4dp" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView android:id="@+id/budget_widget_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="Marge prévue" android:textColor="#50366B"
+                android:textSize="12sp" android:textStyle="bold" android:maxLines="1" />
+            <TextView android:id="@+id/budget_widget_amount" android:layout_width="match_parent"
+                android:layout_height="26dp" android:gravity="center_vertical"
+                android:text="•••• €" android:textColor="#2C2138" android:textStyle="bold" android:textSize="24sp"
+                android:fontFeatureSettings="tnum" android:maxLines="1" android:autoSizeTextType="uniform"
+                android:autoSizeMaxTextSize="24sp" android:autoSizeMinTextSize="14sp" android:autoSizeStepGranularity="1sp" />
+        </LinearLayout>
+        <ImageView android:id="@+id/budget_widget_art" android:layout_width="39dp"
+            android:layout_height="39dp" android:scaleType="fitCenter"
+            android:src="@drawable/budget_purse" android:importantForAccessibility="no" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-        android:gravity="center_vertical" android:orientation="vertical" android:layout_marginTop="2dp">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:gravity="center_vertical" android:orientation="horizontal">
-            <TextView android:id="@+id/budget_widget_amount" android:layout_width="0dp"
-                android:layout_weight="1" android:layout_height="36dp" android:gravity="center_vertical"
-                android:text="•••• €" android:textColor="#2C2138" android:textStyle="bold" android:textSize="26sp"
-                android:fontFeatureSettings="tnum" android:maxLines="1" android:autoSizeTextType="uniform"
-                android:autoSizeMaxTextSize="26sp" android:autoSizeMinTextSize="14sp" android:autoSizeStepGranularity="1sp" />
-            <ImageView android:id="@+id/budget_widget_art" android:layout_width="38dp"
-                android:layout_height="38dp" android:layout_marginStart="3dp" android:scaleType="fitCenter"
-                android:src="@drawable/budget_purse" android:importantForAccessibility="no" />
+        android:gravity="center_vertical" android:orientation="vertical">
+        <LinearLayout android:id="@+id/budget_widget_event" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal" android:paddingVertical="1dp">
+            <TextView android:id="@+id/budget_widget_detail" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="Montants masqués" android:textColor="#37244C"
+                android:textSize="12sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" />
+            <TextView android:id="@+id/budget_widget_date" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginStart="5dp" android:textColor="#563F6A"
+                android:textSize="10sp" android:maxLines="1" />
         </LinearLayout>
-        <TextView android:id="@+id/budget_widget_detail" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:text="Montants masqués" android:textColor="#574467"
-            android:textSize="11sp" android:maxLines="2" android:ellipsize="end" />
+        <TextView android:id="@+id/budget_widget_stamp" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#624F70"
+            android:textSize="10sp" android:maxLines="1" />
+        <TextView android:id="@+id/budget_widget_partial" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#624F70" android:visibility="gone"
+            android:text="Prévisions partielles" android:textSize="10sp" android:maxLines="1" />
     </LinearLayout>
-    <TextView android:id="@+id/budget_widget_trial" android:layout_width="match_parent" android:layout_height="40dp"
-        android:layout_marginTop="5dp" android:gravity="center" android:text="Simuler un achat"
-        android:textStyle="bold" android:textColor="#50366B" android:textSize="12sp" android:background="@drawable/widget_button" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="31dp" android:layout_marginTop="3dp"
+        android:orientation="horizontal">
+        <TextView android:id="@+id/budget_widget_trial" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:text="Tester"
+            android:textStyle="bold" android:textColor="#50366B" android:textSize="12sp" android:background="@drawable/widget_button" />
+        <TextView android:id="@+id/budget_widget_review" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:layout_marginStart="5dp" android:gravity="center"
+            android:visibility="gone" android:text="À déclarer" android:maxLines="1"
+            android:textStyle="bold" android:textColor="#50366B" android:textSize="12sp" android:background="@drawable/widget_button" />
+    </LinearLayout>
 </LinearLayout>

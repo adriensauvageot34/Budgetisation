@@ -44,21 +44,28 @@ function ProjectAmounts({ total }: { total: ReturnType<typeof summarizeSavingsGo
       <dd>{total.budget || !total.unpriced ? savingsMoney(total.budget) : "À chiffrer"}</dd></div>
     <div><dt>Déjà acheté</dt><dd>{savingsMoney(total.purchased)}</dd></div>
     <div><dt>Disponible sur le livret</dt><dd>{savingsMoney(total.saved)}</dd></div>
-    <div data-funding-remainder><dt>Reste à financer</dt><dd data-budget-amount="comparison">{total.unpriced && !total.budget ? "À chiffrer" : savingsMoney(total.remaining)}</dd></div>
+    <div data-funding-remainder><dt>{total.unpriced && total.budget ? "Reste sur les postes chiffrés" : "Reste à financer"}</dt>
+      <dd data-budget-amount="comparison">{total.unpriced && !total.budget ? "À chiffrer" : savingsMoney(total.remaining)}</dd></div>
   </dl>;
 }
 
 function ProgressSummary({ total, label }: { total: ReturnType<typeof summarizeSavingsGoals>; label: string }) {
+  const pending = total.unpriced > 0;
+  const pricedCovered = pending && total.percent === 100 && total.remaining === 0;
   return <div className={styles.projectProgress}>
+    {pending && <p className={styles.fundingUnknown}>
+      <strong>Financement global à déterminer</strong>
+      <span>{total.unpriced} {total.unpriced === 1 ? "poste à chiffrer" : "postes à chiffrer"}</span>
+    </p>}
     <p>
-      {total.percent !== null && <span>{total.percent} % financés{total.unpriced > 0 ? " sur les postes chiffrés" : ""}</span>}
+      {total.percent !== null && <span>{pricedCovered ? "Postes chiffrés couverts" : `${total.percent} % financés${pending ? " sur les postes chiffrés" : ""}`}</span>}
       {total.count > 0 && <span className={styles.purchaseCount}>{total.completed} sur {total.count} {total.count > 1 ? "achats terminés" : "achat terminé"}</span>}
-      {total.unpriced > 0 && <span>{total.unpriced} {total.unpriced === 1 ? "poste à chiffrer" : "postes à chiffrer"}</span>}
       {total.estimated > 0 && <span>{total.estimated} {total.estimated === 1 ? "budget estimé" : "budgets estimés"}</span>}
       {total.optional > 0 && <span>{total.optional} {total.optional === 1 ? "poste facultatif" : "postes facultatifs"}</span>}
       {total.exceeded > 0 && <span className={styles.overrun}>{savingsMoney(total.exceeded)} de dépassement</span>}
     </p>
-    <FundingTrack budget={total.budget} funded={total.covered} planned={total.plannedWithinTarget} label={`Financement · ${label}`} />
+    <FundingTrack budget={total.budget} funded={total.covered} planned={total.plannedWithinTarget}
+      label={`${pending ? "Financement des postes chiffrés" : "Financement"} · ${label}`} />
   </div>;
 }
 

@@ -50,7 +50,7 @@ export function planEffectiveSimulation(stored: StoredPlan, world: PlanningWorld
       throw new TypeError("PLANNED_EFFECTIVE_PLAN_STALE");
   };
   return {owner:"PLAN_V1" as const,revisionId:revision.planRevisionId,baseDigest,choiceAuthorityDigest,ownership,
-    forecast:world.forecast,inputs:world.monthInputs,expenses:world.externalIntents,asOf:world.asOfDate,
+    forecast:world.forecast,inputs:world.monthInputs,expenses:world.externalIntents,asOf:world.asOfDate,semanticState:revision.semanticState,
     evaluate,assertCurrent,
     assertIndependent(id:string) {
       if(current.compiled.contexts.some(c=>c.externalIntentId===id)||current.compiled.journeys.some(j=>j.externalExpenseId===id))
@@ -68,7 +68,7 @@ export async function loadEffectiveMonthSimulation(deps: EffectiveMonthDependenc
   if(direct.forecast.meta.targetMonth!==month)throw new TypeError("PLANNED_EFFECTIVE_SCOPE_INVALID");
   if(!stored?.activeRevision) return {owner:"DIRECT_V2" as const,revisionId:null,baseDigest:null,
     ownership:{categoryKeys:[] as string[],savingsIds:[] as string[]},forecast:direct.forecast,inputs:direct.monthInputs,
-    expenses:direct.externalIntents,asOf:direct.asOfDate,
+    expenses:direct.externalIntents,asOf:direct.asOfDate,semanticState:null,
     evaluate(inputs=direct.monthInputs,expenses=direct.externalIntents):{scenario:MonthScenario;economicKnown:boolean;preview:null} {
       if(expenses.some(e=>e.householdId!==household||e.targetMonth!==month))throw new TypeError("PLANNED_EFFECTIVE_SCOPE_INVALID");
       return {scenario:deriveMonthScenario(direct.forecast,inputs,null,direct.asOfDate,expenses),economicKnown:true,preview:null};

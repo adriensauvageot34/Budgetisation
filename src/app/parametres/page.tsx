@@ -32,6 +32,7 @@ export default async function SettingsPage({ searchParams }: {
   return <section className="space-y-5">
     <h1 className="text-2xl font-black">Référentiel des marchands</h1>
     <nav aria-label="Vues du référentiel" className="flex flex-wrap gap-2">
+      <Link href="/agenda" className="button-ghost">Google Agenda</Link>
       <Link href="/parametres" className="button-ghost" aria-current={!generation ? "page" : undefined}>Toutes les fiches</Link>
       <Link href="/parametres?vue=generation" className="button-ghost" aria-current={generation ? "page" : undefined}>À illustrer</Link>
     </nav>

@@ -114,6 +114,9 @@
 .projectProgress p { display: flex; gap: 4px 12px; flex-wrap: wrap; }
 .projectProgress p span { font-size: .745rem; color: var(--theme-ink); font-weight: 680; background: #fffbffca; border-radius: 6px; padding: 1px 4px; }
 .projectProgress p .purchaseCount { background: var(--theme-surface); border: 1px solid var(--theme-line); }
+.projectProgress .fundingUnknown { align-items: baseline; margin-bottom: 5px; color: #713e1b; }
+.projectProgress .fundingUnknown strong { font-size: .79rem; }
+.projectProgress .fundingUnknown span { background: #faedd9; color: inherit; }
 .projectProgress p .overrun { background: #fff0ec; color: #903b25; }
 .topicHeader .projectProgress, .topicHeader .projectTotals { width:100%; }
 .topicHeader .projectTotals dd { font-size:.86rem; }

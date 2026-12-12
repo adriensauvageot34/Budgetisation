@@ -21,6 +21,7 @@ public final class ShoppingWidget extends AppWidgetProvider {
     private static final int[] SLOTS = {R.id.widget_one, R.id.widget_two, R.id.widget_three};
     private static final int[] TILES = {R.id.widget_tile_one, R.id.widget_tile_two, R.id.widget_tile_three};
     private static final int[] LABELS = {R.id.widget_label_one, R.id.widget_label_two, R.id.widget_label_three};
+    private static final int[] STATES = {R.id.widget_state_one, R.id.widget_state_two, R.id.widget_state_three};
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         renderAll(context);
@@ -46,7 +47,7 @@ public final class ShoppingWidget extends AppWidgetProvider {
             try {
                 String token = access.load();
                 if (token == null) throw new IllegalStateException("Missing access");
-                JSONObject snapshot = new ShoppingApi(token).snapshot();
+                JSONObject snapshot = new ShoppingApi(token).widgetCounts(favouriteKeys(app));
                 if (access.configured() && before == access.preferences.getLong("widget_synced_at", 0)) save(app, snapshot);
             } catch (Exception ignored) {
                 if (before == access.preferences.getLong("widget_synced_at", 0)) markStale(app);
@@ -57,11 +58,19 @@ public final class ShoppingWidget extends AppWidgetProvider {
         }, "shopping-widget-refresh").start();
     }
 
+    static String[] favouriteKeys(Context context) {
+        String[] keys = new String[SLOTS.length];
+        for (int i = 0; i < keys.length; i++) keys[i] = StockExperience.favourite(context, i).key();
+        return keys;
+    }
+
+    static void pin(Context context) { WidgetsActivity.pin(context, ShoppingWidget.class); }
+
     static void save(Context context, JSONObject snapshot) {
         JSONObject lines = snapshot.optJSONObject("lines");
         JSONObject stock = snapshot.optJSONObject("stock");
-        int todo = 0;
-        int missing = 0;
+        int todo = snapshot.optInt("todo");
+        int missing = snapshot.optInt("missing");
         if (lines != null) {
             var keys = lines.keys();
             while (keys.hasNext()) {
@@ -76,7 +85,13 @@ public final class ShoppingWidget extends AppWidgetProvider {
                 if (state.equals("soon") || state.equals("empty")) missing++;
             }
         }
-        new DeviceAccess(context).preferences.edit().putInt("widget_todo", todo).putInt("widget_missing", missing)
+        var editor = new DeviceAccess(context).preferences.edit();
+        JSONObject favouriteStates = snapshot.optJSONObject("favouriteStates");
+        if (stock != null || favouriteStates != null) {
+            JSONObject states = stock == null ? favouriteStates : stock;
+            for (String key : favouriteKeys(context)) editor.putString("widget_favourite_" + key, states.optString(key, "unknown"));
+        }
+        editor.putInt("widget_todo", todo).putInt("widget_missing", missing)
                 .putLong("widget_synced_at", System.currentTimeMillis()).putBoolean("widget_stale", false).apply();
         renderAll(context);
     }
@@ -93,17 +108,37 @@ public final class ShoppingWidget extends AppWidgetProvider {
     }
 
     private static void render(Context context, AppWidgetManager manager, int id) {
+        Bundle options = manager.getAppWidgetOptions(id);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            java.util.ArrayList<android.util.SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
+            if (sizes != null && !sizes.isEmpty()) {
+                var views = new java.util.LinkedHashMap<android.util.SizeF, RemoteViews>();
+                for (android.util.SizeF size : sizes) views.put(size, view(context, id, size.getHeight()));
+                manager.updateAppWidget(id, views.size() == 1 ? views.values().iterator().next() : new RemoteViews(views));
+                return;
+            }
+        }
+        manager.updateAppWidget(id, view(context, id, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 175)));
+    }
+
+    static RemoteViews preview(Context context, boolean large) { return view(context, -103, large ? 207 : 127); }
+
+    private static RemoteViews view(Context context, int id, float height) {
         DeviceAccess access = new DeviceAccess(context);
         var prefs = access.preferences;
         boolean populated = access.configured() && prefs.contains("widget_synced_at");
         boolean stale = access.configured() && (prefs.getBoolean("widget_stale", false)
                 || (populated && System.currentTimeMillis() - prefs.getLong("widget_synced_at", 0) > 60 * 60 * 1000));
         RemoteViews card = new RemoteViews(context.getPackageName(), R.layout.shopping_widget);
-        card.setTextViewText(R.id.widget_title,
-                !access.configured() ? "Connecter Budgetisation" : stale ? "À actualiser" : "Budgetisation");
+        card.setTextViewText(R.id.widget_title, !access.configured() ? "Stock à connecter" : "Stock");
         int missing = populated ? prefs.getInt("widget_missing", 0) : 0;
+        String shortage = !populated ? "À vérifier" : missing == 0 ? "Aucun manque" : missing + (missing == 1 ? " produit manque" : " produits manquent");
+        if (stale) shortage += " · à actualiser";
+        card.setTextViewText(R.id.widget_status, shortage);
         card.setTextViewText(R.id.widget_courses, "Signaler");
-        card.setTextViewText(R.id.widget_stock, missing > 0 ? "Stock · " + missing : "À vérifier");
+        boolean largeText = context.getResources().getConfiguration().fontScale >= 1.3f;
+        card.setTextViewText(R.id.widget_stock, largeText || height < 117 ? "Stock" : "Voir le stock");
+        card.setContentDescription(R.id.widget_stock, "Voir le stock");
         card.setOnClickPendingIntent(R.id.widget_title, launch(context, id, 0, "stock", null, false));
         card.setOnClickPendingIntent(R.id.widget_courses, launch(context, id, 1, "signal", null, false));
         card.setOnClickPendingIntent(R.id.widget_stock, launch(context, id, 2, "stock", null, false));
@@ -111,10 +146,13 @@ public final class ShoppingWidget extends AppWidgetProvider {
         PendingIntent refresh = access.configured() ? PendingIntent.getBroadcast(context, id, update,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT) : launch(context, id, 0, "stock", null, false);
         card.setOnClickPendingIntent(R.id.widget_refresh, refresh);
-        int height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 175);
-        card.setViewVisibility(R.id.widget_favourites, height >= 150 ? View.VISIBLE : View.GONE);
+        card.setOnClickPendingIntent(R.id.widget_status, launch(context, id, 2, "stock", null, false));
+        card.setViewVisibility(R.id.widget_favourites, View.VISIBLE);
         String room = prefs.getString("stock_audit_label", "");
-        card.setViewVisibility(R.id.widget_resume, height >= 190 && !room.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean resume = height >= 195 && !room.isEmpty();
+        boolean showArt = height - (resume ? 30 : 0) >= (largeText ? 195 : 174);
+        for (int icon : SLOTS) card.setViewVisibility(icon, showArt ? View.VISIBLE : View.GONE);
+        card.setViewVisibility(R.id.widget_resume, resume ? View.VISIBLE : View.GONE);
         card.setTextViewText(R.id.widget_resume, "Reprendre · " + room);
         card.setOnClickPendingIntent(R.id.widget_resume, launch(context, id, 6, "resume", null, false));
         for (int i = 0; i < SLOTS.length; i++) {
@@ -128,12 +166,15 @@ public final class ShoppingWidget extends AppWidgetProvider {
                 card.setImageViewBitmap(SLOTS[i], scale >= 1 ? bitmap : Bitmap.createScaledBitmap(bitmap,
                         Math.max(1, Math.round(scale * bitmap.getWidth())), Math.max(1, Math.round(scale * bitmap.getHeight())), true));
             }
-            String label = p.label() + (p.quick() ? " bientôt" : "");
-            card.setTextViewText(LABELS[i], label);
-            card.setContentDescription(TILES[i], p.quick() ? label : "Signaler " + label);
+            String state = populated ? prefs.getString("widget_favourite_" + p.key(), "unknown") : "unknown";
+            String label = switch (state) { case "empty" -> "Épuisé"; case "soon" -> "Un peu"; case "enough" -> "Assez"; default -> "À vérifier"; };
+            card.setTextViewText(LABELS[i], largeText && "binBags".equals(p.key()) ? "Sacs" : p.label());
+            card.setTextViewText(STATES[i], label);
+            card.setTextColor(STATES[i], state.equals("empty") ? 0xFF85324D : state.equals("soon") ? 0xFF82490D : state.equals("enough") ? 0xFF24634F : 0xFF665770);
+            card.setContentDescription(TILES[i], p.label() + " · " + label + (p.quick() ? " · Signaler Un peu directement" : " · Ouvrir le signalement"));
             card.setOnClickPendingIntent(TILES[i], launch(context, id, i + 3, "stock", p.key(), p.quick()));
         }
-        manager.updateAppWidget(id, card);
+        return card;
     }
 
     static int art(String key) {

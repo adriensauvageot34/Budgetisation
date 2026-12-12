@@ -28,6 +28,7 @@ export function forecastPlanContexts(preview: { compiled: Pick<CompiledSemanticP
       label: typeof source.fields.label === "string" ? source.fields.label
       : components[0]?.label ?? "Carte à compléter",
       date: isForecastDate(fields.plannedDate) ? fields.plannedDate : null,
+      time: typeof fields.plannedTime === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(fields.plannedTime) ? fields.plannedTime : null,
       endDate: isForecastDate(fields.endDate) ? fields.endDate : null,
       missingPlace: physical && !fields.placeRef && !fields.establishmentRef && !fields.address && !fields.city && !fields.place,
       goalPost: plannedContextGoal(source.templateKey, fields.budgetDomain),

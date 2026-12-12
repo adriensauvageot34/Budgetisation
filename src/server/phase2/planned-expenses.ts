@@ -1,4 +1,8 @@
 import "server-only";
+import { parsePlannedBudgetFunding, plannedBudgetCharges } from "@/domain/phase2/planned-budget-funding";
+import { parseMobilePaymentLedger } from "@/domain/phase2/mobile-payment";
+import { agendaLinkSchema, placeLink } from "@/domain/phase2/outing-agenda";
+import { agendaBudgetSlice } from "./agenda-budget-slices";
 
 import { randomUUID } from "node:crypto";
 import Big from "big.js";
@@ -182,9 +186,16 @@ export function parsePlannedExpenseDraft(value: unknown, targetMonth: string,
   keysOnly(contextRaw, ["participantPersonIds", "travellingParticipantPersonIds", "additionalGuestCount", "personVisited", "participantRefs", "host", "hostParticipates", "visitedPersonParticipates", "transportMode",
     "place", "purchaseMode", "housePartyPlaceMode", "visitFormat", "socialOccasion", "occasionLabel",
     "deliveryProviderKey", "deliveryProvider", "seller", "gift", "childLocalPlaceRefs", "route", "visitTiming",
-    "companionMode", "groceriesNature", "workMealMode", "outingKind", "eventName", "endDate", "noExpense", "purchaseDescription", "restaurant", "project", "realityLink", "cancelledAt", "savingsFunding", "repair"],
+    "companionMode", "groceriesNature", "workMealMode", "outingKind", "eventName", "endDate", "noExpense", "purchaseDescription", "restaurant", "project", "realityLink", "cancelledAt", "savingsFunding", "repair", "budgetFunding", "mobilePayment", "agenda", "sharedPlaceLink"],
   "PLANNED_EXPENSE_CONTEXT_FIELDS_INVALID");
   const context: { -readonly [K in keyof PlannedExpenseContext]?: PlannedExpenseContext[K] } = {};
+  if (contextRaw.mobilePayment !== undefined) context.mobilePayment = parseMobilePaymentLedger(contextRaw.mobilePayment);
+  if (contextRaw.agenda !== undefined) context.agenda = agendaLinkSchema.parse(contextRaw.agenda);
+  if (contextRaw.sharedPlaceLink !== undefined) context.sharedPlaceLink = placeLink.parse(contextRaw.sharedPlaceLink);
+  if (contextRaw.budgetFunding !== undefined) {
+    const funding = parsePlannedBudgetFunding(contextRaw.budgetFunding);
+    if (plannedBudgetCharges(funding, costItems)) context.budgetFunding = funding;
+  }
   if (contextRaw.savingsFunding !== undefined) {
     const funding = object(contextRaw.savingsFunding, "PLANNED_SAVINGS_FUNDING_INVALID");
     keysOnly(funding, ["goalId", "useReservation"], "PLANNED_SAVINGS_FUNDING_INVALID");
@@ -780,13 +791,18 @@ export async function resolvePlannedExpenseDraft(client: SupabaseClient, househo
   return draft;
 }
 
-export async function readPlannedExpenses(client: SupabaseClient, householdId: string, targetMonth: string, options?: { includeCancelled?: boolean }): Promise<PlannedExpense[]> {
+export async function readPlannedExpenses(client: SupabaseClient, householdId: string, targetMonth: string, options?: { includeCancelled?: boolean; raw?: boolean }): Promise<PlannedExpense[]> {
   parseTargetMonth(targetMonth);
-  const { data, error } = await client.from("phase2_planned_expenses").select(rowFields)
-    .eq("household_id", uuid(householdId, "PLANNED_EXPENSE_HOUSEHOLD_INVALID"))
+  const source = () => client.from("phase2_planned_expenses").select(rowFields).eq("household_id", uuid(householdId, "PLANNED_EXPENSE_HOUSEHOLD_INVALID"));
+  const { data, error } = await source()
     .eq("target_month", `${targetMonth}-01`).order("created_at").order("planned_expense_id");
   if (error) throw error;
-  return (data ?? []).map(parseRow).filter(row => options?.includeCancelled || !row.context.cancelledAt);
+  const roots = (data ?? []).map(parseRow).filter(row => options?.includeCancelled || !row.context.cancelledAt);
+  if (options?.raw || options?.includeCancelled) return roots;
+  const { data: carryovers, error: carryoverError } = await source().contains("context->agenda->paymentMonths", JSON.stringify([targetMonth]));
+  if (carryoverError) throw carryoverError;
+  const carried = (carryovers ?? []).map(parseRow).filter(row => row.targetMonth !== targetMonth && !row.context.cancelledAt);
+  return [...roots, ...carried].flatMap(row => agendaBudgetSlice(row, targetMonth) ?? []);
 }
 
 /** Calendar-only continuations. Their costs remain in the root's original monthly scenario. */
@@ -837,9 +853,11 @@ export async function simulatePlannedExpense(...args: Parameters<typeof prepareP
   return (await preparePlannedExpenseSimulation(...args)).scenario;
 }
 export async function createPlannedExpense(client: SupabaseClient, householdId: string, targetMonth: string,
-  userId: string, rawDraft: unknown, requestId: string, beforeWrite?:()=>Promise<void>): Promise<PlannedExpense> {
+  userId: string, rawDraft: unknown, requestId: string, beforeWrite?:()=>Promise<void>, authorizeBudgetFunding = false): Promise<PlannedExpense> {
   const id = uuid(requestId, "PLANNED_EXPENSE_ID_INVALID");
   const draft = await resolvePlannedExpenseDraft(client, householdId, targetMonth, rawDraft);
+  if (draft.context.mobilePayment || draft.context.agenda) throw new TypeError("PLANNED_EXPENSE_PAYMENT_INVALID");
+  if (draft.context.budgetFunding && !authorizeBudgetFunding) throw new TypeError("PLANNED_EXPENSE_FUNDING_INVALID");
   if (draft.context.project?.linkedProjectId === id) throw new TypeError("PLANNED_PROJECT_LINK_INVALID");
   await beforeWrite?.();
   const { data, error } = await client.from("phase2_planned_expenses").insert({
@@ -856,7 +874,7 @@ export async function createPlannedExpense(client: SupabaseClient, householdId: 
   if (error) throw error;
   return parseRow(data);
 }
-async function requireExpense(client: SupabaseClient, householdId: string, id: string): Promise<PlannedExpense> {
+export async function requireExpense(client: SupabaseClient, householdId: string, id: string): Promise<PlannedExpense> {
   const { data, error } = await client.from("phase2_planned_expenses").select(rowFields)
     .eq("household_id", uuid(householdId, "PLANNED_EXPENSE_HOUSEHOLD_INVALID"))
     .eq("planned_expense_id", uuid(id, "PLANNED_EXPENSE_ID_INVALID")).single();
@@ -870,13 +888,22 @@ export async function updatePlannedExpense(client: SupabaseClient, householdId: 
   if (previous.status !== "PLANNED" || previous.context.cancelledAt) throw new TypeError("PLANNED_EXPENSE_REALIZED_EDIT_FORBIDDEN");
   assertVersion(previous, expectedUpdatedAt);
   const draft = await resolvePlannedExpenseDraft(client, householdId, previous.targetMonth, rawDraft);
+  assertExistingBudgetFunding(previous, draft);
   if (draft.context.project?.linkedProjectId === id) throw new TypeError("PLANNED_PROJECT_LINK_INVALID");
   await beforeWrite?.();
   return compareAndSet(client, previous, userId, draft, "PLANNED", expectedUpdatedAt);
 }
+function assertExistingBudgetFunding(previous: PlannedExpense, draft: PlannedExpenseDraft) {
+  if (previous.context.mobilePayment || draft.context.mobilePayment || previous.context.agenda || draft.context.agenda)
+    throw new TypeError("PLANNED_EXPENSE_PAYMENT_EDIT_MOBILE");
+  const funding = draft.context.budgetFunding;
+  if (funding && JSON.stringify(funding) !== JSON.stringify(previous.context.budgetFunding))
+    throw new TypeError("PLANNED_EXPENSE_FUNDING_INVALID");
+}
 export async function deletePlannedExpense(client: SupabaseClient, householdId: string, id: string,
   expectedUpdatedAt: string,beforeWrite?:()=>Promise<void>): Promise<void> {
   const previous = await requireExpense(client, householdId, id);
+  if (previous.context.agenda) throw new TypeError("PLANNED_EXPENSE_PAYMENT_EDIT_MOBILE");
   assertVersion(previous, expectedUpdatedAt);
   await beforeWrite?.();
   const { data, error } = await client.from("phase2_planned_expenses").delete()
@@ -940,10 +967,28 @@ async function compareAndSet(client: SupabaseClient, previous: PlannedExpense, u
   return parseRow(data);
 }
 
+/** Payment, its lifecycle and the idempotency receipt belong to the same prospective row. */
+export async function writeMobilePayment(client: SupabaseClient, householdId: string, month: string, userId: string,
+  id: string, draft: PlannedExpenseDraft, status: PlannedExpenseStatus, previous: PlannedExpense | undefined, current: () => Promise<void>) {
+  if (!draft.context.mobilePayment || previous && (previous.householdId !== householdId || previous.targetMonth !== month))
+    throw new TypeError("PLANNED_EXPENSE_PAYMENT_INVALID");
+  const { cancelledAt, ...context } = draft.context;
+  const parsed = await resolvePlannedExpenseDraft(client, householdId, month, { ...draft, context });
+  const resolved = cancelledAt ? { ...parsed, context: { ...parsed.context, cancelledAt } } : parsed;
+  await current();
+  if (previous) return compareAndSet(client, previous, userId, resolved, status, previous.updatedAt);
+  const { data, error } = await client.from("phase2_planned_expenses").insert({ ...draftColumns(resolved),
+    planned_expense_id: uuid(id, "PLANNED_EXPENSE_ID_INVALID"), household_id: householdId, target_month: month + "-01",
+    status, created_by: uuid(userId, "PLANNED_EXPENSE_USER_INVALID"), updated_by: userId }).select(rowFields).single();
+  if (error?.code === "23505") throw new TypeError("PLANNED_EXPENSE_EDIT_STALE");
+  if (error) throw error;
+  return parseRow(data);
+}
+
 export async function setPlannedExpenseCancelled(client: SupabaseClient, previous: PlannedExpense, userId: string,
   expected: string, cancel: boolean, beforeWrite: () => Promise<void>) {
   assertVersion(previous, expected);
-  if (previous.status !== "PLANNED" || !!previous.context.cancelledAt === cancel || previous.context.realityLink)
+  if (previous.status !== "PLANNED" || !!previous.context.cancelledAt === cancel || previous.context.realityLink || previous.context.agenda)
     throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   const { cancelledAt: _cancelledAt, ...fields } = previous.context;
   const context = cancel ? { ...fields, cancelledAt: new Date().toISOString() } : fields;
@@ -956,7 +1001,9 @@ export async function declarePlannedExpense(client: SupabaseClient, householdId:
   userId: string, rawDraft: unknown, expected: string,
   preflight: (draft: PlannedExpenseDraft, previous: PlannedExpense) => Promise<void>, correction = false) {
   const previous = await requireExpense(client, householdId, id);
+  if (previous.context.agenda) throw new TypeError("PLANNED_EXPENSE_PAYMENT_EDIT_MOBILE");
   const draft = await resolvePlannedExpenseDraft(client, householdId, previous.targetMonth, rawDraft);
+  assertExistingBudgetFunding(previous, draft);
   if (draft.context.project?.unpricedComponents?.length) throw new TypeError("PLANNED_REALITY_BUDGET_UNKNOWN");
   if (!correction && previous.status === "DECLARED_REALIZED" && previous.updatedBy === userId && sameIntent(previous, draft))
     return previous; // identical confirmation replay; no second write or contribution
@@ -976,6 +1023,7 @@ export async function declarePlannedExpense(client: SupabaseClient, householdId:
 export async function restorePlannedExpense(client: SupabaseClient, householdId: string, id: string,
   userId: string, expected: string,beforeWrite?:()=>Promise<void>) {
   const previous = await requireExpense(client, householdId, id);
+  if (previous.context.agenda) throw new TypeError("PLANNED_EXPENSE_PAYMENT_EDIT_MOBILE");
   assertVersion(previous, expected, true);
   if (previous.status !== "DECLARED_REALIZED") throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   await beforeWrite?.();
@@ -986,11 +1034,14 @@ export async function reportPlannedExpense(client: SupabaseClient, householdId: 
   userId: string, plannedDate: string, expected: string,
   preflight: (draft: PlannedExpenseDraft, targetMonth: string) => Promise<void>) {
   const previous = await requireExpense(client, householdId, id);
+  if (previous.context.agenda) throw new TypeError("PLANNED_EXPENSE_PAYMENT_EDIT_MOBILE");
   assertVersion(previous, expected);
   if (previous.status !== "PLANNED" || previous.context.cancelledAt) throw new TypeError("PLANNED_EXPENSE_STATUS_TRANSITION_INVALID");
   const targetMonth = date(plannedDate, "PLANNED_EXPENSE_DATE_INVALID").slice(0, 7);
+  const previousFunding = previous.context.budgetFunding;
   let raw: PlannedExpenseDraft = { familyKey: previous.familyKey, subtypeKey: previous.subtypeKey, title: previous.title,
-    plannedDate, costItems: previous.costItems, context: previous.context };
+    plannedDate, costItems: previous.costItems, context: previousFunding && targetMonth !== previous.targetMonth
+      ? { ...previous.context, budgetFunding: { ...previousFunding, transfers: [] } } : previous.context };
   if (previous.context.endDate && previous.plannedDate) raw = { ...raw, context: { ...raw.context,
     endDate: new Date(Date.parse(previous.context.endDate) + Date.parse(plannedDate) - Date.parse(previous.plannedDate)).toISOString().slice(0, 10) } };
   if (previous.context.visitTiming) {
@@ -1008,4 +1059,14 @@ export async function reportPlannedExpense(client: SupabaseClient, householdId: 
   const draft = await resolvePlannedExpenseDraft(client, householdId, targetMonth, raw);
   await preflight(draft, targetMonth);
   return compareAndSet(client, previous, userId, draft, "PLANNED", expected, targetMonth);
+}
+
+/** Agenda intent and budget changes use the same prospective row and CAS. */
+export async function writePlannedAgenda(client: SupabaseClient, previous: PlannedExpense, user: string,
+  draft: PlannedExpenseDraft, month: string, status: PlannedExpenseStatus) {
+  const { cancelledAt, ...context } = draft.context;
+  const parsed = parsePlannedExpenseDraft({ familyKey: draft.familyKey, subtypeKey: draft.subtypeKey, title: draft.title,
+    plannedDate: draft.plannedDate, costItems: draft.costItems, context }, month);
+  return compareAndSet(client, previous, user, cancelledAt ? { ...parsed, context: { ...parsed.context, cancelledAt } } : parsed,
+    status, previous.updatedAt, month);
 }

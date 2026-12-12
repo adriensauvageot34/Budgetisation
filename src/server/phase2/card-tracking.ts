@@ -18,6 +18,7 @@ type Proof = "Banque" | "GPS" | "Achat rapproché";
 export type TrackedCard = Readonly<{
   id: string; label: string; date: string | null; amount: string | null; lane: CardLane;
   missing: readonly Missing[]; proof?: Proof; href?: string; goalPost?: MonthGoalPost;
+  agenda?: "open" | "pending";
   triage?: { version: string; candidates: readonly { key: string; label: string; date: string; amount: string }[] };
 }>;
 
@@ -40,7 +41,10 @@ export function trackPlannedCards(month: string, cutoff: string, expenses: reado
   return [
     ...expenses.map(card => {
       const { startDate, endDate } = getPlannedExpenseDateRange(card);
-      return tracked({ id: card.id, label: card.title, date: startDate, amount: card.grossCost, href: base + encodeURIComponent(card.id), goalPost: goalPostForCard(card),
+      const agenda = card.context.agenda?.status === "pending" ? "pending" : card.context.agenda ||
+        ["outing", "activity", "food"].includes(card.familyKey) && !card.context.route && !card.context.project && !card.context.mobilePayment?.origin
+          && !card.context.cancelledAt && card.status === "PLANNED" && !card.observedMatch ? "open" : undefined;
+      return tracked({ id: card.id, label: card.title, date: startDate, amount: card.grossCost, href: base + encodeURIComponent(card.id), goalPost: goalPostForCard(card), agenda,
         proof: card.observedMatch ? card.observedMatch.bankObserved ? "Banque" : "Achat rapproché" : undefined }, cutoff,
       { endDate, cancelled: !!card.context.cancelledAt, human: card.status === "DECLARED_REALIZED", missingPrice: !!card.context.project?.unpricedComponents?.length,
         missingPlace: (card.context.purchaseMode === "IN_STORE" || ["visit_trip", "night_out", "activity"].includes(card.familyKey))

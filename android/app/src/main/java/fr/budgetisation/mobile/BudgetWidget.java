@@ -7,16 +7,21 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
 import java.text.NumberFormat;
-import java.time.ZonedDateTime;
-import java.time.ZoneId;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class BudgetWidget extends AppWidgetProvider {
@@ -35,47 +40,83 @@ public final class BudgetWidget extends AppWidgetProvider {
         return NumberFormat.getCurrencyInstance(Locale.FRANCE).format(amount / 100d);
     }
 
-    static String secondary(JSONObject summary, String key) {
-        switch (key) {
-            case "travel": return "Voyage · " + euros(summary.optJSONObject("travel"), "deposited") + " versés";
-            case "fixed": return summary.isNull("nextFixed") ? "Échéance à confirmer" : "Prochaine charge · " + euros(summary.optJSONObject("nextFixed"), "amount");
-            case "bank": return "Solde bancaire · " + euros(summary.optJSONObject("bank"), "amount");
-            default: return "À répartir · " + euros(summary, "free");
+    static String shortDate(String day) {
+        try {
+            return LocalDate.parse(day).format(DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE));
+        } catch (java.time.DateTimeException ignored) {
+            return day;
         }
     }
 
     static synchronized void save(Context context, JSONObject summary) {
         SharedPreferences settings = settings(context);
-        if (!settings.getBoolean("visible", false)) return;
-        settings.edit().putString("amount", euros(summary, "margin"))
-            .putString("detail", secondary(summary, settings.getString("secondary", "free")))
+        JSONObject home = summary.optJSONObject("home");
+        JSONObject next = null, review = null;
+        String coverage = null;
+        if (home != null) {
+            var upcoming = home.optJSONArray("upcoming");
+            if (upcoming != null) {
+                next = upcoming.optJSONObject(0);
+                JSONObject focus = home.optJSONObject("focus");
+                if (focus != null && !focus.optString("status").equals("pending")
+                    && focus.optString("date").compareTo(summary.optString("today")) <= 0) next = focus;
+            }
+            var pending = home.optJSONArray("toDeclare");
+            if (pending != null) for (int i = 0; i < pending.length(); i++) {
+                JSONObject candidate = pending.optJSONObject(i);
+                if (candidate != null && !BudgetActivity.hiddenReminder(context, candidate)) { review = candidate; break; }
+            }
+            if (review == null && next != null && next.optBoolean("payable")
+                && next.optString("date").compareTo(summary.optString("today")) <= 0) review = next;
+            JSONObject freshness = home.optJSONObject("freshness");
+            if (freshness != null && !freshness.isNull("bankThrough")) coverage = freshness.optString("bankThrough");
+        }
+        SharedPreferences.Editor edit = settings.edit().putString("amount", euros(summary, "margin"))
             .putBoolean("partial", summary.optBoolean("partial"))
             .putBoolean("shortfall", !summary.isNull("margin") && summary.optLong("margin") < summary.optLong("minimum"))
-            .putString("stamp", ZonedDateTime.now(ZoneId.of("Europe/Paris")).format(DateTimeFormatter.ofPattern("HH:mm")))
-            .putLong("updated", System.currentTimeMillis()).apply();
+            .putString("bank", coverage)
+            .putString("nextTitle", next == null ? home == null || home.optJSONArray("upcoming") == null
+                ? "Prochaines cartes indisponibles" : null : next.optString("title"))
+            .putString("nextDate", next == null ? null : next.optString("date"))
+            .putString("nextTime", next == null || next.isNull("time") ? null : next.optString("time"))
+            .putString("nextKey", next == null ? null : next.optString("key"))
+            .putString("reviewKey", review == null ? null : review.optString("key"))
+            .putBoolean("reviewPay", review != null && review.optBoolean("payable"))
+            .putString("reviewTitle", review == null ? null : review.optString("title"))
+            .putString("reviewDate", review == null ? null : review.optString("date"));
+        edit.putLong("updated", System.currentTimeMillis()).apply();
         renderAll(context);
     }
 
     static synchronized void clear(Context context, boolean disable) {
-        SharedPreferences.Editor edit = settings(context).edit().remove("amount").remove("detail").remove("stamp")
-            .remove("partial").remove("shortfall").remove("updated");
-        if (disable) edit.putBoolean("visible", false);
+        SharedPreferences.Editor edit = settings(context).edit().clear();
+        if (!disable) edit.putBoolean("visible", settings(context).getBoolean("visible", false));
         edit.apply();
         renderAll(context);
     }
+
+    static void setVisible(Context context, boolean visible) {
+        settings(context).edit().putBoolean("visible", visible).apply();
+        renderAll(context);
+    }
+
+    static void pin(Context context) { WidgetsActivity.pin(context, BudgetWidget.class); }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         renderAll(context);
         Context app = context.getApplicationContext();
         SharedPreferences settings = settings(app);
-        if (!settings.getBoolean("visible", false) || !refreshing.compareAndSet(false, true)) return;
+        if (!refreshing.compareAndSet(false, true)) return;
         long start = settings.getLong("updated", 0);
         PendingResult result = goAsync();
         new Thread(() -> {
             try {
                 JSONObject summary = BudgetApi.load(null, null);
                 synchronized (BudgetWidget.class) {
-                    if (start == settings.getLong("updated", 0)) save(app, summary);
+                    if (start == settings.getLong("updated", 0)) {
+                        save(app, summary);
+                        OutingReminder.update(app, summary);
+                    }
                 }
             } catch (BudgetApi.Failure error) {
                 synchronized (BudgetWidget.class) {
@@ -90,30 +131,90 @@ public final class BudgetWidget extends AppWidgetProvider {
         }, "budget-widget-refresh").start();
     }
 
+    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
+        renderAll(context);
+    }
+
     static void renderAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         ComponentName provider = new ComponentName(context, BudgetWidget.class);
         SharedPreferences settings = settings(context);
         boolean visible = settings.getBoolean("visible", false);
         long age = System.currentTimeMillis() - settings.getLong("updated", 0);
-        boolean fresh = visible && age >= 0 && age < MAX_AGE;
+        boolean fresh = age >= 0 && age < MAX_AGE;
         for (int id : manager.getAppWidgetIds(provider)) {
-            RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.budget_widget);
-            view.setTextViewText(R.id.budget_widget_title, fresh ? (settings.getBoolean("partial", false) ? "Marge estimée" : "Marge prévue") : "Marge du mois");
-            view.setTextViewText(R.id.budget_widget_stamp, fresh ? settings.getString("stamp", "") : "");
-            view.setViewVisibility(R.id.budget_widget_stamp, fresh ? View.VISIBLE : View.GONE);
-            view.setTextViewText(R.id.budget_widget_amount, fresh ? settings.getString("amount", "À confirmer") : "•••• €");
-            view.setTextColor(R.id.budget_widget_amount, fresh && settings.getBoolean("shortfall", false) ? 0xFF85324D : 0xFF38234D);
-            view.setTextViewText(R.id.budget_widget_detail, fresh ? settings.getString("detail", "") : visible ? "Ouvrir pour actualiser" : "Montants masqués");
-            PendingIntent home = PendingIntent.getActivity(context, id * 2, BudgetActivity.intent(context, false), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            PendingIntent trial = PendingIntent.getActivity(context, id * 2 + 1, BudgetActivity.intent(context, true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            view.setOnClickPendingIntent(R.id.budget_widget_title, home);
-            view.setOnClickPendingIntent(R.id.budget_widget_stamp, home);
-            view.setOnClickPendingIntent(R.id.budget_widget_art, home);
-            view.setOnClickPendingIntent(R.id.budget_widget_amount, home);
-            view.setOnClickPendingIntent(R.id.budget_widget_detail, home);
-            view.setOnClickPendingIntent(R.id.budget_widget_trial, trial);
-            manager.updateAppWidget(id, view);
+            Bundle options = manager.getAppWidgetOptions(id);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ArrayList<SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
+                if (sizes != null && !sizes.isEmpty()) {
+                    Map<SizeF, RemoteViews> variants = new LinkedHashMap<>();
+                    for (SizeF size : sizes)
+                        variants.put(size, view(context, id, settings, visible, fresh, expanded(size.getWidth(), size.getHeight())));
+                    manager.updateAppWidget(id, variants.size() == 1 ? variants.values().iterator().next() : new RemoteViews(variants));
+                    continue;
+                }
+            }
+            boolean large = expanded(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT));
+            manager.updateAppWidget(id, view(context, id, settings, visible, fresh, large));
         }
+    }
+
+    static RemoteViews preview(Context context, boolean large) {
+        SharedPreferences store = settings(context);
+        long age = System.currentTimeMillis() - store.getLong("updated", 0);
+        return view(context, -101, store, store.getBoolean("visible", false), age >= 0 && age < MAX_AGE, large);
+    }
+
+    private static boolean expanded(float width, float height) {
+        return width >= 225 && height >= 100 || width >= 188 && height >= 150 || width >= 170 && height >= 215;
+    }
+
+    private static RemoteViews view(Context context, int id, SharedPreferences settings, boolean visible, boolean fresh, boolean large) {
+        RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.budget_widget);
+        boolean cached = settings.contains("updated");
+        String bank = settings.getString("bank", null);
+        String nextKey = settings.getString("nextKey", null);
+        String reviewKey = settings.getString("reviewKey", null);
+        String title = settings.getString("nextTitle", cached ? "Aucune date prévue" : "Ouvrir pour actualiser");
+        String day = settings.getString("nextDate", "");
+        String time = settings.getString("nextTime", null);
+        if (nextKey == null && reviewKey != null) {
+            nextKey = reviewKey;
+            title = settings.getString("reviewTitle", "À déclarer");
+            day = settings.getString("reviewDate", "");
+        }
+        view.setTextViewText(R.id.budget_widget_title, "Marge prévue");
+        String source = bank == null ? "Banque · date inconnue" : "Banque au " + shortDate(bank);
+        boolean partial = settings.getBoolean("partial", false);
+        String estimate = !cached || !fresh ? "À actualiser" : partial ? "Prévision partielle" : "Prévision";
+        view.setTextViewText(R.id.budget_widget_stamp, source + (large ? "" : " · " + (partial && fresh ? "Partiel" : estimate)));
+        view.setTextViewText(R.id.budget_widget_amount, visible && cached ? settings.getString("amount", "À confirmer") : "•••• €");
+        view.setTextColor(R.id.budget_widget_amount, visible && cached && settings.getBoolean("shortfall", false) ? 0xFF85324D : 0xFF38234D);
+        view.setTextViewText(R.id.budget_widget_detail, title);
+        view.setTextViewText(R.id.budget_widget_date, day.isEmpty() ? "" : shortDate(day)
+            + (!large || time == null ? "" : " · " + time.replace(":", " h ")));
+        view.setViewVisibility(R.id.budget_widget_date, day.isEmpty() ? View.GONE : View.VISIBLE);
+        view.setViewVisibility(R.id.budget_widget_review, large ? View.VISIBLE : View.GONE);
+        boolean pay = settings.getBoolean("reviewPay", false);
+        view.setTextViewText(R.id.budget_widget_review, reviewKey != null ? pay ? "J’ai payé" : "À déclarer" : "Noter");
+        view.setTextViewText(R.id.budget_widget_partial, estimate);
+        view.setViewVisibility(R.id.budget_widget_partial, large ? View.VISIBLE : View.GONE);
+
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent home = PendingIntent.getActivity(context, id * 4, BudgetActivity.intent(context, false), flags);
+        PendingIntent trial = PendingIntent.getActivity(context, id * 4 + 1, BudgetActivity.intent(context, true), flags);
+        PendingIntent next = nextKey == null ? home
+            : PendingIntent.getActivity(context, id * 4 + 2, BudgetActivity.cardIntent(context, nextKey), flags);
+        PendingIntent review = reviewKey == null ? PendingIntent.getActivity(context, id * 4 + 3, BudgetActivity.noteExpense(context), flags)
+            : PendingIntent.getActivity(context, id * 4 + 3, pay ? BudgetActivity.paymentIntent(context, reviewKey) : BudgetActivity.cardIntent(context, reviewKey), flags);
+        view.setOnClickPendingIntent(R.id.budget_widget_title, home);
+        view.setOnClickPendingIntent(R.id.budget_widget_stamp, home);
+        view.setOnClickPendingIntent(R.id.budget_widget_art, home);
+        view.setOnClickPendingIntent(R.id.budget_widget_amount, home);
+        view.setOnClickPendingIntent(R.id.budget_widget_event, next);
+        view.setOnClickPendingIntent(R.id.budget_widget_trial, trial);
+        view.setOnClickPendingIntent(R.id.budget_widget_review, review);
+        return view;
     }
 }

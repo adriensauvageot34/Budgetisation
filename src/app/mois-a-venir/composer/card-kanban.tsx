@@ -64,6 +64,9 @@ export function CardKanban({ month, cutoff, cards, targets = {} }: { month: stri
               </>;
               const goal = card.goalPost;
               return <li key={card.id}>{card.href ? <Link href={card.href} prefetch={false}>{content}</Link> : <div>{content}</div>}
+                {card.agenda && <Link className={styles.goalLink} href={`/agenda?carte=${card.id}`} prefetch={false}>
+                  <CalendarDays size={14} aria-hidden /> {card.agenda === "pending" ? "Agenda à synchroniser" : "Google Agenda"}
+                </Link>}
                 {card.triage && <KanbanTriage month={month} cutoff={cutoff} card={card} />}
                 {goal && targets[goal] != null && card.lane !== "lost" && <Link className={styles.goalLink} data-card-goal={goal}
                   href={forecastFocusHref(month, { row: goal })} prefetch={false}>
