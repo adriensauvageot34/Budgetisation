@@ -21,14 +21,14 @@ La compilation Next.js de production et le contrôle HTTP local passent. Agenda,
 
 Les contrôles Android de la 0.17 ont utilisé l’émulateur Android 15 avec les trois widgets sur une même page du lanceur. La recette sur Xiaomi et Samsung reste à faire.
 
-## Migration Supabase à valider
+## Migration Supabase
 
-La migration [20261212000835_phase2_google_agenda.sql](../../supabase/migrations/20261212000835_phase2_google_agenda.sql) exécute deux changements.
+La migration [20261212192410_phase2_google_agenda.sql](../../supabase/migrations/20261212192410_phase2_google_agenda.sql) exécute deux changements.
 
 - Elle crée `public.phase2_google_agenda_connections` avec une ligne par utilisateur et une date de mise à jour. La ligne contient la connexion chiffrée côté serveur. La politique de sécurité autorise un utilisateur authentifié à lire, créer, modifier et supprimer sa propre ligne. La suppression d’un utilisateur entraîne celle de sa ligne de connexion. [Sécurité par ligne dans Supabase](https://supabase.com/docs/guides/database/postgres/row-level-security)
 - Elle ajoute un index GIN sur `context → agenda → paymentMonths` dans `public.phase2_planned_expenses`. Il sert à retrouver les cartes dont des paiements restent rattachés à un autre mois après un report. Le SQL crée ces objets de schéma sans réécriture applicative des opérations, des soldes ni des cagnottes.
 
-Avant validation, vérifier en lecture seule l’historique des migrations de la base cible, la présence de `phase2_planned_expenses` et le créneau de création de l’index. Appliquer la migration versionnée après validation humaine conformément à [AGENTS.md](../../AGENTS.md). Vérifier ensuite la table, la politique et l’index dans le catalogue PostgreSQL.
+La migration a été validée puis appliquée au projet Supabase de production le 12 décembre 2026, conformément à [AGENTS.md](../../AGENTS.md). Le catalogue PostgreSQL confirme la politique de propriété, le refus d’accès anonyme et la validité de l’index. Le fichier Git porte la version attribuée par Supabase à l’application du SQL.
 
 ## Configuration Google Agenda
 
@@ -51,8 +51,8 @@ Le guide [Google Agenda dans Budgetisation](../specs/GOOGLE_AGENDA_SETUP.md) dé
 4. Sur une carte de test, vérifier le lien Agenda, la reprise après une coupure, la déclaration et le rapprochement. Comparer les lignes et le total du mois. Vérifier la synthèse Voyage avec un poste à chiffrer alors que les postes chiffrés sont couverts.
 5. Si un incident justifie de revenir à la version précédente, repointer le domaine vers le dernier déploiement validé puis vérifier les routes principales. Conserver les objets Supabase et les écritures effectuées pendant l’essai pour vérifier leurs effets avant toute intervention sur la base.
 
-### État au 12 décembre 2026
+### Contrôles avant la publication du 12 décembre 2026
 
-Sur Vercel, les derniers déploiements de production viennent de `main`. Les aperçus et les variables de recette Supabase identifiés concernent d’autres branches. La recette de cette version a donc utilisé le foyer fictif local. En production, les sondes du jour renvoient `404` sur les API Agenda et Paiement et `401` sur la lecture Budget anonyme. La migration, la publication et le consentement Google restent à valider sur l’environnement réel.
+Les aperçus Vercel et les variables de recette Supabase identifiés concernent d’autres branches. La recette de cette version a donc utilisé le foyer fictif local. Les sondes de référence avant publication renvoyaient `404` sur les API Agenda et Paiement et `401` sur la lecture Budget anonyme.
 
-Le domaine de production pointe vers le déploiement `dpl_DuxapAA9Rx7aMemGg7e8Vruf7XSh` au moment de ce contrôle. Confirmer cette référence juste avant la bascule pour disposer du bon point de retour.
+Le déploiement `dpl_DuxapAA9Rx7aMemGg7e8Vruf7XSh` servait le domaine avant la bascule de la 0.17 et constitue le point de retour identifié.
