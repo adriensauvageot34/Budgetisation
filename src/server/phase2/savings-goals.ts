@@ -113,6 +113,15 @@ function fromRow(row: GoalRow): SavingsGoal {
     purchasedComplete: row.purchased_complete, abandoned: row.abandoned, recipient: row.recipient, season: row.season_year, seriesKey: row.series_key };
 }
 
+export async function updateSavingsGoal(owner: { client: SupabaseClient; householdId: string }, id: string, revision: number, values: Record<string, unknown>) {
+  const { data, error } = await owner.client.from("phase2_savings_goals").update({ ...values, revision: revision + 1 })
+    .eq("household_id", owner.householdId).eq("goal_id", id).eq("revision", revision).select("goal_id").maybeSingle();
+  if (error?.message === "LIVRET_EXCEEDED") throw new TypeError("livret");
+  if (error?.code === "23514") throw new TypeError("allocation");
+  if (error) throw error;
+  if (!data) throw new TypeError("stale");
+}
+
 async function readLivretMovements(client: SupabaseClient, householdId: string, goalId?: string) {
   let query = client.from("phase2_savings_livret_movements").select("goal_id,delta").eq("household_id", householdId);
   if (goalId) query = query.eq("goal_id", goalId);

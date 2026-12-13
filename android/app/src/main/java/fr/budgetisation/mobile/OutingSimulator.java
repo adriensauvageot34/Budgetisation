@@ -1,6 +1,5 @@
 package fr.budgetisation.mobile;
 
-import android.animation.ValueAnimator;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.graphics.Color;
@@ -72,6 +71,7 @@ final class OutingSimulator {
     private float[] motionOrigin;
     private android.graphics.Rect newLineOrigin;
     private int newLine = -1;
+    private int changedLine = -1;
     private boolean versionChanged, receiptArrived, sharedArrived;
     private Long priorMargin;
     private JSONObject receipt;
@@ -183,6 +183,11 @@ final class OutingSimulator {
                 TextView price = button(euros(cost, "total"), () -> edit(index, entry, true));
                 price.setContentDescription("Modifier le prix · " + label + value);
                 row.addView(price);
+                if (changedLine == index) {
+                    ClayMotion.pop(price, 0);
+                    OutingMotion.pulse(price, PURPLE);
+                    changedLine = -1;
+                }
             }
             tile.setOnLongClickListener(v -> {
                 new AlertDialog.Builder(ui).setTitle(label)
@@ -191,8 +196,9 @@ final class OutingSimulator {
                         if (option == 0) edit(index, entry);
                         else if (current().lines.size() < 12) {
                             newLine = index + 1;
+                            changedLine = newLine;
                             newLineOrigin = OutingMotion.bounds(v);
-                            current().lines.add(index + 1, entry);
+                            current().lines.add(newLine, entry);
                             changed();
                         }
                     }).setNegativeButton("Retour", null).show();
@@ -202,6 +208,7 @@ final class OutingSimulator {
             if (newLine == index) {
                 OutingMotion.from(tile, newLineOrigin, true);
                 if (newLineOrigin == null) OutingMotion.enter(tile, 12, 4);
+                ClayMotion.burst(tile, false);
                 newLine = -1;
                 newLineOrigin = null;
             } else if (versionChanged) OutingMotion.enter(row, selected == 0 ? -12 : 12, 0);
@@ -287,6 +294,7 @@ final class OutingSimulator {
             if (envelope.optBoolean("estimate")) ui.add(detail, ui.text("Base estimée", 12, MUTED, false), 4);
             detail.setVisibility(expanded ? View.VISIBLE : View.GONE);
             ui.add(tile, detail, 0);
+            OutingMotion.press(head);
             head.setOnClickListener(view -> {
                 if (OutingMotion.enabled()) TransitionManager.beginDelayedTransition(area);
                 boolean opening = detail.getVisibility() != View.VISIBLE;
@@ -303,6 +311,7 @@ final class OutingSimulator {
                 }
                 detail.setVisibility(opening ? View.VISIBLE : View.GONE);
                 gauge.wave(opening);
+                if (opening) ClayMotion.pop(gauge, 0);
             });
             if (shortfall > 0 && moving) OutingMotion.pulse(tile, ROSE);
             tile.setTag("envelope");
@@ -321,6 +330,7 @@ final class OutingSimulator {
                 refresh();
             }), 4);
             ui.add(area, strip, 6);
+            if (!loading && route.optString("to").equals(motionTarget)) ClayMotion.pop(strip, 0);
         }
         JSONArray offers = rows(answer, "offers");
         boolean uncovered = false;
@@ -433,14 +443,20 @@ final class OutingSimulator {
             ui.add(choice, ui.text("Marge " + euros(answer, "after"), 12, MUTED, false), 3);
             choice.setOnClickListener(v -> select(index));
             TouchActions.drag(choice, true, 0, 47, progress -> {
-                if (OutingMotion.enabled()) choice.setTranslationX(ui.dp(10) * (float) Math.max(-1, Math.min(1, progress)));
+                float tilt = ClayMotion.active(choice) ? (float) Math.max(-1, Math.min(1, progress)) : 0f;
+                choice.setTranslationX(ui.dp(10) * tilt);
+                choice.setRotation(3.2f * tilt);
+                choice.setTranslationZ(ui.dp(3) * Math.abs(tilt));
             }, direction -> select(direction < 0 ? 1 : 0));
             if (i == 0) {
                 LinearLayout.LayoutParams placement = ui.weighted();
                 placement.setMarginEnd(ui.dp(5));
                 choices.addView(choice, placement);
             } else choices.addView(choice, ui.weighted());
-            if (selected == index && versionChanged) OutingMotion.pulse(choice, PURPLE);
+            if (selected == index && versionChanged) {
+                OutingMotion.pulse(choice, PURPLE);
+                ClayMotion.pop(choice, 0);
+            }
         }
         ui.add(bar, choices, 6);
         JSONObject a = versions[0].answer, b = versions[1].answer;
@@ -485,6 +501,7 @@ final class OutingSimulator {
 
     private void select(int index) {
         if (saving || selected == index) return;
+        changedLine = -1;
         selected = index;
         versionChanged = true;
         openedEnvelope = "";
@@ -503,6 +520,7 @@ final class OutingSimulator {
     }
 
     private void chooseHabit() {
+        newLineOrigin = null;
         JSONArray habits = rows(budget, "activities");
         String[] names = new String[habits.length()];
         for (int i = 0; i < names.length; i++) names[i] = habits.optJSONObject(i).optString("label");
@@ -536,11 +554,23 @@ final class OutingSimulator {
         ui.add(form, subtotal, 2);
         LinearLayout counter = ui.row();
         TextView number = ui.text("Quantité · " + count[0], 15, INK, true);
-        counter.addView(number, ui.weighted());
+        LinearLayout tally = ui.column();
+        ui.add(tally, number, 0);
+        ClayPrice.Counter beads = new ClayPrice.Counter(ui, count[0]);
+        tally.addView(beads, new LinearLayout.LayoutParams(-1, ui.dp(24)));
+        counter.addView(tally, ui.weighted());
         for (int step : new int[]{-1, 1}) {
             Runnable changeQuantity = () -> {
-                count[0] = Math.max(1, Math.min(20, count[0] + step));
+                int next = Math.max(1, Math.min(20, count[0] + step));
+                if (next == count[0]) return;
+                count[0] = next;
+                beads.showQuantity(next);
                 number.setText("Quantité · " + count[0]);
+                if (ClayMotion.active(image)) {
+                    image.setRotation(step * 9f);
+                    image.animate().rotation(0).setDuration(220)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.7f)).start();
+                }
                 syncSubtotal.run();
             };
             TextView change = button(step < 0 ? "−" : "+", changeQuantity);
@@ -550,6 +580,10 @@ final class OutingSimulator {
         }
         ui.add(form, counter, 7);
         SeekBar slider = new SeekBar(ui);
+        ClayPrice coin = new ClayPrice(slider);
+        slider.setThumb(coin);
+        slider.setSplitTrack(false);
+        slider.setMinimumHeight(ui.dp(48));
         slider.setContentDescription("Faire varier le prix");
         slider.setMax(400);
         long startPrice = parseCents(draft.unit);
@@ -561,8 +595,11 @@ final class OutingSimulator {
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
                 if (user) { price.setText(decimal((long) value * precision)); price.setSelection(price.length()); }
             }
-            public void onStartTrackingTouch(SeekBar bar) {}
-            public void onStopTrackingTouch(SeekBar bar) {}
+            public void onStartTrackingTouch(SeekBar bar) { coin.hold(true); }
+            public void onStopTrackingTouch(SeekBar bar) {
+                coin.hold(false);
+                if (subtotal.length() > 0) ClayMotion.pop(subtotal, 0);
+            }
         });
         ui.add(form, slider, 4);
         long lower = parseCents(draft.low), upper = parseCents(draft.high);
@@ -590,11 +627,17 @@ final class OutingSimulator {
         }
         detail.setVisibility(draft.low.isEmpty() && draft.share.isEmpty() && draft.expected.isEmpty()
             && draft.swile.isEmpty() && draft.edenred.isEmpty() ? View.GONE : View.VISIBLE);
-        ui.add(form, button("Fourchette et financement", () -> detail.setVisibility(detail.getVisibility() == View.GONE ? View.VISIBLE : View.GONE)), 7);
+        ui.add(form, button("Fourchette et financement", () -> {
+            boolean opening = detail.getVisibility() == View.GONE;
+            OutingMotion.layout(form);
+            detail.setVisibility(opening ? View.VISIBLE : View.GONE);
+            if (opening) ClayMotion.cascade(detail);
+        }), 7);
         ui.add(form, detail, 0);
         AlertDialog.Builder dialog = new AlertDialog.Builder(ui).setTitle(draft.title == null ? LABELS[draft.kind] : draft.title)
             .setView(scroll(form)).setNegativeButton("Retour", null).setPositiveButton(index < 0 ? "Ajouter" : "Garder", null);
         if (index >= 0) dialog.setNeutralButton("Retirer", (d, b) -> {
+            changedLine = -1;
             current().lines.remove(index);
             changed();
         });
@@ -612,6 +655,7 @@ final class OutingSimulator {
                 }
                 Line updated = new Line(draft.kind, count[0], input, minimum, maximum, value(share), value(expected), value(swile), value(edenred),
                     draft.habit, post[0], draft.title);
+                changedLine = index < 0 ? current().lines.size() : index;
                 if (index < 0) {
                     newLine = current().lines.size();
                     current().lines.add(updated);
@@ -740,6 +784,7 @@ final class OutingSimulator {
             if (request != generation) return;
             loading = false;
             if (applyingTransfer) version.transfers.remove(version.transfers.size() - 1);
+            changedLine = -1;
             notice = message;
             update();
         });
@@ -766,6 +811,7 @@ final class OutingSimulator {
             receiptArrived = true;
             OutingMotion.enter(card, 0, 20);
             OutingMotion.pulse(card, GREEN);
+            ui.celebrate();
         }
         ui.heading(card, "Carte enregistrée", GREEN);
         ui.add(card, ui.text(receipt.optString("title"), 22, INK, true), 5);

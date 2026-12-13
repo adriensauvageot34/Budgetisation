@@ -18,6 +18,14 @@ export function plannedExpenseMemoryClient(rows = [], persons = []) {
     const readPredicates = [];
     const query = {
       select() { return this; }, eq(key, value) { filters.push([key, value]); return this; }, order() { return this; },
+      contains(key, encoded) {
+        const values = JSON.parse(encoded);
+        readPredicates.push(row => {
+          const value = key.split("->").reduce((object, part) => object?.[part], row);
+          return Array.isArray(value) && values.every(item => value.includes(item));
+        });
+        return this;
+      },
       lt(key, value) { readPredicates.push(row => row[key] != null && row[key] < value); return this; },
       or(expression) {
         const branches = expression.split(",").map(branch => {

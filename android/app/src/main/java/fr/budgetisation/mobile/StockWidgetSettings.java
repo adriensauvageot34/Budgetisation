@@ -19,17 +19,21 @@ final class StockWidgetSettings {
     private StockWidgetSettings() {}
 
     static void choose(Activity activity) {
-        int[] widgets = AppWidgetManager.getInstance(activity)
-            .getAppWidgetIds(new ComponentName(activity, ShoppingWidget.class));
-        if (widgets.length == 0) {
-            new AlertDialog.Builder(activity).setTitle("Régler un widget Stock")
-                .setMessage("Ajoute le widget à l’accueil Android. Tu pourras ensuite choisir son nom et ses trois favoris.")
-                .setNegativeButton("Retour", null).setPositiveButton("Ajouter", (d, i) -> ShoppingWidget.pin(activity)).show();
+        AppWidgetManager manager = AppWidgetManager.getInstance(activity);
+        int[] foyer = manager.getAppWidgetIds(new ComponentName(activity, FoyerWidget.class));
+        int[] legacy = manager.getAppWidgetIds(new ComponentName(activity, ShoppingWidget.class));
+        int[] widgets = java.util.stream.IntStream.concat(java.util.Arrays.stream(foyer), java.util.Arrays.stream(legacy)).toArray();
+        if (widgets.length == 0) return;
+        String[] labels = new String[widgets.length];
+        for (int i = 0; i < widgets.length; i++) {
+            labels[i] = i < foyer.length ? "Foyer" + (foyer.length > 1 ? " · " + (i + 1) : "")
+                : ShoppingWidget.configuration(activity, widgets[i]).optString("label", "Stock") + " · " + (i + 1 - foyer.length);
+        }
+        if (widgets.length == 1) {
+            edit(activity, widgets[0], widgets, labels, ShoppingWidget.configuration(activity, widgets[0]));
             return;
         }
-        String[] labels = new String[widgets.length];
-        for (int i = 0; i < widgets.length; i++) labels[i] = ShoppingWidget.configuration(activity, widgets[i]).optString("label", "Stock") + " · " + (i + 1);
-        new AlertDialog.Builder(activity).setTitle("Widgets Stock").setItems(labels,
+        new AlertDialog.Builder(activity).setTitle("Choisir le widget").setItems(labels,
             (d, i) -> edit(activity, widgets[i], widgets, labels, ShoppingWidget.configuration(activity, widgets[i]))).show();
     }
 
@@ -58,7 +62,9 @@ final class StockWidgetSettings {
         name.setHint("Cuisine, salle de bain…");
         name.setText(configuration.optString("label", "Stock"));
         name.setFilters(new android.text.InputFilter[]{ new android.text.InputFilter.LengthFilter(28) });
-        form.addView(name);
+        boolean unified = java.util.Arrays.stream(AppWidgetManager.getInstance(activity)
+            .getAppWidgetIds(new ComponentName(activity, FoyerWidget.class))).anyMatch(value -> value == id);
+        if (!unified) form.addView(name);
         List<Spinner> fields = new ArrayList<>();
         String[] products = catalogue.stream().map(row -> row.optString("label")).toArray(String[]::new);
         for (int i = 0; i < 3; i++) {
@@ -70,14 +76,21 @@ final class StockWidgetSettings {
             for (int position = 0; position < catalogue.size(); position++) {
                 if (key.equals(catalogue.get(position).optString("key"))) { pick.setSelection(position); break; }
             }
+            pick.setMinimumHeight(Math.round(52 * activity.getResources().getDisplayMetrics().density));
             form.addView(pick);
             fields.add(pick);
         }
-        AlertDialog.Builder editor = new AlertDialog.Builder(activity).setTitle("Configurer le widget Stock").setView(form)
+        android.widget.ScrollView viewport = new android.widget.ScrollView(activity);
+        viewport.addView(form);
+        AlertDialog.Builder editor = new AlertDialog.Builder(activity).setTitle(unified ? "Produits favoris" : "Favoris du widget Stock").setView(viewport)
             .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", null);
         if (widgets.length > 1) editor.setNeutralButton("Dupliquer depuis…", (d, index) ->
             new AlertDialog.Builder(activity).setTitle("Copier les favoris du widget").setItems(labels, (picker, choice) ->
                 edit(activity, id, widgets, labels, ShoppingWidget.configuration(activity, widgets[choice]))).show());
+        if(unified&&configured!=null)editor.setNeutralButton("Suivre Stock",(d,i)->{
+            ShoppingWidget.configure(activity,id,new JSONObject());
+            if(activity instanceof WidgetsActivity settings)settings.favouritesChanged();
+        });
         AlertDialog dialog = editor.create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             JSONArray selected = new JSONArray();
@@ -85,7 +98,7 @@ final class StockWidgetSettings {
             for (Spinner field : fields) {
                 int position = field.getSelectedItemPosition();
                 if (position < 0 || !positions.add(position)) {
-                    name.setError("Choisis trois favoris différents.");
+                    android.widget.Toast.makeText(activity, "Choisis trois produits différents.", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
                 JSONObject product = catalogue.get(position);
@@ -94,6 +107,7 @@ final class StockWidgetSettings {
             String label = name.getText().toString().trim();
             ShoppingWidget.configure(activity, id, ShoppingApi.object("label", label.isEmpty() ? "Stock" : label, "products", selected));
             dialog.dismiss();
+            if (activity instanceof WidgetsActivity settings) settings.favouritesChanged();
         }));
         dialog.show();
     }

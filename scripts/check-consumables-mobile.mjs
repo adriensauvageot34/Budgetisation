@@ -174,7 +174,10 @@ assert.equal(finished.updated, 1);
 assert(!finished.snapshot.lines.detergent);
 assert(finished.snapshot.lines.binBags);
 assert.equal(finished.snapshot.stock.detergent, "enough");
-assert.equal((await apply(checkout, january)).updated, 0, "checkout can be retried safely");
+const replayedCheckout = await apply(checkout, january);
+assert.equal(replayedCheckout.updated, 0, "checkout can be retried safely");
+assert.deepEqual(replayedCheckout.snapshot.stockDetails.detergent, finished.snapshot.stockDetails.detergent);
+assert.equal(replayedCheckout.snapshot.purchased.filter(row => row.rev === checkout.lines[0].rev).length, 1);
 const jan = rows.get("2027-01-01").payload;
 const matching = claimShoppingPurchase(jan.decision.shoppingList, "detergent", "2027-01-01", 3);
 assert(matching?.purchased[0].receiptAttached);
@@ -240,6 +243,8 @@ assert.equal((await apply({ type: "undo-stock", receipt: reopened.stockUndo.repl
 const previousStock = await apply({ type: "undo-stock", receipt: reopened.stockUndo }, february);
 assert.equal(previousStock.snapshot.stockDetails.showerGel.spares, 1);
 assert.deepEqual(previousStock.snapshot.stockDetails.showerGel.pack, { remaining: 1, total: 3 });
+assert.equal(previousStock.snapshot.stockDetails.showerGel.state, "soon");
+assert.equal(previousStock.snapshot.stockDetails.showerGel.openedOn, shower.snapshot.stockDetails.showerGel.openedOn);
 assert.equal((await apply({ type: "undo-stock", receipt: reopened.stockUndo }, february)).conflicts, 1);
 for (let refill = 0; refill < 2; refill++) {
   const currentStock = await readShoppingList(access, february);
@@ -249,6 +254,91 @@ for (let refill = 0; refill < 2; refill++) {
 }
 assert.equal((await readShoppingList(access, february)).stockDetails.showerGel.refillPattern, true);
 assert.deepEqual(rows.get("2027-02-01").payload.declaredOutflows, initialInputs.declaredOutflows);
+
+const otherPhone = { ...access, userId: randomUUID() };
+const currentShowerGel = (await readShoppingList(access, february)).stockDetails.showerGel;
+const emptyPack = { type: "observe-stock", product: "showerGel", state: "empty", expected: currentShowerGel.revision,
+  pack: { remaining: 0, total: 3 }, spares: 1, operationId: randomUUID() };
+const refillNeeded = await updateShoppingList(otherPhone, parseShoppingCommand(emptyPack), february);
+assert.equal(refillNeeded.snapshot.needs.showerGel, "refill");
+assert.equal((await apply(emptyPack, february)).updated, 0, "a lost response never consumes another reserve");
+await apply({ type: "restock", product: "showerGel", quantity: 1, id: randomUUID() }, february);
+const lateObservation = await updateShoppingList(otherPhone, { ...emptyPack, operationId: randomUUID() }, february);
+assert.equal(lateObservation.conflicts, 1, "an older phone cannot silently apply an observation after a purchase");
+assert.equal(lateObservation.snapshot.stock.showerGel, "enough");
+
+const androidRequest = (part, device, params = {}) => shoppingPage(new Request(
+  "https://example.test/api/consommables/mobile/courses?" + new URLSearchParams({ android: "1", part, ...params }),
+  { headers: { authorization: "Bearer " + token, "user-agent": device } },
+));
+const fresh = await androidRequest("access", "Android Fixture A");
+assert.equal(fresh.status, 200);
+assert.equal(fresh.headers.get("X-Budgetisation-Stock"), "1");
+const summary = await fresh.json();
+assert(!("snapshot" in summary) && !("catalogue" in summary));
+assert.deepEqual(summary, await (await androidRequest("access", "Android Fixture B")).json());
+assert.equal((await androidRequest("catalogue", "Android Fixture B", { after: "product:custom-1" })).status, 200);
+assert.equal((await androidRequest("snapshot", "Android Fixture A", { after: "coffee", revision: "0".repeat(64) })).status, 409);
+
+const androidSignal = await shoppingCommand(new Request("https://example.test/api/consommables/mobile/courses?android=1", {
+  method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+  body: JSON.stringify({ type: "signal", product: "coffee", state: "empty" }),
+}));
+assert.equal(androidSignal.status, 200);
+const mutation = await androidSignal.json();
+assert(mutation.updated > 0);
+assert(!("snapshot" in mutation));
+const secondPhone = await (await androidRequest("snapshot", "Android Fixture B")).json();
+assert.equal(secondPhone.stock.coffee, "empty");
+const counts = await (await androidRequest("counts", "Android Fixture B")).json();
+assert.deepEqual(Object.keys(counts).sort(), ["missing", "todo"]);
+const widgetUrl = new URL("https://example.test/api/consommables/mobile/courses?android=1&part=counts");
+for (const key of ["coffee", "binBags", "not a key", "detergent"]) widgetUrl.searchParams.append("favourite", key);
+const widget = await shoppingPage(new Request(widgetUrl, { headers: { authorization: "Bearer " + token } }));
+assert.equal(widget.status, 200);
+assert.deepEqual(await widget.json(), { ...counts, favouriteStates: {
+  coffee: "empty", binBags: secondPhone.stock.binBags ?? "unknown",
+} });
+const webRead = await shoppingPage(new Request("https://example.test/api/consommables/mobile/courses?snapshot=1"));
+assert.equal((await webRead.json()).stock.coffee, "empty");
+
+const { cataloguePart, snapshotPart } = require("@/app/api/consommables/mobile/courses/android.ts");
+const largeProducts = Array.from({ length: 270 }, (_, index) => ({
+  key: "product:" + String(index).padStart(3, "0"), category: "home", art: "", store: "Supermarché",
+  label: "é".repeat(2400),
+}));
+const legacyBytes = Buffer.byteLength(JSON.stringify({ catalogue: largeProducts }));
+assert(legacyBytes > 1024 * 1024);
+let cursor = null, decoded = [], pages = 0;
+do {
+  const reply = cataloguePart(largeProducts, cursor);
+  assert.equal(reply.status, 200);
+  const rawPage = await reply.text();
+  assert(Buffer.byteLength(rawPage) <= 192 * 1024);
+  const data = JSON.parse(rawPage);
+  decoded.push(...data.catalogue);
+  cursor = data.next;
+  assert(++pages < 30);
+} while (cursor !== null);
+assert.deepEqual(decoded.map(({ order, ...product }) => product), largeProducts);
+const hugeSnapshot = {
+  ...await readShoppingList(access, february),
+  stock: Object.fromEntries(largeProducts.map(product => [product.key, "soon"])),
+  stockDetails: Object.fromEntries(largeProducts.map(product => [product.key, { state: "soon", customLabel: product.label }])),
+};
+let station = null, revision = null, observed = {};
+do {
+  const response = snapshotPart(hugeSnapshot, station, revision);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(Boolean(data.snapshot), station === null);
+  Object.assign(observed, data.stockDetails);
+  revision = data.revision;
+  station = data.next;
+} while (station !== null);
+assert.deepEqual(observed, hugeSnapshot.stockDetails);
+console.log("PASS export fictif", Buffer.byteLength(JSON.stringify(file)), "octets · catalogue monolithique", legacyBytes,
+  "octets ·", pages, "pages bornées · deux téléphones et une lecture web du même stock");
 
 const replacement = await setMobileShortcutAccess([...defaultMobileShortcuts]);
 assert.equal(await authorizeMobileReport("Bearer " + token, binBags), null);

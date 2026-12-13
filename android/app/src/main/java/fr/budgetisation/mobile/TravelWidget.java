@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 public final class TravelWidget extends AppWidgetProvider {
     private static final long MAX_AGE = TimeUnit.HOURS.toMillis(24);
 
-    private static SharedPreferences cache(Context context) { return context.getSharedPreferences("travel_widget", Context.MODE_PRIVATE); }
+    static SharedPreferences cache(Context context) { return context.getSharedPreferences("travel_widget", Context.MODE_PRIVATE); }
 
     static void pin(Context context) {
         WidgetsActivity.pin(context, TravelWidget.class);
@@ -53,7 +53,7 @@ public final class TravelWidget extends AppWidgetProvider {
         cache(context).edit().putString("label", cap == null ? "Découvrir les étapes" : cap.optString("label"))
             .putString("key", cap == null ? "" : cap.optString("id"))
             .putString("phase", cap == null ? "" : TravelExperience.state(cap))
-            .putString("art", cap == null ? "" : cap.optString("art"))
+            .putString("art", cap == null ? "" : TravelExperience.artKey(cap))
             .putString("secondKey", alternate == null ? "" : alternate.optString("id"))
             .putString("secondLabel", alternate == null ? "" : alternate.optString("label"))
             .putString("scope", summary.optString("paymentScope"))
@@ -85,6 +85,7 @@ public final class TravelWidget extends AppWidgetProvider {
     @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) { render(context); }
 
     static synchronized void render(Context context) {
+        FoyerWidget.render(context);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         for (int id : manager.getAppWidgetIds(new ComponentName(context, TravelWidget.class))) {
             Bundle sizes = manager.getAppWidgetOptions(id);
@@ -107,15 +108,16 @@ public final class TravelWidget extends AppWidgetProvider {
         SharedPreferences current = cache(context);
         long age = System.currentTimeMillis() - current.getLong("readAt", 0);
         boolean fresh = age >= 0 && age < MAX_AGE;
-        boolean cached = current.getLong("readAt", 0) > 0;
-        boolean discreet = DiscreetMode.enabled(context);
+        boolean known = BudgetApi.sessionKnown(context);
+        boolean cached = known && current.getLong("readAt", 0) > 0;
+        boolean discreet = DiscreetMode.enabled(context) || !known;
         boolean hideAmounts = discreet || current.contains("scope")
             && TravelExperience.scopedPrefs(context, current.getString("scope", "")).getBoolean("hidden", false);
         RemoteViews view = new RemoteViews(context.getPackageName(), large ? R.layout.travel_widget : R.layout.travel_widget_compact);
         view.setTextViewText(R.id.travel_widget_cap, discreet ? "Projet Voyage" : current.getString("label", "Découvrir les étapes"));
         view.setImageViewResource(R.id.travel_widget_art, discreet ? R.drawable.budget_travel : TravelExperience.art(current.getString("art", "")));
         int percent = hideAmounts ? -1 : current.getInt("percent", -1);
-        String phase = current.getString("phase", "");
+        String phase = !known ? "Se connecter" : discreet ? "Voir les étapes" : current.getString("phase", "");
         String state = phase + (percent >= 0 ? (phase.isEmpty() ? "" : " · ") + percent + " % acquis" : "");
         view.setTextViewText(R.id.travel_widget_state, state.isEmpty() ? cached ? "Cap à définir" : "Ouvrir Voyage" : state);
         view.setViewVisibility(R.id.travel_widget_state, View.VISIBLE);
@@ -124,7 +126,7 @@ public final class TravelWidget extends AppWidgetProvider {
         if (percent >= 0) {
             view.setProgressBar(R.id.travel_widget_progress, 100, percent, false);
         }
-        String bank = current.getString("bank", "");
+        String bank = discreet ? "" : current.getString("bank", "");
         String detail = large && !hideAmounts ? current.getString("remaining", "") : "";
         if (!bank.isEmpty()) detail += (detail.isEmpty() ? "" : " · ") + "Banque au " + BudgetWidget.shortDate(bank);
         if (!fresh && cached && (large || detail.isEmpty())) detail += (detail.isEmpty() ? "" : " · ") + "À actualiser";
@@ -132,7 +134,7 @@ public final class TravelWidget extends AppWidgetProvider {
         view.setViewVisibility(R.id.travel_widget_detail, detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (large) {
             String alternate = current.getString("secondKey", "");
-            boolean showAlternate = height >= 142 && !alternate.isEmpty();
+            boolean showAlternate = cached && !discreet && height >= 142 && !alternate.isEmpty();
             view.setViewVisibility(R.id.travel_widget_next, showAlternate ? View.VISIBLE : View.GONE);
             if (showAlternate) {
                 String label = discreet ? "Autre étape" : current.getString("secondLabel", "");
@@ -145,7 +147,7 @@ public final class TravelWidget extends AppWidgetProvider {
             }
             view.setContentDescription(R.id.travel_widget_next, null);
         }
-        PendingIntent open = PendingIntent.getActivity(context, id, BudgetActivity.travelIntent(context, current.getString("key", "")),
+        PendingIntent open = PendingIntent.getActivity(context, id, BudgetActivity.travelIntent(context, discreet ? "" : current.getString("key", "")),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         view.setOnClickPendingIntent(R.id.travel_widget_root, open);
         return view;

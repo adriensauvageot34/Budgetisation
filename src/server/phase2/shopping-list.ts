@@ -74,8 +74,11 @@ function shoppingSnapshot(list: ShoppingList, stock: ConsumableStock, today: str
       ({ key, need, label: stock[key as InventoryKey]?.custom?.label ?? productRows[key as ProductKey]?.label ?? key }));
   return {
     supportsExtras: true,
+    supportsVariants: true,
     supportsStockAudit: true,
     supportsStockNeeds: true,
+    stockPlaces: list.stockPlaces ?? {},
+    sharedTour: list.tour && Date.parse(list.tour.until) > now.getTime() ? list.tour : null,
     emptyStockRevision: stockRevision(undefined),
     today,
     lines, needs, needsCount, urgent, frequency: list.frequency, recent: list.recent,
@@ -106,6 +109,8 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
     const { month, stored, settings, list, stock, readPrevious } = await loadShopping(access, today);
     const { lines, frequency, purchased, extras = {}, extraPurchases = [] } = structuredClone(list);
     const stockVisits = Object.fromEntries(Object.entries(list.stockVisits ?? {}).filter(([, visit]) => Date.parse(visit.until) > now.getTime()));
+    const stockPlaces = { ...list.stockPlaces };
+    let tour = list.tour && Date.parse(list.tour.until) > now.getTime() ? list.tour : undefined;
     let recent = list.recent;
     const added: ShoppingRef[] = [];
     let updated = 0;
@@ -224,6 +229,21 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         updated++;
         break;
       }
+      case "stock-place": {
+        const { product, expected, main, reserve, other, hidden } = command;
+        if ((stockPlaces[product]?.rev ?? "") !== expected ||
+            (!stockPlaces[product] && Object.keys(stockPlaces).length >= 256) ||
+            (product.startsWith("product:") && !(await readStock(product))?.custom)) { conflicts++; break; }
+        stockPlaces[product] = { main, reserve, other, hidden, rev: randomUUID() };
+        updated++;
+        break;
+      }
+      case "share-tour":
+        if ((tour?.rev ?? "") !== command.expected) { conflicts++; break; }
+        tour = command.keys.length ? { keys: command.keys, checked: command.checked, rev: randomUUID(),
+          until: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString() } : undefined;
+        updated++;
+        break;
       case "stock-visit":
         if (command.room === null) {
           if (stockVisits[access.userId]) { delete stockVisits[access.userId]; updated++; }
@@ -234,13 +254,14 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
         break;
       case "edit": {
         const current = findLine(command.product);
-        if (!current || current.rev !== command.rev || command.stage !== undefined
+        if (!current || current.rev !== command.rev || (command.stage !== undefined || command.variant !== undefined)
           && current.claimedBy && current.claimedBy !== access.userId) { conflicts++; break; }
         const next = {
           ...current, quantity: command.quantity ?? current.quantity,
+          variant: command.variant === undefined ? current.variant : command.variant.trim() || undefined,
           stage: command.stage ?? current.stage, store: command.store === undefined ? current.store : command.store.trim() || undefined,
         };
-        if (next.quantity === current.quantity && next.stage === current.stage && next.store === current.store) break;
+        if (next.quantity === current.quantity && next.stage === current.stage && next.store === current.store && next.variant === current.variant) break;
         const changed = { ...next, rev: randomUUID() };
         if (isShoppingExtraKey(command.product)) {
           extras[command.product] = { ...changed, label: extras[command.product]!.label };
@@ -255,7 +276,7 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
           if (!current || current.rev !== rev) { conflicts++; continue; }
           if (command.type === "checkout") {
             if (current.stage !== "picked" || current.claimedBy && current.claimedBy !== access.userId) { conflicts++; continue; }
-            const purchase = { rev, quantity: current.quantity, store: current.store, date: today };
+            const purchase = { rev, quantity: current.quantity, store: current.store, variant: current.variant, date: today };
             if (isShoppingExtraKey(product)) {
               extraPurchases.unshift({ ...purchase, product, label: extras[product]!.label });
               delete extras[product];
@@ -290,6 +311,8 @@ export async function updateShoppingList(access: ShoppingAccess, command: Shoppi
     const shoppingList: ShoppingList = { lines, frequency, recent, purchased: purchased.slice(0, 100),
       ...(Object.keys(extras).length ? { extras } : {}),
       ...(extraPurchases.length ? { extraPurchases: extraPurchases.slice(0, 100) } : {}),
+      ...(Object.keys(stockPlaces).length ? { stockPlaces } : {}),
+      ...(tour ? { tour } : {}),
       ...(Object.keys(stockVisits).length ? { stockVisits } : {}) };
     const inherited = Object.assign({}, ...(await readPrevious()).toReversed().map(row => row.stock ?? {})) as ConsumableStock;
     const snapshot = shoppingSnapshot(shoppingList, { ...inherited, ...stock }, today, access.userId, now);

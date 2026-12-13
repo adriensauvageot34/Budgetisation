@@ -18,7 +18,10 @@ final class BudgetApi {
     static final String LOGIN = "/connexion?retour=%2Fbudget-mobile%2Fconnecte";
 
     static void rememberSession(Context context, boolean connected) {
-        context.getSharedPreferences("budget-session", Context.MODE_PRIVATE).edit().putBoolean("validated", connected).apply();
+        var session = context.getSharedPreferences("budget-session", Context.MODE_PRIVATE).edit();
+        if (!connected) session.remove("stockAccount");
+        session.putBoolean("validated", connected).apply();
+        if (!connected && new DeviceAccess(context).linked()) ShoppingWidget.renderAll(context);
     }
 
     static boolean sessionKnown(Context context) {
@@ -42,6 +45,14 @@ final class BudgetApi {
 
     static JSONObject load(String month, JSONObject trial) throws Exception {
         return send("/api/mobile/budget" + (month == null ? "" : "?month=" + month), trial, 12000);
+    }
+
+    static JSONObject book(JSONObject command) throws Exception {
+        return send("/api/mobile/budget/journal", command, 15000);
+    }
+
+    static JSONObject goal(JSONObject command) throws Exception {
+        return send("/api/mobile/budget/goal", command, 15000);
     }
 
     static JSONObject payment(String month, String card, JSONObject command) throws Exception {

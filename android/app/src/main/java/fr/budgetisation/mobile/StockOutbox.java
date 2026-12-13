@@ -29,19 +29,21 @@ final class StockOutbox {
         return result;
     }
 
-    synchronized boolean enqueue(JSONObject command) {
+    synchronized boolean enqueue(JSONObject command, String replacing) {
         List<Item> rows = items();
-        if (rows.size() >= 40 || rows.stream().anyMatch(row -> row.command().optString("product").equals(command.optString("product"))))
+        if (replacing != null && !rows.removeIf(item -> item.conflict() && item.id().equals(replacing)
+                && item.command().optString("product").equals(command.optString("product")))) return false;
+        if (rows.size() >= 160 || rows.stream().anyMatch(row -> row.command().optString("product").equals(command.optString("product"))))
             return false;
         rows.add(new Item(command.optString("operationId"), command, false));
         return write(rows);
     }
 
-    synchronized void complete(String id, boolean conflict) {
+    synchronized boolean complete(String id, boolean conflict) {
         List<Item> rows = items();
         rows.removeIf(item -> item.id().equals(id) && !conflict);
         if (conflict) rows.replaceAll(item -> item.id().equals(id) ? new Item(id, item.command(), true) : item);
-        write(rows);
+        return write(rows);
     }
 
     private boolean write(List<Item> items) {

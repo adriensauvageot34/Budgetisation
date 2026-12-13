@@ -30,9 +30,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class WidgetsActivity extends Activity {
-    private static final int PAPER = 0xFFFAF6FC, INK = 0xFF2C2138, PURPLE = 0xFF5D3B83, LAVENDER = 0xFFF0E7F7;
+    private static final int PAPER = 0xFFFAF8F1, INK = 0xFF142F39, PURPLE = 0xFF006861, LAVENDER = 0xFFE1F4EF;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private boolean large, refreshing;
+    static final int REQUEST = 8471;
+    private boolean refreshing;
+    private boolean expandedWidget;
     private String status = "";
     private ScrollView scroll;
 
@@ -47,7 +49,7 @@ public final class WidgetsActivity extends Activity {
     static void pinExpense(Context context) {
         ShortcutManager launcher = context.getSystemService(ShortcutManager.class);
         if (launcher == null || !launcher.isRequestPinShortcutSupported()) {
-            Toast.makeText(context, "Ouvre le raccourci depuis le widget Budget agrandi.", Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "Utilise « Noter » sur le widget Foyer.", Toast.LENGTH_LONG).show();
             return;
         }
         Intent launch = new Intent(context, ShoppingActivity.class).setAction("fr.budgetisation.mobile.NOTE_EXPENSE");
@@ -59,18 +61,14 @@ public final class WidgetsActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        large = state != null && state.getBoolean("large");
+        ClayMotion.prepare(this);
+
     }
 
     @Override protected void onResume() {
         super.onResume();
         DiscreetMode.protectOverview(this);
         draw();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state);
-        state.putBoolean("large", large);
     }
 
     @Override protected void onDestroy() {
@@ -97,89 +95,209 @@ public final class WidgetsActivity extends Activity {
         back.setContentDescription("Retour");
         back.setTextSize(25);
         header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = label("Écran d’accueil", 22, true);
+        TextView title = label("Réglages", 22, true);
         title.setAccessibilityHeading(true);
+        title.setPadding(dp(10), 0, 0, 0);
         header.addView(title, weight());
+        Nao.add(header,Nao.COMPASS,50);
         Button refresh = button("↻", false, this::refresh);
-        refresh.setContentDescription("Actualiser les widgets");
+        refresh.setContentDescription("Actualiser le foyer");
         refresh.setEnabled(!refreshing);
         header.addView(refresh, new LinearLayout.LayoutParams(dp(48), dp(48)));
         shell.addView(header);
 
-        LinearLayout options = row();
-        Button compact = button("Compact", !large, () -> chooseSize(false));
-        Button expanded = button("Agrandis", large, () -> chooseSize(true));
-        compact.setSelected(!large);
-        expanded.setSelected(large);
-        options.addView(compact, spacedWeight());
-        float scale = Math.max(1f, getResources().getConfiguration().fontScale);
-        boolean separatePrivacy = scale >= 1.3f && getResources().getConfiguration().screenWidthDp < 420;
-        options.addView(expanded, separatePrivacy ? weight() : spacedWeight());
-        Button privacy = button("Confidentialité", false, this::privacy);
-        if (!separatePrivacy) options.addView(privacy, new LinearLayout.LayoutParams(-2, -2));
-        add(shell, options, 5);
-        if (separatePrivacy) add(shell, privacy, 5);
         if (!status.isEmpty()) {
             TextView announcement = label(status, 12, false);
             announcement.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             add(shell, announcement, 6);
         }
+        if (refreshing) OutingMotion.progress(shell, this, PURPLE);
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(false);
         LinearLayout board = column();
         scroll.addView(board);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        addWidget(board, "Voyage", TravelWidget.preview(this, large), (large ? 160 : 111) + Math.round(38 * (scale - 1)),
-            () -> TravelWidget.pin(this));
-        Runnable budget = () -> addWidget(board, "Budget", BudgetWidget.preview(this, large), (large ? 158 : 128) + Math.round(40 * (scale - 1)),
-            () -> BudgetWidget.pin(this));
-        Runnable stock = () -> addWidget(board, "Stock", ShoppingWidget.preview(this, large), (large ? 207 : 127) + Math.round(32 * (scale - 1)),
-            () -> ShoppingWidget.pin(this));
-        if (getSharedPreferences("mobile_home", MODE_PRIVATE).getBoolean("stockAtBottom", false)) { budget.run(); stock.run(); }
-        else { stock.run(); budget.run(); }
-        add(board, button("Configurer les widgets Stock", false, () -> StockWidgetSettings.choose(this)), 3);
-        add(board, button("Inverser Stock et Budget dans l’aperçu", false, () -> {
-            var home = getSharedPreferences("mobile_home", MODE_PRIVATE);
-            home.edit().putBoolean("stockAtBottom", !home.getBoolean("stockAtBottom", false)).apply();
-            draw();
-        }), 3);
-        LinearLayout actions = row();
-        actions.addView(button("Noter une dépense", true, () -> startActivity(BudgetActivity.noteExpense(this))), weight());
-        actions.addView(button("Épingler le raccourci", false, () -> pinExpense(this)), weight());
-        add(board, actions, 8);
-        add(board, button("Entrée de Budgetisation", false, this::chooseEntry), 6);
-        add(board, button("Connexions du foyer", false, this::connections), 6);
-        add(board, button("Notifications et heures calmes", false, this::notifications), 6);
+        board.setPadding(0, 0, 0, dp(18));
+        LinearLayout widgets = section(board, "Widget Foyer");
+        int[] installed = AppWidgetManager.getInstance(this).getAppWidgetIds(new ComponentName(this, FoyerWidget.class));
+        boolean ready = installed.length > 0;
+        if(ready) option(widgets,"✓ Installé · "+(expandedWidget?"Replier":"Voir l’aperçu"),()->{
+            expandedWidget=!expandedWidget;draw();
+        });
+        else {
+            add(widgets,label("Budget, courses et voyage sur une seule page.",14,false),4);
+            add(widgets,button("Ajouter à l’écran d’accueil",true,()->pin(this,FoyerWidget.class)),8);
+        }
+        if(!ready||expandedWidget){
+            add(widgets,label(ready?"Appui long sur le widget, puis étire les bords jusqu’aux limites de ta grille.":
+                "Prévois une page libre de 4 colonnes sur 5 lignes.",13,false),6);
+            widgetPreview(widgets,ready?installed[0]:-140);
+        }
+        option(widgets, "Confidentialité", DiscreetMode.enabled(this) ? "Mode discret actif"
+            : BudgetWidget.settings(this).getBoolean("visible", false) ? "Montant du budget visible" : "Montant du budget masqué", this::privacy);
+        LinearLayout household = section(board, "Notre foyer");
+        boolean budgetReady = BudgetApi.sessionKnown(this);
+        boolean stockReady = new DeviceAccess(this).configured();
+        var stockPrefs=new DeviceAccess(this).preferences;
+        var budgetPrefs=BudgetWidget.settings(this);
+        String connection = budgetReady && stockReady ?
+            readStatus("Budget",budgetPrefs.getLong("updated",0),budgetPrefs.getBoolean("widgetFailure",false))+" · "+
+            readStatus("Stock",stockPrefs.getLong("widget_synced_at",0),stockPrefs.getBoolean("widget_stale",false))
+            : budgetReady ? "Stock à connecter" : stockReady ? "Budget à connecter" : "Budget et Stock à connecter";
+        option(household, "Connexions", connection, this::connections);
+        option(household, "Rappels et heures calmes", this::notifications);
+        JSONObject summary = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;
+        if (TravelExperience.rows(TravelExperience.journey(summary), "bank").length() > 0)
+            option(household, "Livrets du voyage", () -> TravelExperience.selectAccounts(this, summary));
+        LinearLayout shortcuts = section(board, "Accès rapides");
+        int entry = getSharedPreferences("mobile_home", MODE_PRIVATE).getInt("entry", BudgetApi.sessionKnown(this)?1:0);
+        option(shortcuts, "Page au démarrage", entry == 1 ? "Budget" : entry == 2 ? "Voyage" : "Stock", this::chooseEntry);
+        option(shortcuts, "Simulations favorites", () -> BudgetActivity.pinShortcuts(this));
+        option(shortcuts, "Ajouter le raccourci « Noter »", () -> pinExpense(this));
+        if (new DeviceAccess(this).configured()) {
+            option(shortcuts,"Produits favoris",ready?"Stock et widget Foyer":"Stock",()->{
+                if(!ready){stockAction("favourites");return;}
+                new AlertDialog.Builder(this).setTitle("Produits favoris").setItems(
+                    new String[]{"Modifier les favoris de Stock","Choisir d’autres produits sur le widget"},
+                    (d,i)->{if(i==0)stockAction("favourites");else StockWidgetSettings.choose(this);}).show();
+            });
+            option(shortcuts, "Épingler une pièce", () -> stockAction("rooms"));
+        }
         ScrollView viewport = scroll;
         if (offset > 0) viewport.post(() -> viewport.scrollTo(0, offset));
+        else if (!refreshing) ClayMotion.cascade(board);
+    }
+
+    private void stockAction(String action) {
+        startActivity(new Intent(this, ShoppingActivity.class).putExtra("view", action)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
+    private void widgetPreview(LinearLayout panel, int id) {
+        Bundle options=id>0?AppWidgetManager.getInstance(this).getAppWidgetOptions(id):new Bundle();
+        int w=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
+        int h=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
+        boolean actual=w>0&&h>0;
+        TextView caption = label(actual?"Format annoncé · "+w+" × "+h+" dp":"Exemple agrandi", 13, true);
+        caption.setTextColor(PURPLE);
+        add(panel, caption, 13);
+        android.widget.FrameLayout preview = new android.widget.FrameLayout(this) {
+            @Override public boolean onInterceptTouchEvent(android.view.MotionEvent event) { return true; }
+        };
+        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        preview.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        int height = actual?h:Math.round(510 * Math.min(1.45f, WidgetDesign.scale(this)));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(height));
+        placement.topMargin = dp(6);
+        panel.addView(preview, placement);
+        preview.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r <= l || r - l == oldR - oldL && preview.getChildCount() != 0) return;
+            float width = (r - l) / getResources().getDisplayMetrics().density;
+            preview.post(() -> {
+                if (!preview.isAttachedToWindow()) return;
+                float ratio=actual?Math.min(1f,width/w):1f;
+                RemoteViews layout = FoyerWidget.preview(this,id,actual?w:width,height);
+                preview.removeAllViews();
+                View sample=layout.apply(this,preview);
+                sample.setPivotX(0);sample.setPivotY(0);
+                sample.setScaleX(ratio);sample.setScaleY(ratio);
+                preview.addView(sample,new android.widget.FrameLayout.LayoutParams(actual?dp(w):-1,dp(height)));
+                placement.height=dp(Math.round(height*ratio));
+                preview.setLayoutParams(placement);
+            });
+        });
+    }
+
+    void favouritesChanged() { draw(); }
+
+    private LinearLayout section(LinearLayout root, String title) {
+        LinearLayout panel = column();
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(Color.WHITE);
+        paper.setCornerRadius(dp(20));
+        paper.setStroke(dp(1), 0xFFD4E5DF);
+        panel.setBackground(paper);
+        panel.setPadding(dp(14), dp(14), dp(14), dp(10));
+        TextView heading = label(title, 18, true);
+        heading.setAccessibilityHeading(true);
+        add(panel, heading, 0);
+        add(root, panel, 10);
+        return panel;
+    }
+
+    private void option(LinearLayout panel, String text, Runnable click) {
+        option(panel, text, "", click);
+    }
+
+    private void option(LinearLayout panel, String text, String subtitle, Runnable click) {
+        LinearLayout row = row();
+        row.setMinimumHeight(dp(52));
+        row.setPadding(dp(3), dp(8), dp(4), dp(8));
+        row.setOnClickListener(v -> click.run());
+        row.setFocusable(true);
+        OutingMotion.press(row);
+        LinearLayout copy = column();
+        TextView name = label(text, 15, true);
+        name.setTextColor(PURPLE);
+        add(copy, name, 0);
+        if (!subtitle.isEmpty()) {
+            TextView detail = label(subtitle, 13, false);
+            detail.setTextColor(0xFF695977);
+            add(copy, detail, 2);
+        }
+        row.addView(copy, weight());
+        TextView arrow = label("›", 22, true);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(arrow);
+        add(panel, row, 1);
     }
 
     private void chooseEntry() {
         var local = getSharedPreferences("mobile_home", MODE_PRIVATE);
         String[] entries = {"Stock", "Budget", "Voyage"};
         new AlertDialog.Builder(this).setTitle("Ouvrir Budgetisation sur")
-            .setSingleChoiceItems(entries, local.getInt("entry", 0), (dialog, selected) -> {
+            .setSingleChoiceItems(entries, local.getInt("entry", BudgetApi.sessionKnown(this)?1:0), (dialog, selected) -> {
                 local.edit().putInt("entry", selected).apply();
                 dialog.dismiss();
+                draw();
             }).setNegativeButton("Retour", null).show();
+    }
+
+    private String readStatus(String section,long last,boolean stale){
+        if(last<=0)return section+" à actualiser";
+        var when=java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault());
+        String pattern=when.toLocalDate().equals(java.time.LocalDate.now())?"HH:mm":"d MMM à HH:mm";
+        String at=when.format(java.time.format.DateTimeFormatter.ofPattern(pattern,java.util.Locale.FRENCH));
+        return section+(stale?" à vérifier · dernière lecture ":" lu à ")+at;
     }
 
     private void connections() {
         LinearLayout panel = column();
         panel.setPadding(dp(20), 0, dp(20), dp(12));
-        TextView stock = label("Stock · lecture à vérifier", 14, true);
-        TextView budget = label("Budget · lecture à vérifier", 14, true);
+        boolean linked = new DeviceAccess(this).configured();
+        boolean signedIn = BudgetApi.sessionKnown(this);
+        TextView stock = label(linked ? "Stock · accès enregistré" : "Stock · à connecter", 14, true);
+        TextView budget = label(signedIn ? "Budget · session enregistrée" : "Budget · à connecter", 14, true);
         TextView agenda = label("Agenda · connexion à vérifier", 14, true);
         add(panel, stock, 5);
-        add(panel, button("Reconnecter Stock", false, () -> startActivity(new Intent(this, ShoppingActivity.class)
+        add(panel, button(linked ? "Gérer l’accès Stock" : "Connecter Stock", false, () -> startActivity(new Intent(this, ShoppingActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction("fr.budgetisation.mobile.RECONNECT_STOCK"))), 4);
         add(panel, budget, 8);
-        add(panel, button("Ouvrir Budget", false, () -> startActivity(BudgetActivity.intent(this, false))), 4);
+        add(panel, button(signedIn ? "Déconnecter Budget" : "Connecter Budget", false, () -> {
+            boolean fromBudget = getCallingActivity() != null && getCallingActivity().getClassName().equals(BudgetActivity.class.getName());
+            if (signedIn && fromBudget) setResult(RESULT_OK, new Intent().putExtra("disconnect", true));
+            else startActivity(BudgetActivity.intent(this, false).putExtra("disconnect", signedIn));
+            finish();
+        }), 4);
         add(panel, agenda, 8);
         add(panel, button("Gérer Agenda", false, () -> startActivity(BudgetActivity.intent(this, false)
             .putExtra("showAgenda", true))), 4);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connexions du foyer").setView(panel)
+        ScrollView viewport = new ScrollView(this);
+        viewport.addView(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connexions du foyer").setView(viewport)
             .setNegativeButton("Retour", null).setPositiveButton("Vérifier les lectures", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             v.setEnabled(false);
@@ -187,9 +305,9 @@ public final class WidgetsActivity extends Activity {
                 String stockStatus = "Stock · accès à reconnecter", budgetStatus = "Budget · accès à reconnecter";
                 String agendaStatus = "Agenda · indisponible";
                 try {
-                    String token = new DeviceAccess(this).load();
-                    if (token != null) {
-                        JSONObject read = new ShoppingApi(token).checkAccess().summary();
+                    DeviceAccess device = new DeviceAccess(this);
+                    if (device.configured()) {
+                        JSONObject read = device.client().checkAccess().summary();
                         stockStatus = "Stock · " + read.optString("householdName", "foyer vérifié")
                             + dateSuffix(read.optString("today"));
                     }
@@ -222,10 +340,18 @@ public final class WidgetsActivity extends Activity {
         var preferences = OutingReminder.quietSettings(this);
         LinearLayout form = column();
         form.setPadding(dp(20), 0, dp(20), 0);
+        android.widget.CheckBox outings = new android.widget.CheckBox(this);
+        outings.setText("Rappeler de noter une sortie");
+        outings.setChecked(OutingReminder.settings(this).getBoolean("enabled", false));
+        form.addView(outings);
         android.widget.CheckBox milestones = new android.widget.CheckBox(this);
         milestones.setText("Signaler un cap Voyage confirmé");
         milestones.setChecked(preferences.getBoolean("travel", false));
         form.addView(milestones);
+        android.widget.CheckBox weekly=new android.widget.CheckBox(this);
+        weekly.setText("Nao · Préparer le week-end et faire le bilan du dimanche");
+        weekly.setChecked(preferences.getBoolean("nao",false));
+        form.addView(weekly);
         android.widget.NumberPicker start = new android.widget.NumberPicker(this), end = new android.widget.NumberPicker(this);
         start.setMinValue(0); start.setMaxValue(23); start.setValue(preferences.getInt("quietStart", 22));
         end.setMinValue(0); end.setMaxValue(23); end.setValue(preferences.getInt("quietEnd", 8));
@@ -238,67 +364,80 @@ public final class WidgetsActivity extends Activity {
         times.addView(from, weight());
         times.addView(to, weight());
         form.addView(times);
-        new AlertDialog.Builder(this).setTitle("Heures calmes · heures locales").setView(form).setNegativeButton("Retour", null)
+        ScrollView notificationScroll = new ScrollView(this);
+        notificationScroll.addView(form);
+        new AlertDialog.Builder(this).setTitle("Rappels et heures calmes").setView(notificationScroll).setNegativeButton("Retour", null)
             .setPositiveButton("Enregistrer", (dialog, i) -> {
-                preferences.edit().putBoolean("travel", milestones.isChecked())
+                preferences.edit().putBoolean("nao",weekly.isChecked()).putBoolean("travel", milestones.isChecked())
                     .putInt("quietStart", start.getValue()).putInt("quietEnd", end.getValue()).apply();
+                if(!weekly.isChecked())NaoReminder.cancel(this);
                 if (!milestones.isChecked()) getSystemService(android.app.NotificationManager.class).cancel("travel-milestone", 0);
-                else if (android.os.Build.VERSION.SDK_INT >= 33 && !OutingReminder.allowed(this))
+                OutingReminder.clear(this, !outings.isChecked());
+                OutingReminder.settings(this).edit().putBoolean("enabled", outings.isChecked()).apply();
+                if (android.os.Build.VERSION.SDK_INT >= 33 && (outings.isChecked() || milestones.isChecked() || weekly.isChecked()) && !OutingReminder.allowed(this))
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 8195);
-                JSONObject model = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;
-                OutingReminder.clear(this, false);
-                if (model != null) OutingReminder.update(this, model);
+                else syncReminders();
             }).show();
     }
 
-    private void addWidget(LinearLayout board, String name, RemoteViews widget, int height, Runnable pin) {
-        View preview = widget.apply(this, board);
-        if (!large) {
-            LinearLayout tile = row();
-            tile.addView(preview, new LinearLayout.LayoutParams(0, dp(height), 1));
-            Button plus = button("+", false, pin);
-            plus.setTextSize(21);
-            plus.setContentDescription("Ajouter le widget " + name);
-            LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(dp(44), dp(44));
-            action.leftMargin = dp(6);
-            tile.addView(plus, action);
-            add(board, tile, 8);
-            return;
-        }
-        LinearLayout heading = row();
-        TextView title = label(name, 16, true);
-        title.setAccessibilityHeading(true);
-        heading.addView(title, weight());
-        Button add = button("+ Ajouter", false, pin);
-        add.setContentDescription("Ajouter le widget " + name);
-        heading.addView(add);
-        add(board, heading, 6);
-        board.addView(preview, new LinearLayout.LayoutParams(-1, dp(height)));
+    private void syncReminders() {
+        JSONObject summary = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;
+        if (summary != null) OutingReminder.update(this, summary);
     }
 
-    private void chooseSize(boolean expanded) {
-        if (large == expanded) return;
-        large = expanded;
-        if (scroll != null) scroll.scrollTo(0, 0);
-        draw();
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != 8195) return;
+        if (OutingReminder.allowed(this)) syncReminders();
+        else Toast.makeText(this, "Notifications bloquées dans Android.", Toast.LENGTH_LONG).show();
+    }
+
+    private android.widget.Switch privacySwitch(String label, boolean checked) {
+        android.widget.Switch item = new android.widget.Switch(this);
+        item.setChecked(checked);
+        item.setText(label);
+        item.setTextSize(15);
+        item.setTextColor(INK);
+        item.setSwitchPadding(dp(10));
+        item.setMinimumHeight(dp(54));
+        return item;
     }
 
     private void privacy() {
         JSONObject summary = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;
-        boolean budget = BudgetWidget.settings(this).getBoolean("visible", false);
-        boolean travel = summary != null && !TravelExperience.prefs(this, summary).getBoolean("hidden", false);
-        boolean discreet = DiscreetMode.enabled(this);
-        String detail = "Mode discret · masque aussi sorties, produits et projets";
-        String[] choices = summary == null ? new String[]{detail, "Marge prévue hors mode discret"}
-            : new String[]{detail, "Marge prévue hors mode discret", "Chiffres Voyage hors mode discret"};
-        boolean[] selected = summary == null ? new boolean[]{discreet, budget} : new boolean[]{discreet, budget, travel};
-        new AlertDialog.Builder(this).setTitle("Confidentialité")
-            .setMultiChoiceItems(choices, selected, (dialog, index, enabled) -> selected[index] = enabled)
-            .setNegativeButton("Retour", null).setPositiveButton("Appliquer", (dialog, index) -> {
-                if (selected[0]) DiscreetMode.set(this, true);
-                BudgetWidget.setVisible(this, selected[1]);
-                if (summary != null) TravelExperience.setHidden(this, summary, !selected[2]);
-                if (!selected[0]) DiscreetMode.set(this, false);
+        LinearLayout body = column();
+        body.setPadding(dp(20), 0, dp(20), dp(10));
+        var discreet = privacySwitch("Mode discret", DiscreetMode.enabled(this));
+        var amounts = privacySwitch("Afficher le budget sur le widget", BudgetWidget.settings(this).getBoolean("visible", false));
+        var trip = privacySwitch("Afficher les montants du voyage", summary != null && !TravelExperience.prefs(this, summary).getBoolean("hidden", false));
+        add(body, discreet, 0);
+        add(body, label("Le mode discret masque les détails du widget et l’aperçu de l’app dans les applications récentes.", 14, false), 1);
+        add(body, amounts, 8);
+        if (summary != null) {
+            add(body, trip, 6);
+            add(body, label("Ce réglage concerne aussi l’écran Voyage dans l’app.", 13, false), 1);
+        }
+        TextView example=label("",14,true);
+        add(body,example,8);
+        Runnable update = () -> {
+            example.setText(discreet.isChecked()?"Accueil · aucune information personnelle":
+                "Accueil · "+(amounts.isChecked()?"budget visible":"budget masqué")+" · produits et noms visibles"+
+                (trip.isChecked()?" · montants du voyage visibles":""));
+            amounts.setEnabled(!discreet.isChecked());
+            amounts.setAlpha(amounts.isEnabled() ? 1f : .45f);
+        };
+        amounts.setOnCheckedChangeListener((control,enabled)->update.run());
+        trip.setOnCheckedChangeListener((control,enabled)->update.run());
+        discreet.setOnCheckedChangeListener((control, enabled) -> update.run());
+        update.run();
+        ScrollView viewport = new ScrollView(this);
+        viewport.addView(body);
+        new AlertDialog.Builder(this).setTitle("Confidentialité").setView(viewport)
+            .setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (dialog, index) -> {
+                if (discreet.isChecked()) DiscreetMode.set(this, true);
+                BudgetWidget.setVisible(this, amounts.isChecked());
+                if (summary != null) TravelExperience.setHidden(this, summary, !trip.isChecked());
+                if (!discreet.isChecked()) DiscreetMode.set(this, false);
                 draw();
             }).show();
     }
@@ -313,6 +452,7 @@ public final class WidgetsActivity extends Activity {
             if (BudgetApi.sessionKnown(this)) {
                 try {
                     JSONObject summary = BudgetApi.load(null, null);
+                    DeviceAccess.rememberAccount(this, summary);
                     BudgetWidget.save(this, summary);
                     new PaymentOutbox(this).remember(summary);
                     sources++;
@@ -329,15 +469,16 @@ public final class WidgetsActivity extends Activity {
             DeviceAccess stock = new DeviceAccess(this);
             if (stock.configured()) {
                 try {
-                    String access = stock.load();
-                    if (access != null) {
-                        ShoppingWidget.save(this, new ShoppingApi(access).widgetCounts(ShoppingWidget.favouriteKeys(this)));
+                    ShoppingApi client = stock.client();
+                    JSONObject counts = client.widgetCounts(ShoppingWidget.favouriteKeys(this));
+                    if (client.stillCurrent(stock)) {
+                        ShoppingWidget.save(this, counts);
                         sources++;
                     }
                 } catch (Exception offline) { ShoppingWidget.markStale(this); failures++; }
             }
             String result = failures > 0 ? sources > 0 ? "Actualisation partielle" : "Actualisation indisponible"
-                : sources > 0 ? "Widgets actualisés" : "Ouvre Budget ou Stock pour te connecter.";
+                : sources > 0 ? "Foyer actualisé" : "Ouvre Budget ou Stock pour te connecter.";
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 refreshing = false;
@@ -349,11 +490,6 @@ public final class WidgetsActivity extends Activity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0, -2, 1); }
-    private LinearLayout.LayoutParams spacedWeight() {
-        LinearLayout.LayoutParams placement = weight();
-        placement.rightMargin = dp(5);
-        return placement;
-    }
     private LinearLayout column() { LinearLayout view = new LinearLayout(this); view.setOrientation(LinearLayout.VERTICAL); return view; }
     private LinearLayout row() { LinearLayout view = new LinearLayout(this); view.setGravity(Gravity.CENTER_VERTICAL); return view; }
     private void add(LinearLayout parent, View child, int gap) {
@@ -373,13 +509,13 @@ public final class WidgetsActivity extends Activity {
         Button button = new Button(this);
         button.setText(value);
         button.setTextColor(selected ? Color.WHITE : PURPLE);
-        button.setTextSize(13);
+        button.setTextSize(14);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
-        button.setMinHeight(dp(44));
-        button.setMinimumHeight(dp(44));
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
         button.setPadding(dp(6), dp(3), dp(6), dp(3));
         button.setStateListAnimator(null);
         GradientDrawable tile = new GradientDrawable();

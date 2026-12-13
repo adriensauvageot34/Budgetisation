@@ -1,32 +1,20 @@
 package fr.budgetisation.mobile;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.ImageDecoder;
-import android.graphics.Rect;
-import android.net.Uri;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
@@ -36,9 +24,9 @@ import java.util.Set;
 import static fr.budgetisation.mobile.BudgetWidget.euros;
 
 final class TravelExperience {
-    static final int PHOTO = 8094;
-    private static final int INK = 0xFF2C2138, PURPLE = 0xFF5D3B83, MUTED = 0xFF665770, PAPER = 0xFFFFFCF8;
-    private static final int BORDER = 0xFFE9D9F0, SAND = 0xFFF9EADB, LAVENDER = 0xFFF0E6F8, GREEN = 0xFF255F4F;
+
+    private static final int INK = 0xFF142F39, PURPLE = 0xFF006861, MUTED = 0xFF48616A, PAPER = 0xFFFFFCF8;
+    private static final int BORDER = 0xFFE9D9F0, SAND = 0xFFF9EADB, LAVENDER = 0xFFE1F4EF, GREEN = 0xFF255F4F;
     private static final int ROSE = 0xFF85324D;
     private static final String MASK = "•••• €";
     private final BudgetActivity ui;
@@ -47,13 +35,10 @@ final class TravelExperience {
     private Float crossedLevel;
     private View scenery, foreground;
     private OutingMotion.Liquid liquid;
-    private Bitmap photo;
-    private String photoScope = "";
-    private String viewedCap = "", expandedStage = "";
-    private Rect origin;
+    private String viewedCap = "";
     private int pageDirection;
     private Float previousLevel;
-    private boolean visualChanged, privacyChanged, projectChanged, stageChanged;
+    private boolean visualChanged, privacyChanged, projectChanged;
     private Imported previousImport;
 
     void focus(String cap) {
@@ -93,8 +78,16 @@ final class TravelExperience {
         JSONObject suggested = find(milestones, data.optString("cap", ""));
         return pinned != null && !achieved(pinned) ? pinned : suggested;
     }
+    static String artKey(JSONObject item) {
+        String label=item.optString("label").toLowerCase(java.util.Locale.FRENCH);
+        if(label.contains("passeport"))return "passport";
+        if(label.startsWith("sac ")||label.contains("sac à dos"))return "backpack";
+        return item.optString("art");
+    }
     static int art(String key) {
         return switch (key) {
+            case "passport" -> R.drawable.travel_passport;
+            case "backpack" -> R.drawable.travel_backpack;
             case "flight" -> R.drawable.travel_flight;
             case "bag" -> R.drawable.travel_bag;
             case "clothes" -> R.drawable.budget_shopping;
@@ -119,6 +112,7 @@ final class TravelExperience {
     void update(JSONObject summary) {
         Imported prior = model != null && model.optString("paymentScope").equals(summary.optString("paymentScope"))
             ? imported(journey(model)) : null;
+        if (model != null && prior == null) clear();
         model = summary;
         Imported current = imported(journey(model));
         if (prior != null && prior.date != null && current.date != null && current.date.compareTo(prior.date) > 0) previousImport = prior;
@@ -146,13 +140,11 @@ final class TravelExperience {
     void clear() {
         model = crossed = null;
         crossedLevel = null;
-        photo = null;
-        photoScope = viewedCap = expandedStage = "";
-        origin = null;
+        viewedCap = "";
         previousImport = null;
         previousLevel = null;
         pageDirection = 0;
-        visualChanged = privacyChanged = projectChanged = stageChanged = false;
+        visualChanged = privacyChanged = projectChanged = false;
     }
     private boolean hidden() { return prefs(ui, model).getBoolean("hidden", false); }
 
@@ -187,14 +179,14 @@ final class TravelExperience {
         return new Imported(balance, date, fullWeek ? recent : null, false);
     }
 
-    void render(LinearLayout parent, boolean full) {
+    void render(LinearLayout parent) {
         JSONObject data = journey(model), next = cap(ui, model);
         if (model == null || model.optJSONObject("journey") == null) {
             LinearLayout unavailable = ui.card(PAPER, SAND, BORDER, 18);
             ui.heading(unavailable, "Notre voyage", PURPLE);
             ui.add(unavailable, ui.text("Données Voyage indisponibles.", 13, MUTED, false), 3);
             ui.add(parent, unavailable, 10);
-            if (full) ui.add(parent, button("Voir les cagnottes Voyage", () -> ui.openSavings(null, true)), 8);
+            ui.add(parent, button("Voir les cagnottes Voyage", () -> ui.openSavings(null, true)), 8);
             return;
         }
         scenery = foreground = null;
@@ -204,11 +196,11 @@ final class TravelExperience {
         previousImport = null;
         boolean showImported = balance.total != null;
         LinearLayout surface = ui.card(PAPER, SAND, BORDER, 22);
-        TextView heading = ui.text("Notre voyage", 23, INK, true);
+        TextView heading = ui.text("Chapitre 1 · Asie", 20, INK, true);
         heading.setAccessibilityHeading(true);
         LinearLayout title = ui.row();
         title.addView(heading, ui.weighted());
-        if (full) {
+        {
             TextView privacy = button(hidden() ? "Afficher" : "Masquer", () -> {
                 setHidden(ui, model, !hidden());
                 privacyChanged = true;
@@ -216,120 +208,101 @@ final class TravelExperience {
             });
             privacy.setContentDescription(hidden() ? "Afficher les montants" : "Masquer les montants");
             title.addView(privacy);
-        } else if (showImported || !data.isNull("assignedSavings")) {
-            TextView balanceLabel = ui.money(showImported ? money(balance.total) : money(data, "assignedSavings"), 16, 11, INK, true);
-            balanceLabel.setPadding(ui.dp(6), 0, 0, 0);
-            balanceLabel.setOnClickListener(v -> openFrom(surface));
-            title.addView(balanceLabel);
-            animateImport(balanceLabel, balance, earlier);
         }
         ui.add(surface, title, 0);
-        if (!full && showImported) ui.add(surface, ui.text("Épargne Voyage au " + BudgetWidget.shortDate(balance.date), 11, MUTED, false), 1);
         JSONArray list = rows(data, "milestones");
         JSONArray projects = rows(data, "projects");
         JSONObject pinned = find(projects, prefs(ui, model).getString("project", ""));
-        if (full) {
-            JSONArray pages = new JSONArray();
-            for (int i = 0; i < list.length(); i++) pages.put(list.optJSONObject(i));
-            if (pinned != null) pages.put(pinned);
-            JSONObject preview = find(pages, viewedCap);
-            if (preview == null) preview = next != null ? next : pinned;
-            if (next != null) {
-                ui.add(surface, ui.text("Prochain cap", 12, PURPLE, true), 10);
-                milestone(surface, next, true, true);
-            } else ui.add(surface, ui.text("Aucun cap Voyage défini.", 14, MUTED, false), 8);
-            stage(surface, preview, true, pages);
-            if (preview != null && preview != next) {
-                ui.add(surface, ui.text("Étape explorée", 12, PURPLE, true), 8);
-                milestone(surface, preview, true, false);
+        JSONArray pages = list;
+        JSONObject preview = find(pages, viewedCap);
+        if (preview == null) preview = next != null ? next : list.optJSONObject(0);
+        boolean current = preview != null && next != null && preview.optString("id").equals(next.optString("id"));
+        if (preview != null) {
+            stage(surface, preview, pages);
+            String event=hidden()?"travel":Adventure.goalEvent(preview);
+            if(!hidden()&&("close".equals(event)||"funded".equals(event))&&Adventure.stale(model))event="stale";
+            String caption=Nao.say(event);
+            ui.add(surface,ui.text("Nao   ·   "+caption,15,INK,true),5);
+            if(!hidden())souvenirs(surface,list);
+        } else Nao.talk(surface,Nao.MAP,"Carnet d’Asie",Nao.say("travel"),null);
+        if (pages.length() < 2)
+            ui.add(surface, button("Cagnottes du voyage  ›", () -> ui.openSavings(null, true)), 4);
+        if (preview != null) {
+            ui.add(surface, ui.text(current ? "Prochaine étape" : "Étape consultée", 12, PURPLE, true), 8);
+            milestone(surface, preview, true, true);
+            if(!hidden()&&preview.isNull("target")&&!achieved(preview)&&!preview.isNull("targetRevision")){
+                JSONObject selected=preview;
+                String label=selected.optString("label").toLowerCase(java.util.Locale.FRANCE);
+                ui.add(surface,button(label.contains("billet")?"Estimer le billet":"Estimer cette étape",
+                    ()->ui.estimateTravel(selected)),6);
             }
-            if (preview != null && preview != next && "travel".equals(preview.optString("project")) && !achieved(preview)) {
+            String pinnedId = prefs(ui, model).getString("cap", "");
+            if (current && !pinnedId.isEmpty() && pinnedId.equals(preview.optString("id"))) {
+                ui.add(surface, ui.homeLink("Revenir à l’ordre proposé", 0, () -> {
+                    prefs(ui, model).edit().remove("cap").apply();
+                    focus("");
+                    changed();
+                }), 3);
+            } else if (!current && "travel".equals(preview.optString("project")) && !achieved(preview)) {
                 JSONObject selected = preview;
-                ui.add(surface, button("Choisir comme prochain cap", () -> {
+                ui.add(surface, button("Choisir comme prochaine étape", () -> {
                     prefs(ui, model).edit().putString("cap", selected.optString("id")).apply();
                     changed();
                 }), 5);
             }
-        } else if (next != null) {
-            String capLabel = next.optString("label") + " · " + state(next) + " ›";
-            ui.add(surface, ui.illustratedButton(capLabel, art(next.optString("art")), () -> openFrom(surface)), 4);
-            if (!hidden() && !next.isNull("percent")) ui.add(surface, ui.text(next.optInt("percent") + " % acquis", 13, PURPLE, true), 4);
-        } else {
-            if (list.length() == 0) ui.add(surface, ui.text(data.optJSONArray("milestones") == null
-                ? "Caps Voyage indisponibles." : "Aucun cap Voyage défini.", 13, MUTED, false), 4);
-            ui.add(surface, button("Voir le voyage et les projets ›", ui::openTravel), 4);
-        }
-        if (crossed != null) {
+        } else ui.add(surface, ui.text("Aucune étape définie.", 14, MUTED, false), 8);
+        if (crossed != null&&!hidden()) {
             JSONObject milestone = crossed;
             TextView highlight = ui.text((milestone.optString("state").equals("purchased") ? "Achat terminé · " : "Cap franchi · ")
                 + milestone.optString("label"), 15, GREEN, true);
             highlight.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout success = ui.row();
-            ImageView purse = ui.clay(art(milestone.optString("art")));
+            ImageView purse = ui.clay(art(artKey(milestone)));
             success.addView(purse, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(32)));
             success.addView(highlight, ui.weighted());
             ui.add(surface, success, 8);
             highlight.post(() -> { if (!highlight.isShown()) return; OutingMotion.arrive(purse); OutingMotion.pulse(success, GREEN);
+                ClayMotion.burst(purse, true);
                 highlight.performHapticFeedback(HapticFeedbackConstants.CONFIRM); });
             crossed = null;
             crossedLevel = null;
         }
-        if (!full) {
-            ui.add(parent, surface, 10);
-            if (pinned != null) {
-                LinearLayout couple = ui.card(PAPER, SAND, BORDER, 18);
-                ui.heading(couple, "Notre projet à deux", PURPLE);
-                milestone(couple, pinned, false, false);
-                ui.add(parent, couple, 8);
-            }
-            return;
-        }
+        ui.add(parent, surface, 10);
+        surface = ui.card(PAPER, SAND, BORDER, 20);
+        ui.heading(surface, "Épargne du voyage", INK);
         if (showImported || !data.isNull("assignedSavings")) {
             TextView balanceLabel = ui.money(showImported ? money(balance.total) : money(data, "assignedSavings"), 22, 14, INK, true);
             ui.add(surface, balanceLabel, 9);
             animateImport(balanceLabel, balance, earlier);
             if (privacyChanged) OutingMotion.enter(balanceLabel, 0, 3);
-            ui.add(surface, ui.text(showImported ? "Sur les livrets Voyage · au " + BudgetWidget.shortDate(balance.date)
-                : "Affecté aux cagnottes Voyage · date du livret à confirmer", 13, MUTED, false), 0);
+            ui.add(surface, ui.text(showImported ? "Solde des livrets au " + BudgetWidget.shortDate(balance.date)
+                : "Affecté aux cagnottes · solde des livrets à confirmer", 13, MUTED, false), 0);
         }
-        ui.line(surface, "Réservé pour le voyage ce mois-ci", money(data, "reserved"), INK);
-        ui.line(surface, "Reste à financer · Voyage", data.optBoolean("hasUnpriced") ? "Total à chiffrer" : money(data, "remaining"), INK);
-        if (data.optBoolean("hasUnpriced")) ui.add(surface, ui.text(data.optInt("unpriced", 1) + " objectif(s) à chiffrer.", 13, MUTED, false), 5);
-        if (!data.isNull("bankThrough")) ui.add(surface, ui.text("Banque au " + BudgetWidget.shortDate(data.optString("bankThrough")), 12, MUTED, false), 6);
+        ui.line(surface, "Versement prévu ce mois-ci", money(data, "reserved"), PURPLE);
+        if (data.optLong("reserved") > 0)
+            ui.add(surface, ui.text("Le montant est réservé dans le budget. Le versement sur le livret reste à vérifier.", 12, MUTED, false), 3);
+        if (!data.optBoolean("hasUnpriced")) ui.line(surface, "Reste à financer", money(data, "remaining"), INK);
+        if (data.optBoolean("hasUnpriced")) {
+            int unpriced = data.optInt("unpriced", 1);
+            ui.add(surface, ui.homeLink(unpriced == 1 ? "1 étape à chiffrer  ›" : unpriced + " étapes à chiffrer  ›",
+                0, () -> ui.openSavings(null, true)), 5);
+        }
+        if (!showImported && !data.isNull("bankThrough")) ui.add(surface, ui.text("Banque au " + BudgetWidget.shortDate(data.optString("bankThrough")), 12, MUTED, false), 6);
         if (balance.week != null && balance.week != 0) {
             ui.add(surface, ui.text("7 derniers jours du relevé · " + money(Math.abs(balance.week))
                 + (balance.week > 0 ? " mis de côté, net" : " retirés, net"), 13, GREEN, true), 6);
         }
         if (balance.mixedDates) ui.add(surface, ui.text("Les livrets ont des relevés de dates différentes.", 13, MUTED, false), 6);
-        LinearLayout controls = ui.row();
-        controls.addView(button("Choisir le visuel", this::chooseVisual), ui.weighted());
-        ui.add(surface, controls, 8);
-        if (rows(data, "bank").length() > 0) ui.add(surface, button("Choisir les livrets Voyage", () -> selectAccounts(data)), 4);
         ui.add(parent, surface, 10);
-        if (origin != null) {
-            OutingMotion.from(surface, origin, true);
-            origin = null;
-        }
         privacyChanged = false;
 
-        LinearLayout milestones = ui.card(PAPER, LAVENDER, BORDER, 18);
-        ui.heading(milestones, "Les étapes du voyage", PURPLE);
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject item = list.optJSONObject(i);
-            boolean expanded = expandedStage.equals(item.optString("id"));
-            milestone(milestones, item, expanded, false);
-            if (expanded) ui.add(milestones, button("Ouvrir la cagnotte ›", () -> ui.openSavings(item.optString("id"), true)), 5);
-        }
-        if (list.length() > 0) ui.add(milestones, button("Choisir le prochain cap", () -> chooseGoal("cap", list)), 8);
-        else ui.add(milestones, button("Voir les cagnottes Voyage", () -> ui.openSavings(null, true)), 8);
-        ui.add(parent, milestones, 10);
-
         LinearLayout couple = ui.card(PAPER, SAND, BORDER, 18);
-        ui.heading(couple, "Notre projet à deux", PURPLE);
-        if (pinned != null) milestone(couple, pinned, true, false);
-        ui.add(couple, button(projects.length() > 0 ? "Épingler un projet" : "Voir les projets dans les cagnottes",
-            () -> { if (projects.length() > 0) chooseGoal("project", projects); else ui.openSavings(null, false); }), 7);
-        ui.add(parent, couple, 10);
+        if (projects.length() > 0) {
+            ui.heading(couple, "Nos autres projets", PURPLE);
+            if (pinned != null) milestone(couple, pinned, true, false);
+            ui.add(couple, button((projects.length() == 1 ? "Voir la cagnotte" : "Voir nos " + projects.length() + " cagnottes") + "  ›", () -> ui.openSavings(null, false)), 7);
+            ui.add(parent, couple, 10);
+        }
         if (data.has("scenario")) ui.add(parent, button("Tester l’effet d’un achat sur les projets", () -> simulateProjects(data)), 8);
         JSONArray postcards = new JSONArray();
         for (int i = 0; i < list.length(); i++) {
@@ -337,12 +310,12 @@ final class TravelExperience {
             if ("purchased".equals(item.optString("state")) && !item.isNull("finishedOn")) postcards.put(item);
         }
         if (postcards.length() > 0) ui.add(parent, button("Carnet des caps franchis", () -> showPostcards(postcards)), 6);
-        if (projectChanged) {
+        if (projectChanged && projects.length() > 0) {
             OutingMotion.enter(couple, 0, 18);
             OutingMotion.pulse(couple, PURPLE);
             projectChanged = false;
         }
-        ui.add(parent, button("Épingler le widget Voyage", () -> TravelWidget.pin(ui)), 8);
+
     }
 
     private void simulateProjects(JSONObject journey) {
@@ -415,20 +388,21 @@ final class TravelExperience {
         android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
         scroll.addView(content);
         new AlertDialog.Builder(ui).setTitle("Financement simulé").setView(scroll).setPositiveButton("Fermer", null).show();
+        ClayMotion.cascade(content);
     }
 
     private void showPostcards(JSONArray items) {
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(12));
-        for (int i = 0; i < items.length(); i++) milestone(content, items.optJSONObject(i), false, false);
+        for (int i = 0; i < items.length(); i++) {
+            LinearLayout postcard = ui.card(PAPER, i % 2 == 0 ? SAND : LAVENDER, BORDER, 14);
+            milestone(postcard, items.optJSONObject(i), false, false);
+            ui.add(content, postcard, 7);
+        }
         android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
         scroll.addView(content);
         new AlertDialog.Builder(ui).setTitle("Carnet des caps franchis").setView(scroll).setPositiveButton("Fermer", null).show();
-    }
-
-    private void openFrom(View source) {
-        origin = OutingMotion.bounds(source);
-        ui.openTravel();
+        ClayMotion.cascade(content);
     }
 
     private void animateImport(TextView label, Imported current, Imported earlier) {
@@ -438,38 +412,67 @@ final class TravelExperience {
         OutingMotion.pulse(parent, GREEN);
     }
 
-    private void stage(LinearLayout parent, JSONObject item, boolean full, JSONArray pages) {
+    private void souvenirs(LinearLayout parent,JSONArray list){
+        LinearLayout row=ui.row();
+        for(int i=0;i<list.length();i++){
+            JSONObject item=list.optJSONObject(i);
+            if(item==null||!achieved(item))continue;
+            boolean purchased="purchased".equals(item.optString("state"));
+            ImageView image=ui.clay(art(artKey(item)));
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            image.setContentDescription(item.optString("label")+" · "+state(item));
+            image.setBackground(Nao.bg(ui,purchased?Nao.MIST:Nao.SAND,15));
+            image.setPadding(ui.dp(5),ui.dp(5),ui.dp(5),ui.dp(5));
+            image.setOnClickListener(v->ui.openSavings(item.optString("id"),true));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ui.dp(54),ui.dp(54));
+            lp.setMarginEnd(ui.dp(6));row.addView(image,lp);
+        }
+        if(row.getChildCount()==0)return;
+        ui.add(parent,ui.text("Dans nos bagages · vert acheté, sable financé",13,MUTED,true),10);
+        android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(ui);
+        strip.addView(row);ui.add(parent,strip,6);
+    }
+
+    private void stage(LinearLayout parent, JSONObject item, JSONArray pages) {
         FrameLayout illustration = new FrameLayout(ui);
         illustration.setBackground(ui.surface(0xFFE9D8F3, SAND, BORDER, 16));
         illustration.setClipToOutline(true);
-        String style = prefs(ui, model).getString("visual", "clay");
-        ImageView backdrop = ui.clay(R.drawable.travel_destination);
+
+        ImageView backdrop = new ImageView(ui);backdrop.setImageResource(BayScene.art());
         backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        boolean showPhoto = style.equals("photo") && photo() != null;
-        if (showPhoto) backdrop.setImageBitmap(photo());
-        float density = showPhoto ? 1f : .58f;
+        final float density = 1f;
         backdrop.setAlpha(density);
         illustration.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         backdrop.setScaleX(1.09f); backdrop.setScaleY(1.09f);
-        ImageView bag = ui.clay(art(style.equals("destination") ? "bag" : "travel"));
-        FrameLayout.LayoutParams center = new FrameLayout.LayoutParams(ui.dp(full ? 154 : 112), -1, Gravity.CENTER);
+        BayScene sky = new BayScene(ui);
+        illustration.addView(sky, new FrameLayout.LayoutParams(-1, -1));
+        if (pageDirection != 0 || visualChanged) sky.takeOff();
+        String mood=hidden()?"travel":Adventure.goalEvent(item);
+        Nao bag=new Nao(ui,hidden()?Nao.MAP:"travel".equals(mood)&&BayScene.evening()?Nao.SLEEP:Adventure.mood(mood));
+        if(pageDirection!=0)bag.post(()->bag.react(Nao.FLY));
+        FrameLayout.LayoutParams center = new FrameLayout.LayoutParams(ui.dp(118), ui.dp(119), Gravity.BOTTOM|Gravity.START);
+        center.setMargins(ui.dp(27),0,0,ui.dp(6));
         illustration.addView(bag, center);
-        illustration.addView(new OutingMotion.Ambience(ui, item != null && "other".equals(item.optString("project"))
-            ? OutingMotion.Scene.WINDOW : OutingMotion.Scene.SUN), new FrameLayout.LayoutParams(-1, -1));
+        Runnable launchPlane = () -> {
+            sky.takeOff();
+            bag.react(Nao.FLY);
+            ClayMotion.burst(bag, false);
+        };
         View detailLayer = null;
         if (item != null && (!hidden() || achieved(item))) {
-            ImageView detail = ui.clay(art(item.optString("art")));
-            FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ui.dp(full ? 72 : 54), ui.dp(full ? 69 : 51), Gravity.BOTTOM | Gravity.END);
-            at.setMargins(0, 0, ui.dp(22), ui.dp(10));
-            float saturation = achieved(item) ? 1f : (float) item.optInt("percent") / 100f;
+            ImageView detail = ui.clay(art(artKey(item)));
+            FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ui.dp(62), ui.dp(60), Gravity.BOTTOM | Gravity.END);
+            at.setMargins(0, 0, ui.dp(14), ui.dp(9));
+            float saturation = achieved(item) ? 1f : .45f + .55f * item.optInt("percent") / 100f;
             ColorMatrix filter = new ColorMatrix(); filter.setSaturation(saturation);
             detail.setColorFilter(new ColorMatrixColorFilter(filter));
             if (!achieved(item)) detail.setAlpha(.60f + .35f * saturation);
             detailLayer = OutingMotion.illustrated(detail, item.optString("art").equals("flight") ? OutingMotion.Scene.TICKET : OutingMotion.Scene.BAG);
+            detailLayer.setBackground(Nao.bg(ui,0xeefff5df,18));
             illustration.addView(detailLayer, at);
-            if (full && !hidden() && !item.isNull("percent")) {
+            if (!hidden() && !item.isNull("percent")) {
                 liquid = new OutingMotion.Liquid(ui, PURPLE, achieved(item));
-                FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(ui.dp(36), ui.dp(85), Gravity.BOTTOM | Gravity.START);
+                FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(ui.dp(24), ui.dp(72), Gravity.BOTTOM | Gravity.START);
                 position.setMargins(ui.dp(10), 0, 0, ui.dp(12));
                 illustration.addView(liquid, position);
                 float currentLevel = item.optInt("percent") / 100f;
@@ -480,10 +483,17 @@ final class TravelExperience {
                 liquid.level(start, currentLevel, true, start != currentLevel);
             }
         }
-        parent.addView(illustration, new LinearLayout.LayoutParams(-1, ui.dp(full ? 156 : 98)));
+        parent.addView(illustration, new LinearLayout.LayoutParams(-1, ui.dp(144)));
         if (pageDirection != 0) {
             OutingMotion.enter(bag, pageDirection * 26, 0);
-            if (detailLayer != null) OutingMotion.enter(detailLayer, pageDirection * 48, 4);
+            if (detailLayer != null) {
+                OutingMotion.enter(detailLayer, pageDirection * 48, 4);
+                if (ClayMotion.active(detailLayer)) {
+                    detailLayer.setRotation(pageDirection * 13);
+                    detailLayer.animate().rotation(0).setDuration(290)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.05f)).start();
+                }
+            }
         } else if (visualChanged && OutingMotion.enabled()) {
             backdrop.setAlpha(0f);
             backdrop.animate().alpha(density).setDuration(320).start();
@@ -501,38 +511,53 @@ final class TravelExperience {
                 JSONObject target = pages.optJSONObject(index + offset);
                 if (target != null) {
                     if (!hidden() && !item.isNull("percent")) previousLevel = item.optInt("percent") / 100f;
-                    pageDirection = offset;
+                    pageDirection = Integer.signum(offset);
                     viewedCap = target.optString("id");
                     ui.redrawTravel();
                 }
             };
-            illustration.setOnClickListener(v -> select.accept(index + 1 == pages.length() ? -1 : 1));
+            illustration.setOnClickListener(v -> select.accept(index + 1 == pages.length() ? -index : 1));
             illustration.setContentDescription("Feuilleter les caps du voyage");
+            if (ClayMotion.active(illustration)) {
+                illustration.setOnLongClickListener(v -> { launchPlane.run(); return true; });
+                TouchActions.action(illustration, "Faire voler Nao", launchPlane);
+            }
             View foregroundCap = detailLayer;
             TouchActions.drag(illustration, true, 0, 49, position -> {
                 if (!OutingMotion.enabled()) return;
                 float displacement = (float) Math.max(-1.3, Math.min(1.3, position));
                 backdrop.setTranslationX(ui.dp(6) * displacement);
+                sky.drift(displacement);
                 bag.setTranslationX(ui.dp(17) * displacement);
+                bag.setRotation(-6 * displacement);
                 if (foregroundCap != null) foregroundCap.setTranslationX(ui.dp(34) * displacement);
             }, direction -> select.accept(-direction));
             LinearLayout navigation = ui.row();
             TextView back = button("‹", () -> select.accept(-1));
             back.setContentDescription("Cap précédent");
             back.setEnabled(index > 0);
+            back.setAlpha(back.isEnabled() ? 1f : .35f);
+            back.setTextSize(23);
             navigation.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-            TextView marker = ui.text((index + 1) + " / " + pages.length() + " · " + item.optString("label"), 12, MUTED, true);
+            TextView marker = ui.homeLink("Étape " + (index + 1) + " sur " + pages.length() + "  ⌄", 0, () -> ui.openSavings(null, true));
+            marker.setContentDescription("Étape " + (index + 1) + " sur " + pages.length() + ". Voir toutes les étapes et leurs cagnottes");
             marker.setGravity(Gravity.CENTER);
             navigation.addView(marker, ui.weighted());
             TextView forward = button("›", () -> select.accept(1));
             forward.setContentDescription("Cap suivant");
             forward.setEnabled(index + 1 < pages.length());
+            forward.setAlpha(forward.isEnabled() ? 1f : .35f);
+            forward.setTextSize(23);
             navigation.addView(forward, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
             ui.add(parent, navigation, 3);
+        } else if (ClayMotion.active(illustration)) {
+            illustration.setContentDescription("Faire voler Nao");
+            OutingMotion.press(illustration);
+            illustration.setOnClickListener(v -> launchPlane.run());
         }
         scenery = backdrop;
         foreground = bag;
-        if (full) backdrop.post(this::onScroll);
+        backdrop.post(this::onScroll);
     }
 
     void onScroll() {
@@ -549,10 +574,10 @@ final class TravelExperience {
     private void milestone(LinearLayout view, JSONObject item, boolean amounts, boolean header) {
         LinearLayout row = ui.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon = ui.clay(art(item.optString("art")));
-        if (!achieved(item)) {
+        ImageView icon = ui.clay(art(artKey(item)));
+        if (!achieved(item) && !item.isNull("percent")) {
             ColorMatrix matrix = new ColorMatrix();
-            matrix.setSaturation(hidden() ? 0f : Math.min(.95f, .20f + item.optInt("percent") / 100f));
+            matrix.setSaturation(hidden() ? 0f : Math.min(.95f, .60f + item.optInt("percent") / 100f));
             icon.setColorFilter(new ColorMatrixColorFilter(matrix));
         }
         boolean travel = item.optString("project").equals("travel");
@@ -567,7 +592,7 @@ final class TravelExperience {
             phase += " · encore " + money(item, "remaining");
         if (item.optString("state").equals("purchased") && !item.isNull("finishedOn")) phase += " · " + BudgetWidget.shortDate(item.optString("finishedOn"));
         TextView status = ui.text(phase, 13, achieved(item) ? GREEN : MUTED, true);
-        if ("reserved".equals(item.optString("state"))) status.setText("▏ " + phase);
+        if ("reserved".equals(item.optString("state"))) status.setTextColor(PURPLE);
         ui.add(copy, status, 2);
         row.addView(copy, ui.weighted());
         if (projectAtHome && item.optString("id").equals(prefs(ui, model).getString("project", ""))) {
@@ -575,97 +600,47 @@ final class TravelExperience {
             row.addView(pin);
             if (projectChanged) OutingMotion.enter(pin, 0, -8);
         }
-        if (travel && !header) {
-            row.setOnClickListener(v -> {
-                expandedStage = expandedStage.equals(item.optString("id")) ? "" : item.optString("id");
-                stageChanged = !expandedStage.isEmpty();
-                ui.redrawTravel();
-            });
-        } else row.setOnClickListener(v -> ui.openSavings(item.optString("id"), travel));
-        if (!travel) {
-            Runnable options = () -> chooseGoal("project", rows(journey(model), "projects"));
-            row.setOnLongClickListener(v -> { options.run(); return true; });
-            TouchActions.action(row, "Épingler ou changer de projet", options);
-        }
+        TextView hint = ui.text("›", 22, PURPLE, true);
+        hint.setPadding(ui.dp(7), 0, ui.dp(3), 0);
+        row.addView(hint);
+        row.setContentDescription(item.optString("label") + " · " + phase + " · Voir la cagnotte");
+        row.setOnClickListener(v -> ui.openSavings(item.optString("id"), travel));
         OutingMotion.press(row);
         ui.add(view, row, 8);
-        if (stageChanged && expandedStage.equals(item.optString("id"))) {
-            stageChanged = false;
-            OutingMotion.lift(icon);
-            OutingMotion.pulse(row, PURPLE);
-        }
         if (amounts) {
             if (!hidden() && !item.isNull("percent")) {
-                long target = item.optLong("target"), acquired = Math.max(0, item.optLong("acquired"));
-                TextView progress = ui.text(money(acquired) + " acquis sur " + money(target), 14, GREEN, true);
-                ui.add(view, progress, 3);
-                if (target > 0) ui.add(view, new FundingTrack(ui, target, acquired,
-                    item.optLong("reserved"), item.optLong("conditional")), 3);
+                int percentage = Math.max(0, Math.min(100, item.optInt("percent")));
+                TextView progress = ui.text((travel?"Étape":"Projet")+" financé"+(travel?"e":"")+" à "+percentage+" %",15,GREEN,true);
+                ui.add(view, progress, 5);
+                ClayMeter.add(view, 0f, percentage / 100f, GREEN);
+                ui.add(view, ui.text(money(item, "acquired") + " sur " + money(item, "target")
+                    + (item.optBoolean("estimated") ? " estimés" : ""), 14, MUTED, false), 1);
             }
-            if (header) ui.line(view, "Reste à financer pour ce cap", item.isNull("remaining") ? "À chiffrer" : money(item, "remaining"), PURPLE);
-            ui.line(view, "Financement acquis", money(item, "acquired"), INK);
-            ui.line(view, "Réservé ce mois-ci", money(item, "reserved"), INK);
-            if (item.optBoolean("estimated") && !item.isNull("target")) ui.add(view, ui.text("Objectif estimé", 12, MUTED, false), 3);
-            if (item.optLong("conditional") > 0) ui.add(view, ui.text(hidden() ? "Un complément est possible si les enveloppes tiennent."
-                : "Si les enveloppes tiennent, " + money(item, "conditional") + " pourraient être réservés à ce cap.", 13, PURPLE, true), 6);
-            else if (header && item.isNull("conditional") && !achieved(item)) ui.add(view, ui.text(
-                "Complément si les enveloppes tiennent · à confirmer", 12, MUTED, false), 5);
+            if (header && !item.isNull("remaining")) ui.line(view, "Reste à financer", money(item, "remaining"), PURPLE);
+            if (item.isNull("target") && item.optLong("acquired") == 0 && item.optLong("reserved") == 0) return;
+            if (item.isNull("percent")) ui.line(view, "Financement acquis", money(item, "acquired"), INK);
+            if (item.optLong("reserved") > 0) ui.line(view, "Réservé ce mois-ci", money(item, "reserved"), INK);
+            if (item.optLong("conditional") > 0 && !hidden())
+                ui.add(view, ui.text("Si vous respectez le budget, vous pourriez ajouter " +
+                    money(item, "conditional") + ".", 14, PURPLE, false), 7);
             if (!item.isNull("coverageMonth")) ui.add(view, ui.text("Couvert si les versements prévus sont effectués · "
                 + YearMonth.parse(item.optString("coverageMonth")).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRANCE)), 13, MUTED, false), 4);
         }
     }
 
-    private static final class FundingTrack extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final float acquired, reserved, possible;
-
-        FundingTrack(Context context, long target, long secured, long scheduled, long conditional) {
-            super(context);
-            acquired = Math.min(1f, (float) Math.max(0, secured) / target);
-            reserved = Math.min(1f, acquired + (float) Math.max(0, scheduled) / target);
-            possible = Math.min(1f, reserved + (float) Math.max(0, conditional) / target);
-            setMinimumHeight(Math.round(12 * getResources().getDisplayMetrics().density));
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        }
-
-        @Override protected void onDraw(android.graphics.Canvas canvas) {
-            float width = getWidth(), height = getHeight(), radius = height / 2;
-            android.graphics.Path shape = new android.graphics.Path();
-            shape.addRoundRect(0, 0, width, height, radius, radius, android.graphics.Path.Direction.CW);
-            canvas.save();
-            canvas.clipPath(shape);
-            canvas.drawColor(0xFFE9E0F2);
-            paint.setColor(GREEN);
-            canvas.drawRect(0, 0, acquired * width, height, paint);
-            paint.setColor(0xFFA183C4);
-            canvas.drawRect(reserved * width, 0, possible * width, height, paint);
-            canvas.save();
-            if (canvas.clipRect(acquired * width, 0, reserved * width, height)) {
-                canvas.drawColor(0xFFCEDFD2);
-                paint.setColor(GREEN);
-                paint.setStrokeWidth(Math.max(1, height / 7f));
-                for (float x = acquired * width - height; x < reserved * width; x += Math.max(2, height / 2))
-                    canvas.drawLine(x, height, x + height, 0, paint);
-            }
-            canvas.restore();
-            canvas.restore();
-        }
+    void showStage(String id) {
+        focus(id);
+        ui.openTravel();
     }
 
-    private void chooseGoal(String key, JSONArray list) {
-        String[] names = new String[list.length() + 1];
-        names[0] = key.equals("cap") ? "Suggérer un cap" : "Retirer le projet épinglé";
-        for (int i = 0; i < list.length(); i++) names[i + 1] = list.optJSONObject(i).optString("label");
-        new AlertDialog.Builder(ui).setTitle(key.equals("cap") ? "Notre prochain cap" : "Notre projet à deux").setItems(names, (dialog, index) -> {
-            prefs(ui, model).edit().putString(key, index == 0 ? "" : list.optJSONObject(index - 1).optString("id")).apply();
-            projectChanged = key.equals("project") && index > 0;
-            if (key.equals("cap")) { viewedCap = ""; visualChanged = true; }
-            ui.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            changed();
-        }).setNegativeButton("Retour", null).show();
+    void pinProject(String id) {
+        prefs(ui, model).edit().putString("project", id).apply();
+        projectChanged = !id.isEmpty();
+        changed();
     }
 
-    private void selectAccounts(JSONObject data) {
+    static void selectAccounts(android.app.Activity ui, JSONObject model) {
+        JSONObject data = journey(model);
         JSONArray list = rows(data, "bank");
         String[] names = new String[list.length()];
         Set<String> stored = prefs(ui, model).getStringSet("accounts", null);
@@ -679,93 +654,8 @@ final class TravelExperience {
             .setPositiveButton("Appliquer", (dialog, which) -> {
                 Set<String> chosen = new HashSet<>();
                 for (int i = 0; i < names.length; i++) if (checked[i]) chosen.add(list.optJSONObject(i).optString("key"));
-                prefs(ui, model).edit().putStringSet("accounts", chosen).apply(); changed();
+                prefs(ui, model).edit().putStringSet("accounts", chosen).apply(); TravelWidget.settingsChanged(ui, model);
             }).setNegativeButton("Retour", null).show();
-    }
-
-    private void chooseVisual() {
-        HorizontalScrollView gallery = new HorizontalScrollView(ui);
-        LinearLayout previews = ui.row();
-        gallery.addView(previews);
-        AlertDialog picker = new AlertDialog.Builder(ui).setTitle("Visuel du voyage").setView(gallery).setNegativeButton("Retour", null).create();
-        String[] names = {"Valise clay", "Destination clay", "Photo personnelle"};
-        String[] visual = {"clay", "destination", "photo"};
-        int[] art = {R.drawable.budget_travel, R.drawable.travel_destination, R.drawable.budget_calendar};
-        String selected = prefs(ui, model).getString("visual", "clay");
-        for (int i = 0; i < names.length; i++) {
-            String choice = visual[i];
-            LinearLayout tile = ui.card(PAPER, choice.equals(selected) ? LAVENDER : PAPER, BORDER, 13);
-            ImageView image = ui.clay(art[i]);
-            if (choice.equals("photo") && photo() != null) image.setImageBitmap(photo());
-            tile.addView(image, new LinearLayout.LayoutParams(-1, ui.dp(96)));
-            ui.add(tile, ui.text(names[i], 13, PURPLE, true), 4);
-            tile.setContentDescription(names[i]);
-            tile.setSelected(choice.equals(selected));
-            tile.setOnClickListener(v -> {
-                picker.dismiss();
-                if (choice.equals("photo")) {
-                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-                    try { ui.startActivityForResult(pick, PHOTO); }
-                    catch (android.content.ActivityNotFoundException ignored) { ui.paymentNotice("Aucun sélecteur de photos disponible."); }
-                } else {
-                    prefs(ui, model).edit().putString("visual", choice).apply();
-                    visualChanged = true;
-                    changed();
-                }
-            });
-            previews.addView(tile, new LinearLayout.LayoutParams(ui.dp(126), -2));
-        }
-        picker.show();
-    }
-
-    private File photoFile() {
-        String scope = model == null ? "" : model.optString("paymentScope");
-        return scope.matches("[0-9a-f:-]{73}") ? new File(ui.getFilesDir(), "voyage_" + scope.replace(':', '_') + ".jpg") : null;
-    }
-
-    private Bitmap photo() {
-        File path = photoFile();
-        if (path == null) return null;
-        if (!path.getName().equals(photoScope)) { photo = BitmapFactory.decodeFile(path.toString()); photoScope = path.getName(); }
-        return photo;
-    }
-
-    void photoResult(int result, Intent answer) {
-        if (result != Activity.RESULT_OK || answer == null || answer.getData() == null) return;
-        File destination = photoFile();
-        if (destination == null) return;
-        Uri uri = answer.getData();
-        ui.travelWork(() -> {
-            Bitmap bitmap;
-            if (Build.VERSION.SDK_INT >= 28) {
-                bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ui.getContentResolver(), uri), (decoder, info, source) -> {
-                    int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                    float scale = Math.min(1f, 950f / Math.max(w, h));
-                    decoder.setTargetSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                });
-            } else {
-                BitmapFactory.Options options = new BitmapFactory.Options(); options.inJustDecodeBounds = true;
-                try (InputStream input = ui.getContentResolver().openInputStream(uri)) { BitmapFactory.decodeStream(input, null, options); }
-                options.inSampleSize = 1;
-                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 950) options.inSampleSize *= 2;
-                options.inJustDecodeBounds = false;
-                try (InputStream input = ui.getContentResolver().openInputStream(uri)) { bitmap = BitmapFactory.decodeStream(input, null, options); }
-            }
-            if (bitmap == null) throw new java.io.IOException("Photo illisible");
-            android.util.AtomicFile file = new android.util.AtomicFile(destination);
-            FileOutputStream stream = file.startWrite();
-            try {
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 86, stream)) throw new java.io.IOException("Photo illisible");
-                file.finishWrite(stream);
-            } catch (Exception error) { file.failWrite(stream); throw error; }
-            ui.runOnUiThread(() -> {
-                if (ui.isDestroyed() || !destination.equals(photoFile())) return;
-                photo = bitmap; photoScope = destination.getName();
-                visualChanged = true;
-                prefs(ui, model).edit().putString("visual", "photo").apply(); changed();
-            });
-        });
     }
 
     private void changed() { TravelWidget.save(ui, model); ui.redrawTravel(); }

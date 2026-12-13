@@ -103,6 +103,14 @@ export function projectMobileBudgetHome(data: {
       date: charge.date, time: null, amount: cents(charge.amount), status: "planned",
       estimatedDate: charge.dateCertainty === "HISTORICAL_ESTIMATE", version: null, composer: false });
   }
+  // Count each active expense card once, including cards without a display date.
+  const cardCounts = { planned: 0, declared: 0, confirmed: 0 };
+  for (const card of cards) {
+    if (card.context.noExpense || card.context.cancelledAt || card.context.agenda?.cancelled) continue;
+    if (card.observedMatch) cardCounts.confirmed++;
+    else if (card.status === "DECLARED_REALIZED") cardCounts.declared++;
+    else cardCounts.planned++;
+  }
   const latestCardUpdate = cards.map(card => card.updatedAt).filter(Boolean).sort().at(-1);
   const coverage = fullCoverage(data.coverage?.BANK);
   const unscheduled = cards.filter(card => (cardKind(card) === "outing" || cardKind(card) === "meal")
@@ -111,7 +119,10 @@ export function projectMobileBudgetHome(data: {
     .slice(0, 5).map(card => ({ id: card.id, title: card.title, amount: cents(card.grossCost) }));
   return {
     ...mobileBudgetAgenda(entries, today),
-    unscheduled,
+    unscheduled, cardCounts,
+    // Preserve the short dashboard preview while allowing the phone to browse the dated entries.
+    calendarEntries: entries.toSorted((a, b) => a.date.localeCompare(b.date) ||
+      (a.time ?? "24:00").localeCompare(b.time ?? "24:00") || a.key.localeCompare(b.key)),
     freshness: { bankThrough: coverage, mobilityThrough: fullCoverage(data.coverage?.MOBILITY),
       cardsOn: latestCardUpdate ? planningDate(data.timezone, new Date(latestCardUpdate)) : null,
       ...(coverage !== null && data.createdAtById && { newCards: cards.filter(card => {

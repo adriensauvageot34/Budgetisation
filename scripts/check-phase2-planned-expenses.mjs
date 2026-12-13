@@ -107,15 +107,18 @@ const memoryClient = { from(table) {
   let operation = "read";
   let payload;
   const filters = [];
+  let agendaMonths;
   const query = {
     select() { return query; },
     eq(key, value) { filters.push([key, value]); return query; },
+    contains(key, value) { assert.equal(key, "context->agenda->paymentMonths"); agendaMonths = JSON.parse(value); return query; },
     order() { return query; },
     insert(value) { operation = "insert"; payload = value; return query; },
     update(value) { operation = "update"; payload = value; return query; },
     delete() { operation = "delete"; return query; },
     execute() {
-      const selected = rows.filter((row) => filters.every(([key, value]) => row[key] === value));
+      const selected = rows.filter((row) => filters.every(([key, value]) => row[key] === value)
+        && (!agendaMonths || agendaMonths.every(month => row.context.agenda?.paymentMonths.includes(month))));
       if (operation === "insert") {
         const row = { ...payload, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
         rows.push(row);

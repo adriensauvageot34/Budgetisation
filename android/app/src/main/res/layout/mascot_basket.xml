@@ -1,0 +1,11 @@
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:importantForAccessibility="noHideDescendants" android:autoStart="true"
+    android:flipInterval="11900" android:animateFirstView="false" android:inAnimation="@anim/mascot_basket">
+    <ImageView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/mascot_first"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+    <ImageView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/mascot_second"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+</ViewFlipper>

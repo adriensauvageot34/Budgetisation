@@ -9,8 +9,19 @@ import java.util.ArrayList;
 
 final class PaymentOutbox {
     private final SharedPreferences store;
+    private final Context app;
 
-    PaymentOutbox(Context context) { store = context.getSharedPreferences("budget_payment", Context.MODE_PRIVATE); }
+    PaymentOutbox(Context context) {
+        app = context.getApplicationContext();
+        store = app.getSharedPreferences("budget_payment", Context.MODE_PRIVATE);
+    }
+
+    int count(String scope) {
+        if (scope == null || scope.isEmpty()) return 0;
+        int count = store.getInt("count:" + scope, -1);
+        if (count >= 0) return count;
+        return store.contains("queue:" + scope) ? pending(scope).size() : 0;
+    }
 
     JSONObject cachedHome() {
         try { return new JSONObject(store.getString("home", "")); } catch (JSONException invalid) { return null; }
@@ -31,6 +42,10 @@ final class PaymentOutbox {
     }
 
     boolean save(String scope, ArrayList<JSONObject> rows) {
-        return !scope.isEmpty() && store.edit().putString("queue:" + scope, new JSONArray(rows).toString()).commit();
+        if (scope.isEmpty()) return false;
+        boolean saved = store.edit().putString("queue:" + scope, new JSONArray(rows).toString())
+            .putInt("count:" + scope, rows.size()).commit();
+        if (saved) BudgetWidget.queueChanged(app, scope);
+        return saved;
     }
 }

@@ -25,6 +25,9 @@ final class BudgetWebPage extends WebViewClient {
     private final WebView page;
     private final TextView message;
     private final boolean agenda;
+    private View loader;
+    private ClayScene companion;
+    private boolean closed;
     private boolean failed;
 
     BudgetWebPage(BudgetActivity activity, String title, Uri address) {
@@ -44,27 +47,57 @@ final class BudgetWebPage extends WebViewClient {
 
     void show(Runnable onReturn) {
         LinearLayout shell = activity.column();
-        shell.setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(10));
+        if (agenda) shell.setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(10));
+        else shell.setFitsSystemWindows(true);
         shell.setBackgroundColor(Color.WHITE);
-        activity.heading(shell, title, 0xFF2C2138);
+        LinearLayout heading = activity.row();
+        Dialog dialog = agenda ? new Dialog(activity) : new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
+        if (!agenda) {
+            heading.setBackgroundColor(0xFFFAF6FC);
+            heading.setPadding(activity.dp(8), activity.dp(5), activity.dp(8), activity.dp(5));
+            TextView close = activity.button("‹", Color.TRANSPARENT, 0xFF5D3B83, dialog::dismiss);
+            close.setTextSize(25);
+            close.setContentDescription("Retour à l’application");
+            heading.addView(close, new LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)));
+        }
+        TextView label = activity.text(agenda ? title : "Site · " + title, agenda ? 21 : 16, 0xFF2C2138, true);
+        label.setAccessibilityHeading(true);
+        heading.addView(label, activity.weighted());
+        companion = ClayScene.add(heading, agenda ? ClayScene.Kind.CALENDAR : ClayScene.Kind.WALLET, 52);
+        if (!agenda) {
+            TextView reload = activity.button("↻", Color.TRANSPARENT, 0xFF5D3B83, this::load);
+            reload.setTextSize(20);
+            reload.setContentDescription("Actualiser");
+            heading.addView(reload, new LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)));
+        }
+        activity.add(shell, heading, 0);
         activity.add(shell, message, 5);
+        loader = new ClayLoader(activity, 0xFF5D3B83);
+        shell.addView(loader, new LinearLayout.LayoutParams(-1, activity.dp(26)));
         shell.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout controls = activity.row();
-        Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         dialog.setContentView(shell);
         controls.addView(activity.button("Actualiser", 0xFFF0E6F8, 0xFF5D3B83, this::load), activity.weighted());
         LinearLayout.LayoutParams space = activity.weighted();
         space.setMarginStart(activity.dp(8));
         controls.addView(activity.button("Retour au budget", 0xFF5D3B83, Color.WHITE, dialog::dismiss), space);
-        activity.add(shell, controls, 8);
+        if (agenda) activity.add(shell, controls, 8);
+        else dialog.setOnKeyListener((d, key, event) -> {
+            if (key != android.view.KeyEvent.KEYCODE_BACK || !page.canGoBack()) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) page.goBack();
+            return true;
+        });
         dialog.setOnDismissListener(ignored -> {
+            closed = true;
+            page.stopLoading();
             shell.removeView(page);
             page.destroy();
             if (!activity.isDestroyed()) onReturn.run();
         });
         dialog.show();
         dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        ClayMotion.pop(heading, 0);
         load();
     }
 
@@ -74,6 +107,8 @@ final class BudgetWebPage extends WebViewClient {
         page.setVisibility(View.INVISIBLE);
         message.setText("Chargement…");
         message.setVisibility(View.VISIBLE);
+        loader.setVisibility(View.VISIBLE);
+        companion.jump();
         page.loadUrl(address.toString());
     }
 
@@ -91,12 +126,17 @@ final class BudgetWebPage extends WebViewClient {
     }
 
     @Override public void onPageFinished(WebView view, String url) {
-        if (failed || view.getUrl() == null || !view.getUrl().equals(url)) return;
+        if (closed || failed || view.getUrl() == null || !view.getUrl().equals(url)) return;
         if ("/connexion".equals(Uri.parse(url).getPath())) {
             message.setText("Reconnecte-toi pour ouvrir " + title + ".");
             message.setVisibility(View.VISIBLE);
         } else message.setVisibility(View.GONE);
-        page.setVisibility(View.VISIBLE);
+        if (page.getVisibility() != View.VISIBLE) {
+            loader.setVisibility(View.GONE);
+            page.setVisibility(View.VISIBLE);
+            OutingMotion.enter(page, 0, 9);
+            companion.jump();
+        }
     }
 
     @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -114,9 +154,12 @@ final class BudgetWebPage extends WebViewClient {
     }
 
     private void fail(String detail) {
+        if (closed) return;
         failed = true;
+        loader.setVisibility(View.GONE);
         page.setVisibility(View.INVISIBLE);
         message.setText(detail);
         message.setVisibility(View.VISIBLE);
+        ClayMotion.pop(message, 0);
     }
 }

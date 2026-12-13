@@ -1,3 +1,4 @@
+import { productRows } from "@/domain/phase2/consumables";
 import { createHash } from "node:crypto";
 import type { readShoppingList } from "@/server/phase2/shopping-list";
 
@@ -55,8 +56,14 @@ export function snapshotPart(snapshot: Snapshot, after: string | null, revision:
 
 export function stockCounts(snapshot: Snapshot) {
   const { needsCount, urgent } = snapshot;
+  const todo = Object.entries(snapshot.lines).filter(([, line]) => line?.stage === "todo");
+  const single = todo.length === 1 ? todo[0] : undefined;
+  const onlyTodo = single ? productRows[single[0] as keyof typeof productRows]?.label ??
+    ("label" in single[1] && typeof single[1].label === "string" ? single[1].label : undefined) : undefined;
   return {
-    todo: Object.values(snapshot.lines).filter(line => line?.stage === "todo").length,
+    onlyTodo,
+    todo: todo.length,
+    picked: Object.values(snapshot.lines).filter(line => line?.stage === "picked").length,
     missing: needsCount.requested + needsCount.empty + needsCount.soon,
     needsCount,
     urgent,

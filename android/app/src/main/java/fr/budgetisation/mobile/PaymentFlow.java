@@ -1,5 +1,6 @@
 package fr.budgetisation.mobile;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
@@ -86,7 +87,11 @@ final class PaymentFlow {
         field.setHint(name);
         field.setContentDescription(name);
         field.setInputType(numeric ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL : InputType.TYPE_CLASS_TEXT);
+        if (numeric) { field.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789,.")); field.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); }
         field.setSelectAllOnFocus(numeric);
+        field.setOnFocusChangeListener((entry, focused) -> {
+            if (focused && ClayMotion.active(entry)) OutingMotion.pulse(entry, PURPLE);
+        });
         if (initial != null) field.setText(initial);
         ui.add(layout, field, 3);
         return field;
@@ -102,7 +107,10 @@ final class PaymentFlow {
         handle.setGravity(Gravity.CENTER);
         handle.setMinimumHeight(ui.dp(42));
         ui.add(wrap, handle, 0);
-        ui.add(wrap, ui.text(title, 23, INK, true), 1);
+        LinearLayout heading = ui.row();
+        heading.addView(ui.text(title, 23, INK, true), ui.weighted());
+        ClayScene.add(heading, ClayScene.Kind.WALLET, 57);
+        ui.add(wrap, heading, 1);
         int height = ui.getResources().getDisplayMetrics().heightPixels;
         int limit = Math.min(height - ui.dp(85), ui.dp(590));
         ScrollView scroll = new ScrollView(ui) {
@@ -136,7 +144,7 @@ final class PaymentFlow {
     }
 
     private void animate(View view, int offset, boolean disappear) {
-        if (!OutingMotion.enabled()) return;
+        if (!ClayMotion.active(view)) return;
         if (disappear) view.animate().alpha(.2f).translationY(ui.dp(offset)).setDuration(180).start();
         else {
             view.setTranslationY(ui.dp(offset));
@@ -145,15 +153,60 @@ final class PaymentFlow {
         }
     }
 
-    void chooseSpontaneous() {
+    void chooseSpontaneous() { chooseSpontaneous(0, null); }
+
+    void chooseSpontaneous(long preset, String hint) {
+        LinearLayout body = openSheet("Noter une dépense");
+        Dialog picker = sheet;
+        if (preset > 0) {
+            ui.add(body, ui.money(euros(preset), 28, 16, PURPLE, true), 0);
+            label(body, "Choisis le type de dépense puis confirme le montant payé.");
+        }
         JSONArray night = ui.nightOutings();
-        String[] choices = new String[night.length() + NAMES.length];
-        for (int i = 0; i < night.length(); i++) choices[i] = "Rattacher à hier · " + night.optJSONObject(i).optString("title");
-        System.arraycopy(NAMES, 0, choices, night.length(), NAMES.length);
-        new AlertDialog.Builder(ui).setTitle("Noter un paiement").setItems(choices, (dialog, index) -> {
-            if (index < night.length()) openEntry(night.optJSONObject(index), true);
-            else edit(null, index - night.length(), null);
-        }).setNegativeButton("Retour", null).show();
+        if (night.length() > 0 && preset == 0) {
+            label(body, "Rattacher à une sortie d’hier");
+            for (int i = 0; i < night.length(); i++) {
+                JSONObject entry = night.optJSONObject(i);
+                if (entry == null) continue;
+                ui.add(body, ui.illustratedButton(entry.optString("title"), R.drawable.budget_calendar, () -> {
+                    picker.dismiss();
+                    openEntry(entry, true);
+                }), 5);
+            }
+        }
+        label(body, "Nouvelle dépense");
+        int suggested = java.util.Arrays.asList(NAMES).indexOf(hint);
+        int columns = ui.getResources().getConfiguration().screenWidthDp < 345 ||
+            ui.getResources().getConfiguration().fontScale > 1.2f ? 1 : 2;
+        LinearLayout line = null;
+        for (int n = 0; n < NAMES.length; n++) {
+            int index = suggested < 0 ? n : n == 0 ? suggested : n <= suggested ? n - 1 : n;
+            if (n % columns == 0) {
+                line = ui.row();
+                line.setBaselineAligned(false);
+                ui.add(body, line, 7);
+            }
+            TextView choice = ui.illustratedButton(NAMES[index], BudgetActivity.SHORTCUT_ART[index], () -> {
+                picker.dismiss();
+                edit(null, index, null, null, 0, null, preset);
+            });
+            choice.setMinHeight(ui.dp(54));
+            choice.setTextSize(14);
+            choice.setPadding(ui.dp(9), ui.dp(6), ui.dp(9), ui.dp(6));
+            choice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            if (index == suggested) {
+                choice.setBackground(ui.ripple(ui.surface(SOFT, 0xFFE7D8FA, PURPLE, 14)));
+                choice.setContentDescription(NAMES[index] + ", catégorie de la simulation");
+            }
+            LinearLayout.LayoutParams slot = ui.weighted();
+            if (columns == 2 && n % 2 == 0 && n < NAMES.length - 1) slot.setMarginEnd(ui.dp(7));
+            line.addView(choice, slot);
+        }
+        View handle = body.getChildAt(0);
+        handle.setContentDescription("Fermer la liste");
+        handle.setOnClickListener(v -> picker.dismiss());
+        sheetFooter.addView(button("Annuler", picker::dismiss), new LinearLayout.LayoutParams(-1, -2));
+        sheetFooter.setVisibility(View.VISIBLE);
     }
 
     void openEntry(JSONObject row, boolean pay) {
@@ -194,7 +247,6 @@ final class PaymentFlow {
         name.setLayoutParams(ui.weighted());
         EditText cost = field(fields, "Montant de la ligne", amount > 0 ? decimal(amount) : null, true);
         cost.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(83), -2));
-        cost.setOnFocusChangeListener((field, focused) -> { if (focused) OutingMotion.pulse(field, PURPLE); });
         TextView modification = ui.text("", 12, MUTED, false);
         modification.setVisibility(View.GONE);
         ui.add(group, modification, 0);
@@ -213,6 +265,7 @@ final class PaymentFlow {
                 OutingMotion.layout(view);
                 view.removeView(v);
                 view.addView(group, index);
+                ClayMotion.pop(group, 0);
                 Row removed = (Row) group.getTag();
                 int at = 0;
                 for (int i = 0; i < index; i++) if (view.getChildAt(i).getTag() instanceof Row) at++;
@@ -231,8 +284,10 @@ final class PaymentFlow {
         watch(cost, () -> {
             long now = cents(value(cost));
             boolean edited = amount > 0 && now > 0 && now != amount;
+            boolean reveal = edited && modification.getVisibility() != View.VISIBLE;
             modification.setText(edited ? euros(amount) + " → " + euros(now) : "");
             modification.setVisibility(edited ? View.VISIBLE : View.GONE);
+            if (reveal) animate(modification, -5, false);
             changed.run();
         });
         watch(name, changed);
@@ -257,6 +312,10 @@ final class PaymentFlow {
     }
 
     private void edit(JSONObject card, int origin, JSONObject correction, Rect source, int illustration, JSONObject selectedLine) {
+        edit(card, origin, correction, source, illustration, selectedLine, 0);
+    }
+
+    private void edit(JSONObject card, int origin, JSONObject correction, Rect source, int illustration, JSONObject selectedLine, long preset) {
         String title = origin >= 0 ? NAMES[origin] : card.optString("title");
         String cardId = card == null ? UUID.randomUUID().toString() : card.optString("id");
         if (card != null && ui.hasQueuedPayment(cardId)) {
@@ -281,7 +340,20 @@ final class PaymentFlow {
         formSheet.setCanceledOnTouchOutside(false);
         if (card != null) label(view, correction != null ? "Déclaration à corriger"
             : card.optLong("paid") > 0 ? "Reste à payer · " + euros(expected) : "Prévu · " + euros(planned));
-        EditText amount = field(view, "Montant payé (€)", expected > 0 ? decimal(expected) : null, true);
+        long initialAmount = preset > 0 ? preset : expected;
+        EditText amount = field(view, "Montant payé (€)", initialAmount > 0 ? decimal(initialAmount) : null, true);
+        amount.setTextSize(initialAmount > 0 ? 28 : 20);
+        amount.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        amount.setTextColor(PURPLE);
+        amount.setMinimumHeight(ui.dp(54));
+        amount.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        amount.setOnEditorActionListener((entry, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            ui.getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(entry.getWindowToken(), 0);
+            entry.clearFocus();
+            return true;
+        });
+        if (preset > 0) label(view, "Montant repris de la simulation · modifiable avant validation.");
         TextView status = ui.text("", 13, ROSE, true);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout details = ui.column(), extras = ui.column(), photoBox = ui.column();
@@ -318,7 +390,11 @@ final class PaymentFlow {
             String[] labels = {"Verre", "Dessert", "Uber", "Repas", "Autre"};
             String[] posts = {"household-restaurants", "household-restaurants", "vehicle", "household-restaurants", null};
             new AlertDialog.Builder(ui).setTitle("Ajouter à la sortie").setItems(labels, (dialog, index) -> {
-                if (lines.size() < 12) focusAmount(addRow(extras, lines, labels[index], 0, null, posts[index], changed).amount);
+                if (lines.size() >= 12) return;
+                OutingMotion.layout(extras);
+                Row added = addRow(extras, lines, labels[index], 0, null, posts[index], changed);
+                ClayMotion.pop(added.view, 0);
+                focusAmount(added.amount);
             }).show();
         }), ui.weighted());
         ui.add(details, addLines, 5);
@@ -336,6 +412,7 @@ final class PaymentFlow {
         hour.setOnClickListener(v -> new TimePickerDialog(ui, (picker, h, m) -> {
             time[0] = String.format(Locale.ROOT, "%02d:%02d", h, m);
             hour.setText(time[0]);
+            ClayMotion.pop(hour, 0);
         }, 20, 0, true).show());
         ui.add(metadata, hour, 4);
         TextView lineDate = button("Date ou heure différente sur une ligne", () -> pickLineTime(lines, day[0], status));
@@ -362,44 +439,35 @@ final class PaymentFlow {
             if (image == null) { status.setText("La photo est trop grande."); return; }
             photo[0] = image;
             photoBox.removeAllViews();
-            ImageView ticket = new ImageView(ui) {
-                @Override protected void onDraw(android.graphics.Canvas canvas) {
-                    super.onDraw(canvas);
-                    if (!(getTag() instanceof RectF region) || getDrawable() == null) return;
-                    RectF displayed = new RectF(region.left * getDrawable().getIntrinsicWidth(), region.top * getDrawable().getIntrinsicHeight(),
-                        region.right * getDrawable().getIntrinsicWidth(), region.bottom * getDrawable().getIntrinsicHeight());
-                    getImageMatrix().mapRect(displayed);
-                    android.graphics.Paint outline = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                    outline.setColor(PURPLE);
-                    outline.setStyle(android.graphics.Paint.Style.STROKE);
-                    outline.setStrokeWidth(ui.dp(2));
-                    canvas.drawRoundRect(displayed, ui.dp(3), ui.dp(3), outline);
-                }
-            };
-            ticket.setImageBitmap(bitmap);
-            ticket.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            ticket.setContentDescription("Photo du ticket à confirmer");
+            ClayTicket ticket = new ClayTicket(ui, bitmap);
+            OutingMotion.press(ticket);
             ticket.setOnClickListener(v -> showReceipt(bitmap, ticket));
             photoBox.addView(ticket, new LinearLayout.LayoutParams(-1, ui.dp(110)));
             animate(ticket, -18, false);
             TextView scan = ui.text("Lecture du total…", 13, MUTED, true);
+            scan.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             ui.add(photoBox, scan, 4);
             LinearLayout readingProgress = ui.column();
             OutingMotion.progress(readingProgress, ui, PURPLE);
             ui.add(photoBox, readingProgress, 2);
             ui.readReceipt(image, result -> {
+                ticket.finishReading();
+                if (ticket.getParent() != photoBox || !formSheet.isShowing()) return;
                 readingProgress.setVisibility(View.GONE);
                 JSONArray possibilities = rows(result, "amounts");
                 JSONArray locations = rows(result, "locations");
                 if (possibilities.length() > 0) highlightTicket(ticket, locations, possibilities.optLong(0));
                 scan.setText(possibilities.length() > 0 ? "Choisis le total lu sur le ticket" : "Total à saisir");
+                animate(scan, 5, false);
                 for (int i = 0; i < possibilities.length(); i++) {
                     long number = possibilities.optLong(i);
-                    ui.add(photoBox, button(euros(number), () -> {
+                    TextView suggestion = button(euros(number), () -> {
                         Runnable keepShare = () -> {
                             highlightTicket(ticket, locations, number);
                             basket.setText(decimal(number));
                             scan.setText("Total du ticket confirmé · " + euros(number));
+                            OutingMotion.pulse(basket, GREEN);
+                            ClayMotion.pop(scan, 0);
                         };
                         long current = cents(value(amount));
                         if (lines.size() != 1 || current == number) { keepShare.run(); return; }
@@ -417,11 +485,16 @@ final class PaymentFlow {
                                     lines.get(0).amount.setText(decimal(number));
                                 }
                             }).setNegativeButton("Retour", null).show();
-                    }), 4);
+                    });
+                    ui.add(photoBox, suggestion, 4);
+                    ClayMotion.pop(suggestion, Math.min(4, i) * 36);
                 }
             }, message -> {
+                ticket.finishReading();
+                if (ticket.getParent() != photoBox || !formSheet.isShowing()) return;
                 readingProgress.setVisibility(View.GONE);
                 scan.setText("Lecture indisponible · tu peux saisir le total.");
+                OutingMotion.pulse(basket, PURPLE);
             });
         })), 5);
         if (card != null && correction == null && selectedLine == null) {
@@ -431,6 +504,7 @@ final class PaymentFlow {
                 deposit.setText(partial[0] ? "Revenir au paiement complet" : "Déclarer un acompte");
                 amount.setHint(partial[0] ? "Montant de l’acompte (€)" : "Montant payé (€)");
                 amount.setText(partial[0] ? "" : expected > 0 ? decimal(expected) : "");
+                OutingMotion.pulse(amount, PURPLE);
                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 changed.run();
             });
@@ -523,13 +597,44 @@ final class PaymentFlow {
             return true;
         });
         save.setOnClickListener(v -> {
+            if (amount.getVisibility() == View.VISIBLE && !value(amount).isEmpty() && (!validNumber(amount) || cents(value(amount)) <= 0)) {
+                amount.setError("Montant positif, deux décimales maximum");
+                focusAmount(amount);
+                return;
+            }
+            for (EditText money : splits) {
+                if (!value(money).isEmpty() && !validNumber(money)) {
+                    metadata.setVisibility(View.VISIBLE);
+                    money.setError("Montant invalide");
+                    focusAmount(money);
+                    return;
+                }
+            }
+            if (!value(basket).isEmpty() && !validNumber(basket)) {
+                receiptFields.setVisibility(View.VISIBLE);
+                basket.setError("Total invalide");
+                focusAmount(basket);
+                return;
+            }
             JSONArray items = new JSONArray(), methods = new JSONArray();
             long headline = cents(value(amount));
             boolean detailsUsed = !partial[0] && (details.getVisibility() == View.VISIBLE || !originalLines.equals(lineValues(lines)));
             long total = 0;
             if (detailsUsed) for (Row row : lines) {
                 long cost = cents(value(row.amount));
-                if (cost <= 0 || value(row.label).isEmpty()) continue;
+                boolean useHeadline = lines.size() == 1 && value(row.amount).isEmpty() && headline > 0;
+                if (value(row.label).isEmpty() || !useHeadline && (cost <= 0 || !validNumber(row.amount))) {
+                    if (details.getVisibility() != View.VISIBLE) expand.performClick();
+                    if (value(row.label).isEmpty()) {
+                        row.label.setError("Nomme cette ligne ou retire-la");
+                        row.label.requestFocus();
+                    } else {
+                        row.amount.setError("Saisis un montant positif ou retire cette ligne");
+                        focusAmount(row.amount);
+                    }
+                    return;
+                }
+                if (useHeadline) cost = headline;
                 items.put(paymentLine(row, cost));
                 total += cost;
             }
@@ -582,6 +687,7 @@ final class PaymentFlow {
                 formSheet.dismiss();
                 if (current && statusView != null) showCard(statusView, action);
             })) {
+                if (preset > 0) ui.leaveRecordedTrial();
                 status.setText("Enregistré sur ce téléphone · synchronisation…");
                 OutingMotion.threshold(status);
             } else {
@@ -599,6 +705,14 @@ final class PaymentFlow {
         actions.addView(button("Fermer", close), closeSpace);
         sheetFooter.addView(actions);
         sheetFooter.setVisibility(View.VISIBLE);
+        if (card == null && preset == 0) amount.post(() -> {
+            if (sheet == formSheet && formSheet.isShowing()) focusAmount(amount);
+        });
+    }
+
+    private static boolean validNumber(EditText input) {
+        String text = value(input);
+        return text.matches("[0-9]{1,9}([,.][0-9]{1,2})?");
     }
 
     private void addPaymentDisclosure(LinearLayout parent, String title, LinearLayout content) {
@@ -614,17 +728,16 @@ final class PaymentFlow {
         ui.add(parent, content, 0);
     }
 
-    private void highlightTicket(ImageView ticket, JSONArray locations, long amount) {
-        ticket.setTag(null);
+    private void highlightTicket(ClayTicket ticket, JSONArray locations, long amount) {
+        RectF selection = null;
         for (int i = 0; i < locations.length(); i++) {
             JSONObject box = locations.optJSONObject(i);
             if (box == null || box.optLong("amount") != amount) continue;
-            ticket.setTag(new RectF((float) box.optDouble("left"), (float) box.optDouble("top"),
-                (float) box.optDouble("right"), (float) box.optDouble("bottom")));
+            selection = new RectF((float) box.optDouble("left"), (float) box.optDouble("top"),
+                (float) box.optDouble("right"), (float) box.optDouble("bottom"));
             break;
         }
-        ticket.invalidate();
-        if (ticket.getTag() != null) OutingMotion.threshold(ticket);
+        ticket.highlight(selection);
     }
 
     private static List<String> lineValues(List<Row> lines) {
@@ -638,6 +751,7 @@ final class PaymentFlow {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             public void onTextChanged(CharSequence value, int start, int before, int count) {
                 status.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+                if (value.length() > 0) ClayMotion.pop(status, 0);
             }
             public void afterTextChanged(Editable value) {}
         });
@@ -655,8 +769,8 @@ final class PaymentFlow {
         ReceiptZoom receipt = new ReceiptZoom(ui, bitmap);
         layout.addView(receipt, new LinearLayout.LayoutParams(-1, ui.dp(330)));
         LinearLayout zoom = ui.row();
-        zoom.addView(button("Zoom −", () -> receipt.zoom(1f / 1.4f, receipt.getWidth() / 2f, receipt.getHeight() / 2f)), ui.weighted());
-        zoom.addView(button("Zoom +", () -> receipt.zoom(1.4f, receipt.getWidth() / 2f, receipt.getHeight() / 2f)), ui.weighted());
+        zoom.addView(button("Zoom −", () -> receipt.step(1f / 1.4f)), ui.weighted());
+        zoom.addView(button("Zoom +", () -> receipt.step(1.4f)), ui.weighted());
         ui.add(layout, zoom, 4);
         Rect origin = OutingMotion.bounds(thumbnail);
         AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Ticket du paiement").setView(layout)
@@ -670,6 +784,9 @@ final class PaymentFlow {
         private final Bitmap image;
         private final android.view.ScaleGestureDetector pinch;
         private final android.view.GestureDetector drag;
+        private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+        private ValueAnimator zoomAnimation;
+        private float targetScale = 1f;
         private float scale = 1f, x, y;
 
         ReceiptZoom(android.content.Context context, Bitmap bitmap) {
@@ -680,7 +797,7 @@ final class PaymentFlow {
             setContentDescription("Photo du ticket");
             pinch = new android.view.ScaleGestureDetector(context, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 public boolean onScale(android.view.ScaleGestureDetector event) {
-                    zoom(event.getScaleFactor(), event.getFocusX(), event.getFocusY());
+                    zoomTo(scale * event.getScaleFactor(), event.getFocusX(), event.getFocusY());
                     return true;
                 }
             });
@@ -688,19 +805,46 @@ final class PaymentFlow {
             drag = new android.view.GestureDetector(context, new android.view.GestureDetector.SimpleOnGestureListener() {
                 public boolean onDown(android.view.MotionEvent event) { return true; }
                 public boolean onDoubleTap(android.view.MotionEvent event) {
-                    zoom(scale > 1f ? 1f / scale : 2f, event.getX(), event.getY());
+                    glideTo(scale > 1f ? 1f : 2f, event.getX(), event.getY());
                     return true;
                 }
                 public boolean onScroll(android.view.MotionEvent first, android.view.MotionEvent last, float dx, float dy) {
                     if (pinch.isInProgress()) return false;
+                    stopGlide();
                     x -= dx; y -= dy; updateMatrix();
                     return true;
                 }
             });
         }
 
-        void zoom(float factor, float focusX, float focusY) {
-            float next = Math.max(1f, Math.min(5f, factor * scale));
+        void step(float factor) {
+            float base = zoomAnimation != null && zoomAnimation.isRunning() ? targetScale : scale;
+            glideTo(base * factor, getWidth() / 2f, getHeight() / 2f);
+        }
+
+        private void stopGlide() {
+            if (zoomAnimation == null) return;
+            zoomAnimation.cancel();
+            zoomAnimation = null;
+        }
+
+        private void glideTo(float requested, float focusX, float focusY) {
+            stopGlide();
+            targetScale = Math.max(1f, Math.min(5f, requested));
+            if (targetScale == scale) return;
+            if (!ClayMotion.active(this)) {
+                zoomTo(targetScale, focusX, focusY);
+                return;
+            }
+            zoomAnimation = ValueAnimator.ofFloat(scale, targetScale);
+            zoomAnimation.setDuration(210);
+            zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            zoomAnimation.addUpdateListener(frame -> zoomTo((float) frame.getAnimatedValue(), focusX, focusY));
+            zoomAnimation.start();
+        }
+
+        private void zoomTo(float requested, float focusX, float focusY) {
+            float next = Math.max(1f, Math.min(5f, requested));
             float ratio = next / scale;
             x = focusX - (focusX - x) * ratio;
             y = focusY - (focusY - y) * ratio;
@@ -708,7 +852,15 @@ final class PaymentFlow {
             updateMatrix();
         }
 
-        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) { updateMatrix(); }
+        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            stopGlide();
+            updateMatrix();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            stopGlide();
+            super.onDetachedFromWindow();
+        }
 
         private void updateMatrix() {
             if (getWidth() == 0 || getHeight() == 0) return;
@@ -716,13 +868,14 @@ final class PaymentFlow {
             float width = image.getWidth() * fit, height = image.getHeight() * fit;
             x = width > getWidth() ? Math.max(getWidth() - width, Math.min(x, 0f)) : (getWidth() - width) / 2;
             y = height > getHeight() ? Math.max(getHeight() - height, Math.min(y, 0f)) : (getHeight() - height) / 2;
-            android.graphics.Matrix matrix = new android.graphics.Matrix();
             matrix.setScale(fit, fit);
             matrix.postTranslate(x, y);
             setImageMatrix(matrix);
         }
 
         @Override public boolean onTouchEvent(android.view.MotionEvent event) {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
+                    || event.getActionMasked() == android.view.MotionEvent.ACTION_POINTER_DOWN) stopGlide();
             pinch.onTouchEvent(event);
             drag.onTouchEvent(event);
             return true;
@@ -746,6 +899,7 @@ final class PaymentFlow {
         ui.add(view, stamp, 7);
         if (change.equals("pay") && (status.equals("declared") || status.equals("partial"))) {
             animate(stamp, -10, false);
+            ClayMotion.burst(stamp, true);
             stamp.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
             TextView quickUndo = button("Annuler la déclaration", () -> undo(card, action.optString("id")));
             ui.add(view, quickUndo, 3);
@@ -856,6 +1010,7 @@ final class PaymentFlow {
                         View refundLine = panel.getChildAt(panel.getChildCount() - 1);
                         OutingMotion.enter(refundLine, 15, 2);
                         OutingMotion.pulse(refundLine, GREEN);
+                        ClayMotion.burst(refundLine, false);
                     }
                 }
             }
@@ -903,6 +1058,7 @@ final class PaymentFlow {
             if (action != null && "match".equals(action.optString("kind")) && action.optString("target").equals(review.optString("id"))) {
                 OutingMotion.enter(pair, 13, 0);
                 OutingMotion.pulse(pair, GREEN);
+                ClayMotion.burst(pair, true);
             }
         } else if (candidates > 0) {
             String key = "review_later_" + card.optString("id") + "_" + review.optString("id");
@@ -1000,6 +1156,7 @@ final class PaymentFlow {
         new DatePickerDialog(ui, (picker, y, m, d) -> {
             day[0] = LocalDate.of(y, m + 1, d).toString();
             date.setText(prefix + BudgetWidget.shortDate(day[0]));
+            ClayMotion.pop(date, 0);
         }, current.getYear(), current.getMonthValue() - 1, current.getDayOfMonth()).show();
     }
 
@@ -1031,6 +1188,7 @@ final class PaymentFlow {
         new AlertDialog.Builder(ui).setTitle("Qui a payé ?").setItems(labels, (dialog, index) -> {
             payer[0] = people.optJSONObject(index).optString("id");
             button.setText(labels[index]);
+            ClayMotion.pop(button, 0);
         }).setNeutralButton("Sans précision", (dialog, index) -> { payer[0] = null; button.setText("Payé par…"); }).show();
     }
 

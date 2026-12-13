@@ -1,0 +1,16 @@
+<resources>
+    <color name="widget_ink">#FFF7FF</color>
+    <color name="widget_muted">#D6CADF</color>
+    <color name="widget_plum">#E0BCFF</color>
+    <color name="widget_mint">#88E5C5</color>
+    <color name="widget_amber">#FFBF8A</color>
+    <color name="widget_red">#FFACC0</color>
+    <color name="widget_surface">#231E2D</color>
+    <color name="widget_lilac">#422F56</color>
+    <color name="widget_sage">#18453C</color>
+    <color name="widget_peach">#593626</color>
+    <color name="widget_stroke">#33F5E1FF</color>
+    <color name="widget_tile">#54201D2A</color>
+    <color name="widget_track">#49FFF1CC</color>
+    <color name="widget_fill">#FFB77C</color>
+</resources>

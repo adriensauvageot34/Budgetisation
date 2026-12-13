@@ -25,7 +25,7 @@ try {
     $res = Join-Path $work 'res'
     Copy-Item -LiteralPath (Join-Path $source 'res') -Destination $res -Recurse
     $art = Join-Path $res 'drawable-nodpi'
-    New-Item -ItemType Directory -Path $art | Out-Null
+    New-Item -ItemType Directory -Force -Path $art | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/consumables/coffee.webp') (Join-Path $art 'coffee.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/trash-bags.webp') (Join-Path $art 'bin_bags.webp')
     Copy-Item -LiteralPath (Join-Path $repo 'public/planned-visuals/composer/presets/laundry-detergent.webp') (Join-Path $art 'detergent.webp')

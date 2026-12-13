@@ -34,26 +34,34 @@ import java.util.Map;
 final class OutingMotion {
     private OutingMotion() {}
 
-    static boolean enabled() { return ValueAnimator.areAnimatorsEnabled(); }
+    static boolean enabled() { return ClayMotion.mode() != ClayMotion.STILL && ValueAnimator.areAnimatorsEnabled(); }
 
-    private static boolean animateOn(View view) {
-        android.os.PowerManager power = view.getContext().getSystemService(android.os.PowerManager.class);
-        return enabled() && (power == null || !power.isPowerSaveMode());
-    }
+    private static boolean animateOn(View view) { return ClayMotion.ambient(view); }
 
     static void press(View tile) {
         tile.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touch(view, true);
-            else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) touch(view, false);
+            else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                touch(view, false);
+                if (event.getActionMasked() == MotionEvent.ACTION_UP && view.isEnabled()
+                        && event.getX() >= 0 && event.getX() < view.getWidth()
+                        && event.getY() >= 0 && event.getY() < view.getHeight()) {
+                    ClayMotion.sprinkle(view, event.getX(), event.getY());
+                }
+            }
             return false;
         });
     }
 
     static void touch(View view, boolean pressed) {
-        if (!enabled()) return;
-        float scale = pressed ? .965f : 1f;
-        view.animate().scaleX(scale).scaleY(scale).setDuration(pressed ? 90 : 175)
-            .setInterpolator(pressed ? new DecelerateInterpolator() : new OvershootInterpolator(.75f)).start();
+        if (!enabled() || !ClayMotion.active(view)) {
+            if (!pressed) { view.setScaleX(1); view.setScaleY(1); }
+            return;
+        }
+        float width = view.getWidth() > 2 * view.getHeight() ? .978f : .945f;
+        view.animate().scaleX(pressed ? width : 1f).scaleY(pressed ? .90f : 1f)
+            .setStartDelay(0).setDuration(pressed ? 90 : 285)
+            .setInterpolator(pressed ? new DecelerateInterpolator() : new OvershootInterpolator(1.9f)).start();
     }
 
     static void lift(View view) {
@@ -194,16 +202,8 @@ final class OutingMotion {
     }
 
     static void progress(ViewGroup parent, Context context, int color) {
-        android.widget.ProgressBar status = new android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
-        status.setIndeterminate(true);
-        status.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(color));
-        status.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        if (!enabled()) {
-            status.setIndeterminate(false);
-            status.setProgress(100);
-            status.setProgressTintList(android.content.res.ColorStateList.valueOf(color));
-        }
-        parent.addView(status, new ViewGroup.LayoutParams(-1, dp(status, 4)));
+        ClayLoader status = new ClayLoader(context, color);
+        parent.addView(status, new ViewGroup.LayoutParams(-1, dp(status, 19)));
     }
 
     private static int dp(View view, int value) { return Math.round(view.getResources().getDisplayMetrics().density * value); }
@@ -295,7 +295,7 @@ final class OutingMotion {
     private static final class MaterialStage extends FrameLayout {
         private final View art;
         private final float angle;
-        private final Rect visible = new Rect();
+        private final ClayMotion.Frames frames = new ClayMotion.Frames(this);
 
         MaterialStage(View art, Scene effect) {
             super(art.getContext());
@@ -304,7 +304,7 @@ final class OutingMotion {
         }
 
         @Override protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-            if (child != art || angle == 0f || !enabled() || !hasWindowFocus() || !getGlobalVisibleRect(visible)) {
+            if (child != art || angle == 0f || !animateOn(this) || !frames.visible()) {
                 return super.drawChild(canvas, child, drawingTime);
             }
             int layer = canvas.save();
@@ -316,12 +316,17 @@ final class OutingMotion {
             postInvalidateDelayed(45);
             return drawn;
         }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && angle != 0f) invalidate();
+        }
     }
 
     static final class Ambience extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path ribbon = new Path();
-        private final Rect visible = new Rect();
+        private final ClayMotion.Frames frames = new ClayMotion.Frames(this);
         private final Scene scene;
         private final long start = SystemClock.uptimeMillis();
 
@@ -342,7 +347,7 @@ final class OutingMotion {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (!animateOn(this) || !hasWindowFocus() || !getGlobalVisibleRect(visible)) return;
+            if (!animateOn(this) || !frames.visible()) return;
             float w = getWidth(), h = getHeight();
             float t = (SystemClock.uptimeMillis() - start) % 12000L / 12000f;
             float breath = (float) (.5 - .5 * Math.cos(t * Math.PI * 2));
@@ -428,12 +433,13 @@ final class OutingMotion {
             paint.setColor(locked ? 0xFFE9E6EC : 0xFFF0EAF6);
             canvas.drawRoundRect(vessel, radius, radius, paint);
             long elapsed = SystemClock.uptimeMillis() - start;
-            boolean motion = !locked && animateOn(this) && isShown();
+            boolean motion = !locked && ClayMotion.active(this) && isShown();
             float phase = motion && moves ? Math.min(1f, elapsed / 550f) : 1f;
             float value = before + (target - before) * (1f - (1f - phase) * (1f - phase));
             int liquid = value < 0 ? 0xFFA44961 : ink;
             float level = h - Math.max(0, Math.min(.95f, Math.abs(value))) * h;
-            float amplitude = motion && (open || phase < 1f) ? (phase < 1f ? 2.4f : 1.15f) * scale : 0f;
+            boolean waving = open && animateOn(this);
+            float amplitude = motion && (waving || phase < 1f) ? (phase < 1f ? 2.4f : 1.15f) * scale : 0f;
             if (Math.abs(value) > .001f) {
                 canvas.save();
                 clip.reset();
@@ -476,7 +482,7 @@ final class OutingMotion {
                 new float[]{0f, .20f, .52f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRoundRect(vessel.left + scale, vessel.top + scale, vessel.right - scale, vessel.bottom - scale, radius, radius, paint);
             paint.setShader(null);
-            if (motion && (open || phase < 1f) && isShown() && hasWindowFocus() && getGlobalVisibleRect(visible)) postInvalidateDelayed(33);
+            if (motion && (waving || phase < 1f) && isShown() && hasWindowFocus() && getGlobalVisibleRect(visible)) postInvalidateDelayed(33);
         }
     }
 

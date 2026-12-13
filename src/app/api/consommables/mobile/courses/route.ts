@@ -16,13 +16,23 @@ const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosnif
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
 const failed = (message: string, status: number) => json({ message }, status);
 
+function stockScope(access: { householdId: string; userId: string }) {
+  return "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
+}
+
 async function authorize(request: Request) {
   const authorization = request.headers.get("authorization");
   if (authorization) return authorizeMobileShopping(authorization);
   try {
     const { user, supabase } = await getAuthenticatedBootstrapClient();
     const household = await getCurrentHousehold(supabase);
-    return household ? { client: supabase, userId: user.id, ...household } : null;
+    if (!household) return null;
+    const access = { client: supabase, userId: user.id, ...household };
+    // A mobile operation can be queued offline. Reject a changed household even
+    // if the new session itself is valid. The header never grants access.
+    const expected = request.headers.get("x-budgetisation-foyer");
+    if (expected !== null && expected !== stockScope(access)) return null;
+    return access;
   } catch (error) {
     if (error instanceof BootstrapAuthenticationRequiredError) return null;
     throw error;
@@ -78,7 +88,7 @@ export async function GET(request: Request) {
       || part === "snapshot" && (after === null) !== (revision === null)
       || !["access", "catalogue", "snapshot", "counts"].includes(part ?? ""))) return stockReply({ code: "request" }, 400);
     if (!android && url.searchParams.get("snapshot") === "1") return json(await readShoppingList(access));
-    const preferenceKey = "courses-" + createHash("sha256").update(access.householdId + ":" + access.userId).digest("hex").slice(0, 20);
+    const preferenceKey = stockScope(access);
     const shortcuts = "access" in access ? access.access.shortcuts : defaultMobileShortcuts;
     const favourites = [...new Set(shortcuts.map(shortcut => shortcut.product))];
     if (android && part !== "catalogue") {

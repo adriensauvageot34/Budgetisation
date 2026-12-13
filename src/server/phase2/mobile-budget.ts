@@ -112,6 +112,15 @@ export function mobileBudgetSummary(data: Context, month: string) {
   };
   return { month, today: data.today, calculatedAt: new Date().toISOString(), revision: data.revision,
     margin: current.remainder, basis: draft.basis, central, prudent,
+    // Preserve the simulation's allocation baseline. Expose the economic forecast
+    // separately so clients never reconstruct it from rounded envelope values.
+    monthPlan: {
+      forecast: cents(data.range?.usual),
+      resources: current.resources, fixed: facts.fixed, savings: facts.savings,
+      other: facts.protectedOther, allocated: current.allocated, projects: current.projectTotal,
+      saved: !!data.saved,
+      belowFloor: current.belowFloor, projectsBelowFloor: current.badProjects.length,
+    },
     spendingLimits: { central: spendingLimit(central), prudent: spendingLimit(prudent) },
     minimum: draft.minimum, free: current.free, partial: facts.partial, partialReasons: data.partialReasons ?? [],
     home: data.mobileHome && { ...data.mobileHome, pleasure: { target: pleasureTarget,
@@ -130,7 +139,8 @@ export function mobileBudgetSummary(data: Context, month: string) {
       const row = facts.posts[key];
       const declared = targets[key] ?? (key === "other-leisure" ? null : cents(data.stored.inputs.decision?.categoryTargets[key]));
       return { key, label: allocationLabels[key], target: declared ?? null, remaining: declared == null ? null : declared - row.engaged,
-        low: row.low ?? null, high: row.high ?? null, estimate: row.estimate, locked: draft.envelopes[key].locked };
+        low: row.low ?? null, high: row.high ?? null, estimate: row.estimate, engaged: row.engaged,
+        allocated: draft.envelopes[key].cents, locked: draft.envelopes[key].locked };
     }),
     products: consumables(data), activities,
     nextMonth: forecastWindowMonths.includes(nextForecastMonth(month)) ? nextForecastMonth(month) : null };

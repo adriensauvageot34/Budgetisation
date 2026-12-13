@@ -40,7 +40,9 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
     }
     const art = goal.travelTopic === "flights" ? "flight" : goal.travelTopic === "bags" ? "bag" :
       /vêtement|habit|manteau|tenue/iu.test(goal.label) ? "clothes" : goal.project === "travel" ? "bag" : "couple";
-    return { id: goal.goalId, label: goal.label, art, state, project: goal.project, target: goal.targetCents, estimated: goal.budgetKind !== "exact",
+    return { id: goal.goalId, label: goal.label, art, state, project: goal.project,
+      targetRevision: progress.complete ? null : goal.revision,
+      deadline: goal.deadline, purchaseDate: goal.plannedPurchaseDate ?? null, target: goal.targetCents, estimated: goal.budgetKind !== "exact",
       acquired: progress.funded, saved: progress.saved, purchased: progress.purchased, reserved, remaining: progress.remaining,
       percent: goal.targetCents ? savingsProgressPercent(Math.max(0, progress.funded), goal.targetCents) : null,
       needed, coverageMonth,

@@ -6,6 +6,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,6 +21,8 @@ import java.util.regex.Pattern;
 final class ShoppingApi {
     static final String ORIGIN = "https://budgetisation-tan.vercel.app";
     static final String COURSES = "/api/consommables/mobile/courses";
+    static final String ACCESS_SETUP = ORIGIN + "/consommables/mobile";
+    static final String ACCESS_FILE = "consommables-budgetisation.json";
     private static final String STOCK = "/api/consommables/mobile/stock";
     private static final int FILE_LIMIT = 128 * 1024;
     private static final int PAGE_LIMIT = 256 * 1024;
@@ -28,6 +31,9 @@ final class ShoppingApi {
     private static final Pattern TOKEN = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
     private static final Pattern PAGE_DATA = Pattern.compile("<script id=\"shopping-data\" type=\"application/json\">(.*?)</script>", Pattern.DOTALL);
     private final String token;
+    private final String cookie;
+    private final String scope;
+    private Access verified;
 
     enum Problem { FILE, ACCESS, NETWORK, TOO_LARGE, CHANGED, SERVICE, SAVED }
 
@@ -42,23 +48,51 @@ final class ShoppingApi {
 
     ShoppingApi(String token) {
         this.token = token;
+        this.cookie = null;
+        this.scope = null;
+    }
+
+    private ShoppingApi(String cookie, String scope) {
+        this.token = null;
+        this.cookie = cookie;
+        this.scope = scope;
+    }
+
+    static ShoppingApi forAccount(String scope) throws Failure {
+        String cookie = android.webkit.CookieManager.getInstance().getCookie(ORIGIN + COURSES);
+        if (cookie == null || cookie.isEmpty() || scope.isEmpty()) throw DeviceAccess.expired();
+        return new ShoppingApi(cookie, scope);
+    }
+
+    boolean stillCurrent(DeviceAccess access) throws Exception {
+        return cookie == null ? token.equals(access.load()) :
+            access.linked() && access.configured() && scope.equals(access.account()) &&
+            cookie.equals(android.webkit.CookieManager.getInstance().getCookie(ORIGIN + COURSES));
     }
 
     static String readAccessFile(InputStream source) throws Failure {
         if (source == null) throw new Failure(Problem.FILE, "Impossible d’ouvrir le fichier de connexion.");
         String file;
         try {
-            file = readText(source, FILE_LIMIT, new Failure(Problem.FILE,
-                "Le fichier de connexion est trop volumineux. Choisis l’export Consommables mobile (.json)."));
+            BufferedInputStream input = new BufferedInputStream(source);
+            input.mark(2);
+            int first = input.read();
+            int second = input.read();
+            if (first == 'P' && second == 'K') {
+                throw new Failure(Problem.FILE, "Ce fichier est une archive. Importe " + ACCESS_FILE + " pour connecter Stock.");
+            }
+            input.reset();
+            file = readText(input, FILE_LIMIT, new Failure(Problem.FILE,
+                "Fichier trop volumineux. Télécharge puis importe " + ACCESS_FILE + "."));
         } catch (Failure error) {
             throw error;
         } catch (IOException error) {
             throw new Failure(Problem.FILE, "Le fichier de connexion est illisible. Choisis à nouveau l’export .json.");
         }
         try {
-            return importToken(file);
+            return importToken(file.startsWith("\uFEFF") ? file.substring(1) : file);
         } catch (JSONException | IOException error) {
-            throw new Failure(Problem.FILE, "Ce fichier de connexion est invalide pour ce site. Choisis l’export Consommables mobile (.json).");
+            throw new Failure(Problem.FILE, "Fichier de connexion invalide. Importe " + ACCESS_FILE + " depuis Consommables mobile.");
         }
     }
 
@@ -94,13 +128,17 @@ final class ShoppingApi {
     }
 
     Access checkAccess() throws Exception {
+        if (cookie != null && verified != null) return verified;
         try {
             JSONObject summary = part("access", null, null);
             summary.getString("preferenceKey");
             summary.getJSONArray("favourites");
             summary.getJSONObject("categories");
-            return new Access(summary, null);
+            if (cookie != null && !scope.equals(summary.optString("preferenceKey"))) throw DeviceAccess.expired();
+            verified = new Access(summary, null);
+            return verified;
         } catch (LegacyServer older) {
+            if (cookie != null) throw DeviceAccess.expired();
             String response = request("?format=json", null, false);
             JSONObject legacy = response.trim().startsWith("{") ? new JSONObject(response) : decodeCatalogue(response);
             legacy.getJSONArray("catalogue");
@@ -135,8 +173,11 @@ final class ShoppingApi {
         try {
             StringBuilder query = new StringBuilder("?android=1&part=counts&details=1");
             for (String key : favourites) query.append("&favourite=").append(Uri.encode(key));
-            return new JSONObject(request(query.toString(), null, true));
+            JSONObject counts = new JSONObject(request(query.toString(), null, true));
+            if (cookie != null && !scope.equals(counts.optString("preferenceKey"))) throw DeviceAccess.expired();
+            return counts;
         } catch (LegacyServer older) {
+            if (cookie != null) throw DeviceAccess.expired();
             return new JSONObject(request("?snapshot=1", null, false));
         }
     }
@@ -193,6 +234,10 @@ final class ShoppingApi {
         return new JSONObject(request(query, null, true));
     }
 
+    JSONObject sendOnly(JSONObject command) throws Exception {
+        return new JSONObject(request("?android=1", command, false));
+    }
+
     JSONObject mutate(JSONObject command) throws Exception {
         JSONObject result = new JSONObject(request("?android=1", command, false));
         if (result.optJSONObject("snapshot") != null) return result;
@@ -211,7 +256,14 @@ final class ShoppingApi {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(3500);
             connection.setReadTimeout(4500);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
+            if (cookie == null) connection.setRequestProperty("Authorization", "Bearer " + token);
+            else {
+                if (!query.startsWith("?android=1&part=access") && !query.startsWith("?android=1&part=counts")) checkAccess();
+                if (!cookie.equals(android.webkit.CookieManager.getInstance().getCookie(ORIGIN + COURSES))) throw DeviceAccess.expired();
+                connection.setRequestProperty("Cookie", cookie);
+                connection.setRequestProperty("Origin", ORIGIN);
+                connection.setRequestProperty("X-Budgetisation-Foyer", scope);
+            }
             if (command != null) {
                 byte[] body = command.toString().getBytes(StandardCharsets.UTF_8);
                 connection.setRequestMethod("POST");
@@ -224,7 +276,7 @@ final class ShoppingApi {
             }
             int status = connection.getResponseCode();
             if (status == 401 || status == 403 || status / 100 == 3)
-                throw new Failure(Problem.ACCESS, "Accès Stock refusé ou révoqué. Réimporte un fichier de connexion valide.");
+                throw cookie != null ? DeviceAccess.expired() : new Failure(Problem.ACCESS, "Accès expiré. Ouvre Réglages puis Connexions.");
             if (status == 413) throw tooLarge();
             if (paged && status == 409) throw new Failure(Problem.CHANGED, "Le stock a changé pendant le chargement. Relance le chargement.");
             if (status == 400 || status == 409) {

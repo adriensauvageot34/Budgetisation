@@ -1,0 +1,9 @@
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
+    <translate android:duration="690" android:fromYDelta="0%" android:toYDelta="-3%"
+        android:interpolator="@interpolator/widget_arc" />
+    <rotate android:duration="690" android:pivotX="50%" android:pivotY="70%"
+        android:fromDegrees="0" android:toDegrees="8" android:interpolator="@interpolator/widget_swing" />
+    <scale android:duration="324" android:startOffset="366"
+        android:pivotX="50%" android:pivotY="86%" android:fromXScale="1" android:toXScale="0.96"
+        android:fromYScale="1" android:toYScale="1.05" android:interpolator="@interpolator/widget_arc" />
+</set>

@@ -16,8 +16,12 @@ import javax.crypto.spec.GCMParameterSpec;
 final class DeviceAccess {
     private static final String ALIAS = "budgetisation-shopping-access";
     final SharedPreferences preferences;
+    private final Context app;
+    private final SharedPreferences session;
 
     DeviceAccess(Context context) {
+        app = context.getApplicationContext();
+        session = app.getSharedPreferences("budget-session", Context.MODE_PRIVATE);
         preferences = context.getSharedPreferences("shopping", Context.MODE_PRIVATE);
     }
 
@@ -38,7 +42,7 @@ final class DeviceAccess {
         cipher.init(Cipher.ENCRYPT_MODE, key(true));
         String iv = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP);
         String secret = Base64.encodeToString(cipher.doFinal(token.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-        if (!preferences.edit().putString("iv", iv).putString("secret", secret).commit()) {
+        if (!preferences.edit().remove("account").putString("iv", iv).putString("secret", secret).commit()) {
             throw new java.io.IOException("Impossible de conserver l’accès sur ce téléphone.");
         }
     }
@@ -54,8 +58,54 @@ final class DeviceAccess {
         return new String(cipher.doFinal(Base64.decode(secret, Base64.NO_WRAP)), StandardCharsets.UTF_8);
     }
 
+    // Same user + household digest as the Stock endpoint. Never store a cookie here.
+    static void rememberAccount(Context context, org.json.JSONObject summary) {
+        String identity = summary.optString("paymentScope", "");
+        String scope = "";
+        if (!identity.isEmpty()) {
+            try {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(StandardCharsets.UTF_8));
+                StringBuilder key = new StringBuilder("courses-");
+                for (int i = 0; i < 10; i++) key.append(String.format(java.util.Locale.ROOT, "%02x", digest[i] & 255));
+                scope = key.toString();
+            } catch (java.security.NoSuchAlgorithmException ignored) {}
+        }
+        SharedPreferences session = context.getSharedPreferences("budget-session", Context.MODE_PRIVATE);
+        if (!scope.equals(session.getString("stockAccount", ""))) {
+            session.edit().putString("stockAccount", scope).apply();
+            if (new DeviceAccess(context).linked()) ShoppingWidget.renderAll(context);
+        }
+    }
+
+    boolean linked() { return preferences.getBoolean("account", false); }
+
+    String account() {
+        return BudgetApi.sessionKnown(app) ? session.getString("stockAccount", "") : "";
+    }
+
     boolean configured() {
-        return preferences.contains("secret");
+        if (!linked()) return preferences.contains("secret");
+        String scope = preferences.getString("stock_scope", "");
+        return !scope.isEmpty() && scope.equals(account());
+    }
+
+    void link(String scope) throws java.io.IOException {
+        if (scope.isEmpty() || !scope.equals(account())) throw expired();
+        if (!preferences.edit().remove("secret").remove("iv").putBoolean("account", true).commit())
+            throw new java.io.IOException("La connexion n’a pas pu être enregistrée.");
+    }
+
+    static ShoppingApi.Failure expired() {
+        return new ShoppingApi.Failure(ShoppingApi.Problem.ACCESS, "Reconnecte ton compte pour accéder au stock de ce foyer.");
+    }
+
+    ShoppingApi client() throws Exception {
+        if (!configured()) throw expired();
+        if (linked()) return ShoppingApi.forAccount(account());
+        String token = load();
+        if (token == null) throw expired();
+        return new ShoppingApi(token);
     }
 
     void forget() {

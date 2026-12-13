@@ -14,7 +14,7 @@ import { changeSavingsSchedule, savingsDeadlineGap, savingsFundingDate, savingsF
 import { getBootstrapSession } from "@/server/bootstrap/context";
 import { createCanonicalReadClient } from "@/server/canonical/client";
 import { planningDate } from "@/server/phase2/planning-date";
-import { readSavingsGoal, readSavingsGoalSummaries } from "@/server/phase2/savings-goals";
+import { readSavingsGoal, readSavingsGoalSummaries, updateSavingsGoal as updateGoal } from "@/server/phase2/savings-goals";
 import { readSavingsMargin, readSavingsMargins } from "@/server/phase2/savings-margin";
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
@@ -30,15 +30,6 @@ async function scope() {
   if (!context.household) redirect("/acces-refuse");
   return { client: session.supabase, householdId: context.household.householdId,
     currentMonth: planningDate(context.household.timezone).slice(0, 7) };
-}
-
-async function updateGoal(owner: Awaited<ReturnType<typeof scope>>, id: string, revision: number, values: Record<string, unknown>) {
-  const { data, error } = await owner.client.from("phase2_savings_goals").update({ ...values, revision: revision + 1 })
-    .eq("household_id", owner.householdId).eq("goal_id", id).eq("revision", revision).select("goal_id").maybeSingle();
-  if (error?.message === "LIVRET_EXCEEDED") throw new TypeError("livret");
-  if (error?.code === "23514") throw new TypeError("allocation");
-  if (error) throw error;
-  if (!data) throw new TypeError("stale");
 }
 
 async function mutate(form: FormData, operation: (owner: Awaited<ReturnType<typeof scope>>) => Promise<string | void>) {

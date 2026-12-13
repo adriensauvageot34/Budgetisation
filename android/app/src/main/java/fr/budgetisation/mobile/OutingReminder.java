@@ -34,6 +34,7 @@ public final class OutingReminder extends BroadcastReceiver {
     }
 
     static void update(Context context, JSONObject summary) {
+        NaoReminder.schedule(context,summary);
         SharedPreferences store = settings(context);
         if (!store.getBoolean("enabled", false) || !allowed(context)) { clear(context, false); return; }
         String scope = summary.optString("paymentScope");
@@ -97,8 +98,8 @@ public final class OutingReminder extends BroadcastReceiver {
         PendingIntent open = PendingIntent.getActivity(context, 0, BudgetActivity.travelIntent(context, row.optString("id")), FLAGS);
         // A neutral title also protects the notification if discreet mode is enabled later.
         notifications.notify("travel-milestone", 0, new Notification.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.ic_menu_today).setContentTitle("Budgetisation · Voyage")
-            .setContentText("Un cap a été franchi.").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open)
+            .setSmallIcon(android.R.drawable.ic_menu_today).setLargeIcon(Nao.art(context,Nao.WIN)).setContentTitle("Nao · Voyage")
+            .setContentText("Un cap franchi ! Venez voir ce qui a changé.").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open)
             .setAutoCancel(true).setOnlyAlertOnce(true).build());
     }
 
@@ -163,6 +164,7 @@ public final class OutingReminder extends BroadcastReceiver {
     }
 
     static synchronized void redactVisible(Context context) {
+        context.getSystemService(NotificationManager.class).cancel("nao",29);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         for (var notification : manager.getActiveNotifications()) {
             if (!CHANNEL.equals(notification.getNotification().getChannelId())) continue;
@@ -183,7 +185,8 @@ public final class OutingReminder extends BroadcastReceiver {
             .setContentTitle("Budgetisation · Après une sortie").build();
         manager.notify(key, 0, new Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_today)
             .setContentTitle(DiscreetMode.enabled(context) ? "Sortie terminée" : title)
-            .setContentText("Tu peux noter ce que tu as payé.").setAutoCancel(true).setOnlyAlertOnce(true)
+            .setLargeIcon(Nao.art(context,Nao.PEN))
+            .setContentText(DiscreetMode.enabled(context)?"Ouvrir Budgetisation":"Nao · Avant d’oublier, qui note l’addition ?").setAutoCancel(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicView).setContentIntent(pay)
             .addAction(new Notification.Action.Builder(null, "J’ai payé", pay).build())
             .addAction(new Notification.Action.Builder(null, "Plus tard", later).build()).build());
