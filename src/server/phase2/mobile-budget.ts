@@ -196,6 +196,9 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const meetsMinimum = !chosen || after !== null && after + chosen.freed >= model.minimum;
   const savable = !!draftForSave && meetsMinimum && !model.partial && (allocationBalance(data.facts, draftForSave).free ?? -1) >= 0;
   return { model, label, amount: base, bankCost, fromWallet, already, impact, fromSavings, fromReservation, missingPrices, after, central, prudent, gap,
+    // Only extrapolate the usual forecast for a genuinely additional purchase.
+    forecastAfter: model.monthPlan.forecast === null || input.split || goal || input.replace || input.basket || input.fuelUsage || product || activity
+      ? null : model.monthPlan.forecast - impact,
     fuelUsage: input.fuelUsage,
     prices, envelope: envelope && { ...envelope, after: adjustment },
     afterAtPrices: prices && model.margin !== null ? { low: model.margin - financing(prices.high).impact,

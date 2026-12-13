@@ -1,4 +1,5 @@
 import "server-only";
+import { mobilePaymentState } from "@/domain/phase2/mobile-payment";
 
 import { getPlannedExpenseDateRange } from "@/domain/phase2/planned-dates";
 import { addCalendarDays, type SourceCoverage } from "./forecast-opportunities";
@@ -26,6 +27,8 @@ export type MobileBudgetEntry = {
   version: string | null;
   composer: boolean;
   payable?: boolean;
+  paid?: number;
+  initialBudget?: number;
   paymentVersion?: string;
   agenda?: boolean;
   agendaPending?: boolean;
@@ -69,7 +72,10 @@ export function projectMobileBudgetHome(data: {
     const status = card.observedMatch ? "confirmed" : card.status === "DECLARED_REALIZED" ? "declared"
       : card.needsRealityConfirmation && (period.endDate ?? period.startDate) < today ? "pending" : "planned";
     const composer = data.linkedCards.has(card.id);
+    const ledger = card.context.mobilePayment;
+    const payments = !composer && ledger && !ledger.origin ? mobilePaymentState(ledger) : null;
     return [{ key: "card:" + card.id, id: card.id, month, title: card.title, kind,
+      ...(payments ? { paid: payments.paid, initialBudget: payments.planned } : {}),
       date: period.startDate, endDate: period.endDate, time: card.context.agenda
         ? new Intl.DateTimeFormat("fr-FR", { timeZone: data.timezone, hour: "2-digit", minute: "2-digit" }).format(new Date(card.context.agenda.start))
         : period.startTime ?? null, status, estimatedDate: false, composer,

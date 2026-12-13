@@ -71,13 +71,15 @@ async function budget(request: Request, simulate: boolean) {
         paymentScope: auth.context.household.householdId + ":" + auth.session.user.id,
         paymentPeople: auth.context.persons.filter(person => person.status === "active")
           .map(({ personId, displayName }) => ({ id: personId, label: displayName })) };
-      if (summary.home && summary.home.upcoming.length < 3 && month === current && next !== current && forecastWindowMonths.includes(next)) {
+      if (summary.home && (summary.home.upcoming.length < 3 ||
+        !summary.home.calendarEntries.some(row => row.kind !== "charge" && row.status === "planned" && (row.endDate ?? row.date) >= today)) && month === current && next !== current && forecastWindowMonths.includes(next)) {
         const upcoming = await allocationContext(auth, next, false, true)
-          .then(data => data.mobileHome?.upcoming ?? [], () => []);
+          .then(data => data.mobileHome?.calendarEntries.filter(row => row.status === "planned" && row.kind !== "charge").slice(0, 3) ?? [], () => []);
         const focus = summary.home.focus;
         const currentEntries = [...summary.home.upcoming, ...summary.home.toDeclare];
         if (focus && !currentEntries.some(row => row.key === focus.key)) currentEntries.push(focus);
         return json({ ...summary, home: { ...summary.home,
+          nextActivities: upcoming,
           ...mobileBudgetAgenda([...currentEntries, ...upcoming], today) } });
       }
       return json(summary);
