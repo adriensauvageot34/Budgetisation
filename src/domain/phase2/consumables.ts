@@ -41,6 +41,15 @@ const household = { declared: true } as const;
 const tobacco = { post: "tobacco-vape" } as const;
 
 export const productRows = {
+  // Separate keys keep earlier generic observations and purchases intact.
+  perfume: item("Parfums", "makeup", "setting"),
+  hairAccessories: item("Accessoires pour cheveux", "grooming", presets + "hair-wax.webp"),
+  vacuumBags: item("Sacs aspirateur", "home", presets + "trash-bags.webp"),
+  largeBinBags: item("Grands sacs-poubelle", "home", presets + "trash-bags.webp"),
+  smallBinBags: item("Petits sacs-poubelle", "home", presets + "trash-bags.webp"),
+  pads: item("Serviettes hygiéniques", "hygiene", "menstrual"),
+  liners: item("Protège-slips", "hygiene", "menstrual"),
+  tampons: item("Tampons", "hygiene", "menstrual"),
   mascara: item("Mascara", "makeup", presets + "mascara.webp", manon),
   brows: item("Crayon à sourcils", "makeup", presets + "eyebrow-pencil.webp", manon),
   setting: item("Spray fixateur", "makeup", "setting", manon),

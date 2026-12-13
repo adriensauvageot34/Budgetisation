@@ -9,7 +9,7 @@ export type ShoppingLine = { rev: string; quantity: number; stage: ShoppingStage
 export type ShoppingPurchase = Omit<ShoppingLine, "stage" | "claimedBy"> & { product: ProductKey; date: string; receiptAttached?: boolean };
 type ShoppingExtraLine = ShoppingLine & { label: string };
 type ShoppingExtraPurchase = Omit<ShoppingExtraLine, "stage"> & { product: ShoppingExtraKey; date: string };
-const stockRooms = ["Toute la maison", "Cuisine", "Salle de bain", "Entretien", "Placard", "Buanderie", "Toilettes", "Voiture", "Autres"] as const;
+const stockRooms = ["Toute la maison", "Cuisine", "Salle de bain", "Entretien", "Placard", "Buanderie", "Toilettes", "Voiture", "Autres", "Salon", "Sacs"] as const;
 type StockRoom = typeof stockRooms[number];
 const isRoom = (value: unknown): value is StockRoom => stockRooms.some(room => room === value);
 type StockVisit = { room: StockRoom; until: string };
@@ -85,7 +85,9 @@ const reference = (value: unknown): value is ShoppingRef & Record<string, unknow
 
 const shelf = (code: unknown): code is number =>
   typeof code === "number" && Number.isInteger(code) && code >= 0 &&
-  code % 10 < ([5, 4, 3, 4, 2, 2, 4][Math.floor(code / 10)] ?? 0);
+  (code < 100
+    ? code % 10 < ([5, 4, 3, 4, 2, 2, 4][Math.floor(code / 10)] ?? 0)
+    : (code - 100) % 20 < ([14, 13, 0, 5, 5, 2, 0, 2, 2][Math.floor((code - 100) / 20)] ?? 0));
 const place = (p: Record<string, unknown>): p is Record<string, unknown> & Omit<StockPlace,"rev"> =>
   shelf(p.main) && (p.reserve === -1 || shelf(p.reserve)) && (p.other === -1 || shelf(p.other)) &&
   (p.hidden === 0 || p.hidden === 1);

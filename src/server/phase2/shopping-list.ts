@@ -75,6 +75,7 @@ function shoppingSnapshot(list: ShoppingList, stock: ConsumableStock, today: str
   return {
     supportsExtras: true,
     supportsVariants: true,
+    supportsRoomDetails: true,
     supportsStockAudit: true,
     supportsStockNeeds: true,
     stockPlaces: list.stockPlaces ?? {},
