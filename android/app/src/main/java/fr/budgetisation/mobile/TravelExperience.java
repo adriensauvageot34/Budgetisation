@@ -208,7 +208,8 @@ final class TravelExperience {
         previousImport = null;
         boolean showImported=balance.total!=null&&Daily.privateNumber(ui,"asia_savings_cents")==0;
         LinearLayout surface = ui.card(PAPER, SAND, BORDER, 22);
-        ui.heading(surface,Daily.countdown(ui),INK);
+        ui.heading(surface,"Où en est notre épargne ?",INK);
+        ui.add(surface,ui.text(Daily.countdown(ui),14,PURPLE,true),2);
         VoyageBalance.update(ui,model);
         ui.add(surface,ui.money(Daily.savings(ui,data),34,16,INK,true),5);
         ui.add(surface,ui.text(Daily.provenance(ui)+(Daily.privateNumber(ui,"asia_savings_cents")>0?" · hors billets et équipement":""),14,MUTED,false),3);
@@ -230,8 +231,6 @@ final class TravelExperience {
             ui.add(surface,ui.text("Nao   ·   "+caption,15,INK,true),5);
             if(!hidden())souvenirs(surface,list);
         } else Nao.talk(surface,Nao.MAP,"Carnet d’Asie",Nao.say("travel"),null);
-        if (pages.length() < 2)
-            ui.add(surface, button("Cagnottes du voyage  ›", () -> ui.openSavings(null, true)), 4);
         if (preview != null) {
             ui.add(surface, ui.text(current ? "Prochaine étape" : "Étape consultée", 12, PURPLE, true), 8);
             milestone(surface, preview, true, true);
@@ -271,8 +270,7 @@ final class TravelExperience {
             crossedLevel = null;
         }
         ui.add(parent, surface, 10);
-        surface = ui.card(PAPER, SAND, BORDER, 18);
-        ui.heading(surface, "Billets et équipement", INK);
+        surface = ui.column();
         if(!data.isNull("assignedSavings"))ui.line(surface,"Dans les cagnottes",money(data,"assignedSavings"),INK);
         if(data.optLong("reserved")>0)ui.line(surface,"Prévu ce mois-ci",money(data,"reserved"),PURPLE);
         ui.add(surface,ui.text("Les sommes prévues restent à confirmer. Elles ne s’ajoutent pas au solde.",13,MUTED,false),3);
@@ -290,15 +288,14 @@ final class TravelExperience {
             ui.add(surface,button("Consulter les relevés  ⌄",()->records.setVisibility(records.isShown()?View.GONE:View.VISIBLE)),4);
             ui.add(surface,records,0);
         }
-        ui.add(parent, surface, 10);
+        ui.fold(parent,"Billets et équipement",surface,false);
         privacyChanged = false;
 
-        LinearLayout couple = ui.card(PAPER, SAND, BORDER, 18);
-        if (projects.length() > 0) {
-            ui.heading(couple, "Nos autres projets", PURPLE);
-            if (pinned != null && projects.length()>1) milestone(couple, pinned, true, false);
-            ui.add(couple, button((projects.length() == 1 ? "Voir la cagnotte" : "Voir nos " + projects.length() + " cagnottes") + "  ›", () -> ui.openSavings(null, false)), 7);
-            ui.add(parent, couple, 10);
+        LinearLayout couple=ui.column();
+        if(projects.length()>0){
+            if (pinned != null && projects.length()>1) milestone(couple,pinned,true,false);
+            ui.add(couple,ui.homeLink("Nos autres projets · "+projects.length()+"  ›",R.drawable.budget_habit,()->ui.openSavings(null,false)),5);
+            ui.add(parent,couple,6);
         }
         if (data.has("scenario")) ui.add(parent, button("Tester l’effet d’un achat sur les projets", () -> simulateProjects(data)), 8);
         if(next!=null&&next.optLong("target")>0&&next.optLong("remaining")>0){
@@ -346,7 +343,6 @@ final class TravelExperience {
         android.widget.EditText price = new android.widget.EditText(ui);
         FoyerStyle.input(price);
         price.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        Nao.talk(form,Nao.THINK,"Nos projets","Quel achat veux-tu comparer ?",null);
         price.setHint("0 €");price.setTextSize(32);price.setTextColor(INK);
         price.setSingleLine(true);price.setText(amountText);price.setSelection(price.length());
         form.addView(price);ui.amountChips(form,price);
@@ -366,7 +362,7 @@ final class TravelExperience {
         }
         TextView status=ui.text("",14,ROSE,true);ui.add(form,status,5);
         android.widget.ScrollView sheet=new android.widget.ScrollView(ui);sheet.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(ui).setView(sheet)
+        AlertDialog dialog=new FoyerStyle.Menu(ui).setTitle("Quel achat veux-tu comparer ?").setView(sheet)
             .setNegativeButton("Retour", null).setPositiveButton("Voir l’impact", null).create();
         View.OnClickListener calculate=new View.OnClickListener(){
             @Override public void onClick(View v){
@@ -481,7 +477,7 @@ final class TravelExperience {
         }
         android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
         scroll.addView(content);
-        new AlertDialog.Builder(ui).setTitle("Carnet des caps franchis").setView(scroll).setPositiveButton("Fermer", null).show();
+        new FoyerStyle.Menu(ui).setTitle("Carnet des caps franchis").setView(scroll).setPositiveButton("Fermer", null).show();
         ClayMotion.cascade(content);
     }
 
@@ -637,8 +633,7 @@ final class TravelExperience {
             back.setAlpha(back.isEnabled() ? 1f : .35f);
             back.setTextSize(23);
             navigation.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-            TextView marker = ui.homeLink("Étape " + (index + 1) + " sur " + pages.length() + "  ⌄", 0, () -> ui.openSavings(null, true));
-            marker.setContentDescription("Étape " + (index + 1) + " sur " + pages.length() + ". Voir toutes les étapes et leurs cagnottes");
+            TextView marker = ui.text("Étape " + (index + 1) + " sur " + pages.length(),15,INK,true);
             marker.setGravity(Gravity.CENTER);
             navigation.addView(marker, ui.weighted());
             TextView forward = button("›", () -> select.accept(1));
@@ -751,7 +746,7 @@ final class TravelExperience {
             names[i] = item.optString("label") + " · " + BudgetWidget.shortDate(item.optString("asOf"));
             checked[i] = stored == null ? item.optBoolean("namedTravel") : stored.contains(item.optString("key"));
         }
-        new AlertDialog.Builder(ui).setTitle("Quels livrets financent le voyage ?").setMultiChoiceItems(names, checked, (dialog, i, value) -> checked[i] = value)
+        new FoyerStyle.Menu(ui).setTitle("Quels livrets financent le voyage ?").setMultiChoiceItems(names, checked, (dialog, i, value) -> checked[i] = value)
             .setPositiveButton("Appliquer", (dialog, which) -> {
                 Set<String> chosen = new HashSet<>();
                 for (int i = 0; i < names.length; i++) if (checked[i]) chosen.add(list.optJSONObject(i).optString("key"));

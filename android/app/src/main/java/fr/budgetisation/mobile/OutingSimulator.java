@@ -32,7 +32,7 @@ import static fr.budgetisation.mobile.ShoppingApi.object;
 final class OutingSimulator {
     private static final int PAPER=FoyerStyle.PAPER,INK=Nao.INK,MUTED=FoyerStyle.MUTED,PURPLE=Nao.SEA;
     private static final int SOFT=Nao.MIST,BORDER=FoyerStyle.BORDER,GREEN=FoyerStyle.GREEN,ROSE=FoyerStyle.RISK;
-    private static final int CREAM = 0xFFFFF1DF, MINT = 0xFFE8F3EB, BLUE = 0xFF425F92;
+    private static final int CREAM=Nao.SAND, MINT=FoyerStyle.SAFE, BLUE=FoyerStyle.BLUE;
     private static final String[] KEYS = {"meal", "drink", "ticket", "parking", "uber", "other"};
     private static final String[] LABELS = {"Repas", "Verres", "Billets", "Parking", "Uber", "Autre"};
     private static final int[] ART = {R.drawable.budget_restaurant, R.drawable.budget_activity, R.drawable.budget_calendar,
@@ -123,8 +123,8 @@ final class OutingSimulator {
         Version version = current();
         JSONObject answer = version.answer;
         LinearLayout summary = card(parent, PAPER);
-        ui.heading(summary, "Après enveloppes", INK);
-        line(summary, "Avant la sortie", euros(budget, "margin"));
+        ui.heading(summary,Scenarios.title(false),INK);
+        if(answer==null)line(summary,"Avant la sortie",euros(budget,"margin"));
         if (answer != null) {
             Long after = answer.isNull("after") ? null : answer.optLong("after");
             TextView resulting = ui.money(euros(answer, "after"), 29, 17, answer.optLong("gap") > 0 ? ROSE : GREEN, true);
@@ -134,16 +134,18 @@ final class OutingSimulator {
             ui.add(summary, impact, 5);
             if (priorMargin != null && after != null && !priorMargin.equals(after)) OutingMotion.amount(resulting, priorMargin, after);
             priorMargin = after;
-            line(summary, "Écart sur la marge", euros(-answer.optLong("bank")));
-            line(summary, "Hypothèse centrale", euros(answer, "central"));
-            line(summary, "Hypothèse prudente", euros(answer, "prudent"));
+            LinearLayout explanation=ui.column();
+            Scenarios.compare(ui,explanation,budget,answer);
+            if(!answer.isNull("bank"))line(explanation,"Débit de la sortie",euros(answer,"bank"));
+            ui.add(summary,ui.text("La sortie est calculée sur les enveloppes du mois.",13,MUTED,false),4);
             if (!answer.isNull("priceRange")) {
                 JSONObject range = answer.optJSONObject("priceRange");
-                line(summary, "Prix estimé", euros(range, "low") + " – " + euros(range, "high"));
-                line(summary, "Marge au prix haut", euros(range, "marginLow"));
-                line(summary, "Marge au prix bas", euros(range, "marginHigh"));
+                line(explanation, "Prix estimé", euros(range, "low") + " – " + euros(range, "high"));
+                line(explanation, "Marge au prix haut", euros(range, "marginLow"));
+                line(explanation, "Marge au prix bas", euros(range, "marginHigh"));
             }
-            if (answer.optBoolean("partial")) ui.add(summary, ui.text("Données partielles · marges selon les montants connus", 12, MUTED, true), 7);
+            ui.fold(summary,"Voir le calcul",explanation,false);
+            if(answer.optBoolean("partial"))ui.add(summary,ui.text(Scenarios.reason(budget),13,ROSE,true),6);
             if (answer.optLong("gap") > 0) {
                 TextView limit = ui.text(euros(answer, "gap") + " à libérer pour atteindre " + euros(answer, "minimum"), 13, ROSE, true);
                 ui.add(summary, limit, 8);
@@ -400,7 +402,7 @@ final class OutingSimulator {
             JSONObject lock = locks.optJSONObject(i);
             line(details, "🔒  " + lock.optString("label"), euros(lock, "amount"));
         }
-        AlertDialog confirm = new AlertDialog.Builder(ui).setTitle("Choisir ce financement").setView(scroll(details))
+        AlertDialog confirm = new FoyerStyle.Menu(ui).setTitle("Choisir ce financement").setView(scroll(details))
             .setNegativeButton("Retour", null).setPositiveButton("Retenir le transfert", (dialog, button) -> {
                 if (loading || saving) return;
                 String from = route.optString("from"), to = route.optString("to");
@@ -634,7 +636,7 @@ final class OutingSimulator {
             if (opening) ClayMotion.cascade(detail);
         }), 7);
         ui.add(form, detail, 0);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(ui).setTitle(draft.title == null ? LABELS[draft.kind] : draft.title)
+        AlertDialog.Builder dialog = new FoyerStyle.Menu(ui).setTitle(draft.title == null ? LABELS[draft.kind] : draft.title)
             .setView(scroll(form)).setNegativeButton("Retour", null).setPositiveButton(index < 0 ? "Ajouter" : "Garder", null);
         if (index >= 0) dialog.setNeutralButton("Retirer", (d, b) -> {
             changedLine = -1;
@@ -682,7 +684,7 @@ final class OutingSimulator {
             keys.add(key);
             labels.add(key.equals("vehicle") ? "Transport" : row.optString("label"));
         }
-        new AlertDialog.Builder(ui).setTitle("Enveloppe").setSingleChoiceItems(labels.toArray(new String[0]),
+        new FoyerStyle.Menu(ui).setTitle("Enveloppe").setSingleChoiceItems(labels.toArray(new String[0]),
             keys.indexOf(chosen[0]), (dialog, index) -> {
                 String key = keys.get(index);
                 chosen[0] = meal && key.equals("household-restaurants") ? null : key;
@@ -699,7 +701,7 @@ final class OutingSimulator {
         when.setOnClickListener(v -> {
             LocalDate today = LocalDate.parse(budget.optString("today"));
             LocalDate current = pendingDate == null ? today : LocalDate.parse(pendingDate);
-            DatePickerDialog datePicker = new DatePickerDialog(ui, (view, year, month, day) -> {
+            DatePickerDialog datePicker = new FoyerStyle.Day(ui, (view, year, month, day) -> {
                 pendingDate = LocalDate.of(year, month + 1, day).toString();
                 when.setText(BudgetWidget.shortDate(pendingDate));
             }, current.getYear(), current.getMonthValue() - 1, current.getDayOfMonth());
@@ -710,7 +712,7 @@ final class OutingSimulator {
         ui.add(form, when, 6);
         if (sharedPlaceLink != null) ui.add(form, ui.text("Lien du lieu joint", 13, PURPLE, true), 4);
         line(form, "Total à la charge du foyer", euros(current().answer, "share"));
-        new AlertDialog.Builder(ui).setTitle("Enregistrer la version " + (selected == 0 ? "A" : "B")).setView(form)
+        new FoyerStyle.Menu(ui).setTitle("Enregistrer la version " + (selected == 0 ? "A" : "B")).setView(form)
             .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", (dialog, id) -> {
                 title = value(cardName);
                 place = value(location);

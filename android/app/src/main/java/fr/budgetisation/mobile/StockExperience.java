@@ -257,20 +257,21 @@ final class StockExperience {
         };
     }
 
-    void renderHomeActions(LinearLayout parent) {
+    void renderHomeActions(LinearLayout parent,LinearLayout dock) {
         JSONObject audit = audit();
         boolean resuming = inProgress(audit);
         String name=resuming?"Continuer · "+resumeLabel(audit):"Faire le tour avec Nao";
         TextView start=host.action(name,PURPLE,CARD,()->{
             if(resuming)resumeAudit();else launchAudit();
         });
-        host.add(parent,start,8);
+        FoyerStyle.illustrate(start,R.drawable.budget_habit,34);
+        host.add(dock,start,5);
         if(auditOrigin!=null){OutingMotion.from(start,auditOrigin,true);auditOrigin=null;}
         LinearLayout actions=host.row();
         actions.addView(host.action("Signaler",LAVENDER,PURPLE,this::search),host.weightWithEnd(4));
         actions.addView(host.action("Dicter",LAVENDER,PURPLE,host.stockInputs::dictate),host.weightWithStart(4));
         if(resuming)host.add(parent,host.action("Changer de parcours",Color.TRANSPARENT,PURPLE,this::launchAudit),1);
-        host.add(parent,actions,6);
+        host.add(dock,actions,5);
         if(!resuming&&audit.optBoolean("summary")&&audit.optJSONArray("keys")!=null)
             host.add(parent,host.action("Dernier bilan  ›",Color.TRANSPARENT,PURPLE,this::resumeAudit),1);
         JSONArray activeRooms = host.snapshot.optJSONArray("activeRooms");
@@ -444,8 +445,7 @@ final class StockExperience {
         favouriteProducts.clear();
         shortageCount = null;
         JSONObject audit = audit();
-
-
+        host.add(content,host.label("Que manque-t-il à la maison ?",20,INK,true),9);
         List<Product> suggestions = host.catalogue.values().stream()
                 .filter(p -> !house.excluded(p) && !Set.of("requested", "empty", "soon").contains(need(p)) && !suggestion(p).isEmpty())
                 .sorted(Comparator.comparingInt(this::priority).thenComparing(Comparator.comparingLong(this::daysSince).reversed()))
@@ -626,7 +626,7 @@ final class StockExperience {
         dialog.setOnDismissListener(ignored -> { if (sheet == dialog) sheet = null; });
         dialog.show();
         window.setLayout(-1, -2);
-        OutingMotion.enter(frame, 0, 24);
+        NaoFlight.enter(frame,false);
         return dialog;
     }
 
@@ -1396,7 +1396,7 @@ final class StockExperience {
                 android.widget.NumberPicker picker=new android.widget.NumberPicker(host);
                 picker.setMinValue(3);picker.setMaxValue(99);picker.setWrapSelectorWheel(false);
                 picker.setValue(Math.max(3,Math.min(99,draft.spares)));
-                new AlertDialog.Builder(host).setTitle("Combien d’avance ?").setView(picker)
+                new FoyerStyle.Menu(host).setTitle("Combien d’avance ?").setView(picker)
                     .setPositiveButton("Choisir",(dialog,which)->{picker.clearFocus();chooseSpare.accept(picker.getValue());})
                     .setNegativeButton("Retour",null).show();
             });
@@ -1613,7 +1613,7 @@ final class StockExperience {
             "Emplacements sur ce téléphone",13,MUTED,false),3);
         ScrollView scroll=new ScrollView(host);
         scroll.addView(form);
-        new AlertDialog.Builder(host).setTitle(p.label()).setView(scroll).setNegativeButton("Retour",null)
+        new FoyerStyle.Menu(host).setTitle(p.label()).setView(scroll).setNegativeButton("Retour",null)
             .setPositiveButton("Enregistrer",(d,i)->house.save(p,values[0],values[1],values[2],ignore.isChecked(),()->{
                 prefs().edit().putInt("stock_cadence_"+p.key(),periods[rhythm[0]]).apply();
                 changed.run();
@@ -1986,7 +1986,7 @@ final class StockExperience {
                 Product p=pool.rows().get(i);flags[i]=picks.contains(p.key());
                 choices[i]=p.label()+"\n"+HouseMap.address(pool.stops().optInt(p.key()))+" · "+reason(p);
             }
-            new AlertDialog.Builder(host).setTitle("Mes cartes").setMultiChoiceItems(choices,flags,(dlg,i,on)->flags[i]=on)
+            new FoyerStyle.Menu(host).setTitle("Mes cartes").setMultiChoiceItems(choices,flags,(dlg,i,on)->flags[i]=on)
                 .setPositiveButton("Garder",(d,n)->{
                     if(mode!=2)mode=1;manual=true;omit.clear();
                     for(int i=0;i<flags.length;i++)if(!flags[i])omit.add(pool.rows().get(i).key());
@@ -2026,7 +2026,7 @@ final class StockExperience {
                 "initial",initial,"express",express,"started",System.currentTimeMillis(),"id",UUID.randomUUID().toString()));
             resumeAudit();
         };
-        if(inProgress(audit()))new AlertDialog.Builder(host).setTitle("Changer de tour ?")
+        if(inProgress(audit()))new FoyerStyle.Menu(host).setTitle("Changer de tour ?")
             .setMessage("Les réponses enregistrées sont conservées. Le parcours en pause sera remplacé.")
             .setNegativeButton("Continuer mon tour",(d,i)->resumeAudit()).setPositiveButton("Changer", (d,i)->start.run()).show();
         else start.run();
@@ -2091,7 +2091,7 @@ final class StockExperience {
         Nao.talk(p,Nao.POINT,HouseMap.title(room),phrase,null);
         int left=Math.max(0,counts[1]-counts[0]);
         host.add(p,host.label(left==0?"Toutes les cartes de cette étape sont vérifiées !":left==1?"Encore un produit dans cette pièce.":left+" produits à vérifier dans cette pièce.",16,INK,true),5);
-        new android.app.AlertDialog.Builder(host).setView(p).setPositiveButton("En route",null).show();
+        new FoyerStyle.Menu(host).setView(p).setPositiveButton("En route",null).show();
     }
 
     void deliveryChanged(StockOutbox.Item item,String receipt,boolean conflict) {
@@ -2132,7 +2132,7 @@ final class StockExperience {
             if(java.util.stream.IntStream.range(0,keys.length()).anyMatch(i->!host.catalogue.containsKey(keys.optString(i)))) {
                 host.showNotice("Actualise le catalogue avant de reprendre le tour.");return;
             }
-            new AlertDialog.Builder(host).setTitle("Reprendre le tour du foyer ?")
+            new FoyerStyle.Menu(host).setTitle("Reprendre le tour du foyer ?")
                 .setMessage("Ton parcours local sera remplacé. Les réponses et le stock restent enregistrés.")
                 .setNegativeButton("Retour",null).setPositiveButton("Reprendre",(d,i)->{
                     if(host.working())return;
@@ -2161,7 +2161,7 @@ final class StockExperience {
         var remote=host.snapshot.optJSONObject("sharedTour");
         JSONArray checked=new JSONArray();
         section(session,"done").keys().forEachRemaining(checked::put);
-        new AlertDialog.Builder(host).setTitle("Passer la main ?")
+        new FoyerStyle.Menu(host).setTitle("Passer la main ?")
             .setMessage((remote==null?"":"Le parcours partagé précédent sera remplacé. ")+
                 "Sur l’autre téléphone, ouvre Stock, puis le tour avec Nao. Le parcours est disponible 24 h. Les brouillons restent ici.")
             .setNegativeButton("Annuler",null).setPositiveButton("Partager",(d,i)->{
@@ -2398,7 +2398,7 @@ final class StockExperience {
         scene.setOnClickListener(v->{
             scene.point(here);
             tourGuide.react(Nao.POINT);
-            new AlertDialog.Builder(host).setTitle(HouseMap.title(room)).setMessage(directions(p,here))
+            new FoyerStyle.Menu(host).setTitle(HouseMap.title(room)).setMessage(directions(p,here))
                 .setPositiveButton("J’y suis",null).show();
         });
         View visual=productArt(p);
@@ -2434,7 +2434,7 @@ final class StockExperience {
         Product next=host.catalogue.get(keys.optString(nextIndex));
         if(next!=null){
             TextView under=host.label("",14,PURPLE,true);
-            under.setBackground(host.round(0xFFE4DBF1,21));
+            under.setBackground(host.round(LAVENDER,21));
             FrameLayout.LayoutParams behind=new FrameLayout.LayoutParams(-1,-1);
             behind.setMargins(host.dp(11),host.dp(11),host.dp(11),0);
             stack.addView(under,behind);

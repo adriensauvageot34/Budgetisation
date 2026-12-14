@@ -82,9 +82,9 @@ final class NaoSync {
         Session session=active;
         if(session==null||session.s!=s){Toast.makeText(ui,"Reconnecte le budget du foyer.",Toast.LENGTH_SHORT).show();return;}
         LinearLayout p=Nao.col(ui);int pad=Nao.dp(ui,18);p.setPadding(pad,pad,pad,pad);
-        Nao.talk(p,Nao.COMPASS,"Notre carnet à deux","Partagez vos engagements, bilans, décisions et cartes, historique compris. Les comptes restent à part.",null);
+        p.addView(Nao.label(ui,"Partagez vos engagements, bilans, décisions et cartes, historique compris. Les comptes restent à part.",14,Nao.INK,false));
         ScrollView scroll=new ScrollView(ui);scroll.addView(p);
-        config=new AlertDialog.Builder(ui).setView(scroll).setPositiveButton("Fermer",null).create();
+        config=new FoyerStyle.Menu(ui).setTitle("Notre carnet à deux").setView(scroll).setPositiveButton("Fermer",null).create();
         p.addView(Nao.label(ui,"À proximité · Bluetooth",17,Nao.INK,true));
         p.addView(Nao.label(ui,"Associez vos téléphones dans Android. Choisissez chacun l’autre téléphone, puis gardez Budget ouvert sur les deux.",14,Nao.INK,false));
         add(p,"Ouvrir les réglages Bluetooth",()->{
@@ -99,7 +99,7 @@ final class NaoSync {
         });
         p.addView(Nao.label(ui,"À distance · Internet",17,Nao.INK,true));
         p.addView(Nao.label(ui,"Activez ce mode sur les deux téléphones pour partager le carnet avec les membres du foyer Budget. Nécessite le service Carnet sur le serveur.",14,Nao.INK,false));
-        add(p,"Synchroniser par Internet",()->new AlertDialog.Builder(ui)
+        add(p,"Synchroniser par Internet",()->new FoyerStyle.Menu(ui)
             .setTitle("Partager avec le foyer Budget ?")
             .setMessage("L’historique, les cartes et les prochains ajouts seront envoyés au foyer dès que le service Internet sera disponible.")
             .setPositiveButton("Activer",(d,i)->configure(session,"web","")).setNegativeButton("Retour",null).show());
@@ -138,7 +138,7 @@ final class NaoSync {
                 names[i]=(d.getName()==null?"Appareil":d.getName())+" · "+d.getAddress().substring(12);
             }
             new FoyerStyle.Menu(ui).setTitle("Téléphone de confiance").setItems(names,(d,i)->
-                new AlertDialog.Builder(ui).setTitle(names[i]).setMessage("Un téléphone invite, l’autre rejoint. Les échanges se feront ensuite dans les deux sens.")
+                new FoyerStyle.Menu(ui).setTitle(names[i]).setMessage("Un téléphone invite, l’autre rejoint. Les échanges se feront ensuite dans les deux sens.")
                     .setPositiveButton("Inviter",(b,n)->configure(a,"host",devices.get(i).getAddress()))
                     .setNegativeButton("Rejoindre",(b,n)->configure(a,"join",devices.get(i).getAddress()))
                     .setNeutralButton("Retour",null).show()).show();

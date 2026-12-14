@@ -47,6 +47,7 @@ final class OutingMotion {
                         && event.getX() >= 0 && event.getX() < view.getWidth()
                         && event.getY() >= 0 && event.getY() < view.getHeight()) {
                     ClayMotion.sprinkle(view, event.getX(), event.getY());
+                    Nao.approach(view);
                 }
             }
             return false;

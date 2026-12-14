@@ -65,7 +65,7 @@ import static fr.budgetisation.mobile.ShoppingApi.object;
 public final class BudgetActivity extends Activity {
     private static final int PAPER=FoyerStyle.PAPER,CARD=FoyerStyle.CARD,INK=Nao.INK;
     private static final int MUTED=FoyerStyle.MUTED,PURPLE=Nao.SEA,LAVENDER=Nao.MIST;
-    private static final int BORDER=FoyerStyle.BORDER,BLUE=0xff344c68,PALE_BLUE=0xffeaf1f7;
+    private static final int BORDER=FoyerStyle.BORDER,BLUE=FoyerStyle.BLUE,PALE_BLUE=FoyerStyle.COOL;
     private static final int GREEN=FoyerStyle.GREEN,PALE_GREEN=FoyerStyle.SAFE;
     private static final int ROSE=FoyerStyle.RISK,PALE_ROSE=FoyerStyle.WARNING,SAND=Nao.SAND;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM", Locale.FRANCE);
@@ -168,12 +168,18 @@ public final class BudgetActivity extends Activity {
         return intent(context, true).putExtra("basket", true);
     }
 
+    @Override public void finish(){
+        super.finish();
+        if(OutingMotion.enabled())overridePendingTransition(0,0);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         bookSync=new NaoSync(this,()->{
             if(model!=null&&!trial&&outing==null&&login==null&&!travelView)draw();
         });
         ClayMotion.prepare(this);
+        if(Nao.inAppTransition())overridePendingTransition(0,0);
         Intent intent = getIntent();
         if (intent.getBooleanExtra("showMargin", false)) openHomeDetail = BudgetWidget.hasPending(this) ? "payments" : "margin";
         requestedCard = intent.getStringExtra("cardKey");
@@ -388,7 +394,7 @@ public final class BudgetActivity extends Activity {
         new FoyerStyle.Menu(this).setTitle("Lieu partagé").setItems(choices, (dialog, index) -> {
             if (index == options.length()) { create.run(); return; }
             JSONObject row = options.optJSONObject(index);
-            new AlertDialog.Builder(this).setTitle(row.optString("title")).setMessage("Rattacher le lien de ce lieu à cette carte ?")
+            new FoyerStyle.Menu(this).setTitle(row.optString("title")).setMessage("Rattacher le lien de ce lieu à cette carte ?")
                 .setNegativeButton("Retour", null).setPositiveButton("Rattacher", (pick, which) -> previewJourney(
                     object("attachPlace", object("id", row.optString("id"), "version", row.optString("paymentVersion"), "url", url)),
                     result -> {
@@ -474,6 +480,7 @@ public final class BudgetActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
+                BudgetWebPage.mobilePage(view,url);
                 connectionFinished(view, url);
             }
 
@@ -495,7 +502,7 @@ public final class BudgetActivity extends Activity {
     }
 
     private void disconnect() {
-        new AlertDialog.Builder(this).setTitle("Déconnecter le budget ?")
+        new FoyerStyle.Menu(this).setTitle("Déconnecter le budget ?")
             .setMessage(new DeviceAccess(this).linked() ? "Stock utilisera aussi cette déconnexion. Les observations en attente restent sur ce téléphone." : "Les chiffres seront masqués sur l’écran d’accueil.")
             .setNegativeButton("Annuler", null).setPositiveButton("Déconnecter", (dialog, button) -> {
                 generation++;
@@ -534,7 +541,7 @@ public final class BudgetActivity extends Activity {
         allocationRemaining = null;
         content = column();
         shell = column();
-        shell.setBackground(surface(travelView ? 0xFFFFEFDB : 0xFFF2E8FA, PAPER, 0, 0));
+        shell.setBackground(surface(travelView ? SAND : LAVENDER, PAPER, 0, 0));
         shell.setOnApplyWindowInsetsListener((view, inset) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 var safe = inset.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -563,7 +570,7 @@ public final class BudgetActivity extends Activity {
             back.setPadding(0, 0, 0, 0);
             header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
-        TextView title = text(outing != null ? "Sortie à tester" : trial ? "Simuler un achat" : travelView ? "Voyage" : "Budget", 22, INK, true);
+        TextView title = text(outing != null ? "Notre sortie" : trial ? "Simuler un achat" : travelView ? "Voyage" : "Budget", 22, INK, true);
         title.setPadding(dp(4), 0, dp(5), 0);
         title.setAccessibilityHeading(true);
         title.setMaxLines(2);
@@ -572,12 +579,12 @@ public final class BudgetActivity extends Activity {
         ClayScene.Kind scene = outing != null ? ClayScene.Kind.MUG : trial ? ClayScene.Kind.WALLET
             : travelView ? ClayScene.Kind.TRIP : ClayScene.Kind.PIG;
         companion = null;
-        if (login == null && model != null) {
+        if(login!=null||model==null)Nao.add(header,Nao.GUIDE,50);
+        else if(model!=null){
             companion=Nao.add(header,refreshingHome?Nao.PEN:trial?Nao.THINK:travelView?Nao.MAP:outing!=null?Nao.PACK:Nao.LOOK,50);
             companion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             companion.setContentDescription("Nao · Ouvrir les engagements et les bilans");
             companion.setOnClickListener(v->adventure().journal());
-            if(scene!=previousScene)OutingMotion.arrive(companion);
         }
         shell.addView(header);
         if (login != null) {
@@ -609,8 +616,14 @@ public final class BudgetActivity extends Activity {
         else if (trial) drawTrial();
         else if (travelView) {
             travel.render(content);
+            if(model.optJSONObject("journey")!=null){
+                TextView goals=illustratedButton("Étapes et cagnottes",R.drawable.budget_travel,()->openSavings(null,true));
+                LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);
+                slot.setMargins(dp(16),dp(4),dp(16),dp(8));shell.addView(goals,slot);
+            }
         }
         else drawHome();
+        if(scene!=previousScene)NaoFlight.enter(shell,previousScene!=null&&!trial&&outing==null&&!travelView);
         if (scene != previousScene && !travelView) ClayMotion.cascade(content);
         previousScene = scene;
         if(getIntent().getBooleanExtra("journal",false)){
@@ -765,13 +778,11 @@ public final class BudgetActivity extends Activity {
     }
 
     private void drawMonth() {
-        JSONObject plan = model.optJSONObject("monthPlan");
         int pendingPayments = paymentOutbox.count(model.optString("paymentScope"));
         if (pendingPayments == 0 && "payments".equals(openHomeDetail)) openHomeDetail = "margin";
         boolean partial = model.optBoolean("partial") || pendingPayments > 0;
         Long projection=Daily.end(model);
-        boolean low=projection!=null&&projection<model.optLong("minimum");
-        boolean prudent="prudent".equals(model.optString("basis"));
+        boolean low=projection!=null&&projection<Math.max(0,model.optLong("minimum"));
         boolean weak=partial||projection==null;
         int accent=low?ROSE:weak?PURPLE:GREEN;
         LinearLayout summary = card(CARD, low ? PALE_ROSE : weak ? 0xFFFFF3DF : PALE_GREEN, BORDER, 22);
@@ -780,7 +791,7 @@ public final class BudgetActivity extends Activity {
         TextView monthTitle = text(month(model.optString("month")), 17, INK, true);
         monthTitle.setAccessibilityHeading(true);
         if (narrowText()) top.addView(monthTitle); else top.addView(monthTitle, weighted());
-        TextView state = text(pendingPayments>0?"En attente":partial ? "Données incomplètes" : !Daily.forecast(model)&&prudent ? "Budget prudent" : "Estimation",
+        TextView state = text(pendingPayments>0?"En attente":partial ? "Données incomplètes" : Daily.forecast(model)?"Prévision":"Objectifs",
             13, partial ? ROSE : PURPLE, true);
         state.setPadding(dp(9), dp(4), dp(9), dp(4));
         state.setBackground(surface(partial ? PALE_ROSE : LAVENDER, partial ? PALE_ROSE : LAVENDER, 0, 14));
@@ -791,13 +802,12 @@ public final class BudgetActivity extends Activity {
         add(hero,text("Comment finit le mois ?",19,INK,true),0);
         TextView amount=money(pendingPayments>0?"À actualiser":projection==null?"À confirmer":euros(projection),36,17,accent,true);
         add(hero,amount,2);
-        String interpretation=(Daily.forecast(model)?"Fin de mois estimée":"Après enveloppes")+(shortfall?" · déficit":low?" · sous le seuil":"");
+        String interpretation=Scenarios.title(Daily.forecast(model))+(shortfall?" · déficit":low?" · sous le seuil":"");
         add(hero,text(pendingPayments>0?"Des paiements attendent la synchronisation.":projection==null?"Données à compléter":
             interpretation+" · "+Daily.basis(model),14,MUTED,false),1);
         add(hero, text(bankAsOf(), 13, MUTED, false), 8);
         if(partial&&pendingPayments==0){
-            JSONArray reasons=model.optJSONArray("partialReasons");
-            if(reasons!=null&&reasons.length()>0)add(hero,text(reasons.optString(0),13,ROSE,false),3);
+            add(hero,text(Scenarios.reason(model),13,ROSE,false),3);
         }
         add(hero,text("margin".equals(openHomeDetail)?"Refermer  ⌃":low?"Comment ajuster le mois ?  ›":"Comprendre  ›",15,PURPLE,true),7);
         hero.setFocusable(true);
@@ -816,12 +826,7 @@ public final class BudgetActivity extends Activity {
         boolean expanded = "margin".equals(openHomeDetail);
         if(!expanded&&!"account".equals(openHomeDetail)&&!"pleasure".equals(openHomeDetail))return;
         if(expanded){
-            if(Daily.forecast(model)&&!model.isNull("margin")&&projection.longValue()!=model.optLong("margin")){
-                line(summary,prudent?"Budget prudent":"Si on tient nos objectifs",euros(model,"margin"),INK);
-                line(summary,"Écart entre les deux scénarios",euros(Math.abs(projection-model.optLong("margin"))),INK);
-            }
-            if(!prudent&&!model.isNull("prudent"))line(summary,"Avec des revenus plus bas",euros(model,"prudent"),MUTED);
-            add(summary,homeLink("Où part notre argent ?  ›",R.drawable.budget_purse,this::openForecast),4);
+            Scenarios.compare(this,summary,model,null);
             LinearLayout math=marginDetail();
             math.setVisibility(View.GONE);
             TextView detail=homeLink("Voir le calcul  ⌄",0,()->{});
@@ -879,7 +884,7 @@ public final class BudgetActivity extends Activity {
             boolean expand=children.getVisibility()!=View.VISIBLE;
             OutingMotion.layout(parent);children.setVisibility(expand?View.VISIBLE:View.GONE);
             handle.setText(title+(expand?"  ⌃":"  ⌄"));
-            if(expand)OutingMotion.enter(children,0,6);
+            if(expand)NaoFlight.enter(children,false);
         });
         add(parent,handle,4);add(parent,children,2);
     }
@@ -889,7 +894,6 @@ public final class BudgetActivity extends Activity {
         drawMonth();
         JSONArray upcoming = homeItems("upcoming");
         JSONArray pending = homeItems("toDeclare");
-        boolean scheduleAvailable = home().optJSONArray("upcoming") != null && home().optJSONArray("toDeclare") != null;
         JSONObject focus = Daily.event(this,home(),model.optString("today"));
         if (widgetFocus != null && widgetFocus.equals(openHomeDetail)) {
             JSONObject requested = findHomeEntry(widgetFocus);
@@ -933,7 +937,6 @@ public final class BudgetActivity extends Activity {
             visibleFocus = "";
         }
 
-        LinearLayout schedule=null;
         if(openHomeDetail!=null&&!"margin".equals(openHomeDetail)&&!openHomeDetail.equals(widgetFocus)){
             for(int i=0;i<upcoming.length();i++){
                 JSONObject entry=upcoming.optJSONObject(i);
@@ -941,9 +944,9 @@ public final class BudgetActivity extends Activity {
                     addAgendaRow(content,entry);
             }
         }
-        add(schedule == null ? content : schedule,
-            homeLink("Échéances et cartes  ›", R.drawable.budget_calendar,
-                () -> new MonthReader(this, model, worker).show(true)), 3);
+        add(content,
+            homeLink("Le mois · enveloppes et échéances  ›",R.drawable.budget_calendar,
+                ()->new MonthReader(this,model,worker).show(false)),3);
         JSONArray undated = homeItems("unscheduled");
         if (undated.length() > 0) {
             LinearLayout upcomingWithoutDate = column();
@@ -1003,14 +1006,14 @@ public final class BudgetActivity extends Activity {
 
     private void noteHomeExpense() {
         if (paymentEnabled()) payments.chooseSpontaneous();
-        else new AlertDialog.Builder(this).setTitle("Noter une dépense")
+        else new FoyerStyle.Menu(this).setTitle("Noter une dépense")
             .setMessage("La déclaration de dépenses est indisponible pour ce budget.")
             .setPositiveButton("Fermer", null).show();
     }
 
 
     TextView homeLink(String label, int art, Runnable action) {
-        TextView link = art == 0 ? button(label, Color.TRANSPARENT, PURPLE, action) : illustratedButton(label, art, action);
+        TextView link = art == 0 ? illustratedButton(label,FoyerStyle.art(label),action) : illustratedButton(label, art, action);
         link.setTextSize(14);
         link.setPadding(dp(6), dp(4), dp(6), dp(4));
         link.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
@@ -1135,11 +1138,10 @@ public final class BudgetActivity extends Activity {
         line(detail, "Après enveloppes", euros(model, "margin"), model.optLong("margin") < model.optLong("minimum") ? ROSE : PURPLE);
         if (model.optLong("minimum") > 0) {
             line(detail, "Minimum à garder", euros(model, "minimum"));
-            line(detail, "Après ce minimum", euros(model, "free"));
+            line(detail, "Après enveloppes et minimum", euros(model, "free"));
         }
         if (plan != null && !plan.isNull("forecast")) {
-            line(detail, "Prévision selon les dépenses", euros(plan, "forecast"));
-            add(detail, text("Le budget utilise les montants que vous avez fixés. La prévision utilise les dépenses estimées. Une catégorie peut coûter plus ou moins que prévu.", 13, MUTED, false), 5);
+            line(detail,"Fin de mois estimée",euros(plan,"forecast"),plan.optLong("forecast")<Math.max(0,model.optLong("minimum"))?ROSE:PURPLE);
             JSONObject bridge=plan.optJSONObject("bridge");
             if(bridge!=null){
                 LinearLayout parts=column();
@@ -1157,8 +1159,6 @@ public final class BudgetActivity extends Activity {
         }
         if (plan != null && (plan.optInt("projectsBelowFloor") > 0 || plan.optJSONArray("belowFloor") != null && plan.optJSONArray("belowFloor").length() > 0))
             add(detail, text("Certains engagements dépassent le budget réservé.", 13, ROSE, true), 5);
-        if (!model.isNull(prudent ? "central" : "prudent"))
-            line(detail, prudent ? "Plan avec revenus centraux" : "Plan avec revenus prudents", euros(model, prudent ? "central" : "prudent"));
         rule(detail, BORDER);
         add(detail, text("Les cartes du mois", 15, INK, true), 8);
         JSONObject cards = home().optJSONObject("cardCounts");
@@ -1218,7 +1218,7 @@ public final class BudgetActivity extends Activity {
 
     private void openShortcut(int index) {
         if (index == 4) {
-            LinearLayout people=column();AlertDialog choice=new AlertDialog.Builder(this).setView(people).create();
+            LinearLayout people=column();AlertDialog choice=new FoyerStyle.Menu(this).setTitle("Pour qui est ce repas ?").setView(people).create();
             String[] names={Daily.setting(this,"owner_xiaomi"),Daily.setting(this,"owner_galaxy")};
             if(names[0].isEmpty()||names[1].isEmpty())names=new String[]{"Personne 1","Personne 2"};
             for(int i=0;i<names.length;i++){
@@ -1470,7 +1470,7 @@ public final class BudgetActivity extends Activity {
                             if (previous != null) payments.showCard(previous);
                         }, this::paymentNotice)), 3);
                     add(panel, button("Confirmer un deuxième paiement", LAVENDER, PURPLE, () ->
-                        new AlertDialog.Builder(this).setTitle("Il s’agit d’un deuxième paiement ?")
+                        new FoyerStyle.Menu(this).setTitle("Il s’agit d’un deuxième paiement ?")
                             .setNegativeButton("Retour", null).setPositiveButton("Confirmer", (dialog, index) -> {
                                 try { command.put("confirmSimilar", similar.optString("payment")); }
                                 catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
@@ -1483,7 +1483,7 @@ public final class BudgetActivity extends Activity {
                             }).show()), 3);
                 }
                 if (!row.isNull("error")) add(panel, button("Écarter cet envoi", LAVENDER, PURPLE, () ->
-                    new AlertDialog.Builder(this).setTitle("Abandonner cet envoi ?")
+                    new FoyerStyle.Menu(this).setTitle("Abandonner cet envoi ?")
                         .setMessage("Seule la demande sur ce téléphone sera retirée. Les paiements déjà enregistrés resteront inchangés.")
                         .setNegativeButton("Garder", null).setPositiveButton("Écarter", (dialog, index) -> {
                             if (!paymentEnabled()) return;
@@ -1548,7 +1548,7 @@ public final class BudgetActivity extends Activity {
         Set<String> selected = new HashSet<>(ui.getSharedPreferences("BudgetActivity", MODE_PRIVATE).getStringSet("pinned_tests", DEFAULT_SHORTCUTS));
         boolean[] checked = new boolean[SHORTCUTS.length];
         for (int i = 0; i < checked.length; i++) checked[i] = selected.contains(Integer.toString(i));
-        new AlertDialog.Builder(ui).setTitle("Raccourcis épinglés")
+        new FoyerStyle.Menu(ui).setTitle("Raccourcis épinglés")
             .setMultiChoiceItems(SHORTCUTS, checked, (dialog, index, enabled) -> {
                 if (enabled) selected.add(Integer.toString(index)); else selected.remove(Integer.toString(index));
             }).setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (dialog, index) -> {
@@ -1667,20 +1667,21 @@ public final class BudgetActivity extends Activity {
             ? button("Voir les paiements", LAVENDER, PURPLE, () -> openSavedOuting(entry.optString("id"))) : null;
         addEntryActions(detail, pay != null ? pay : history, agenda);
         if (pay != null && history != null) add(detail, homeLink("Voir les paiements", 0, () -> openSavedOuting(entry.optString("id"))), 3);
+        LinearLayout management=column();
         if (!confirmed && entry.optBoolean("agendaLinked")) {
-            addEntryActions(detail,
+            addEntryActions(management,
                 button("Reporter", LAVENDER, PURPLE, () -> openAgenda(entry.optString("id"), "reporter")),
                 button("Annuler la sortie", CARD, ROSE, () -> openAgenda(entry.optString("id"), "annuler")));
         } else if (editable) {
             TextView reschedule = button("Reporter", LAVENDER, PURPLE, () -> chooseMoveDate(entry, close));
             TextView cancel = button("Annuler la sortie", CARD, ROSE, () ->
-                new AlertDialog.Builder(this).setTitle("Annuler cette sortie ?")
+                new FoyerStyle.Menu(this).setTitle("Annuler cette sortie ?")
                     .setMessage("La dépense prévue sera retirée du mois.")
                     .setNegativeButton("Retour", null).setPositiveButton("Annuler la sortie", (d, b) ->
                         mutateEntry(entry, close, "cancel", null)).show());
-            addEntryActions(detail, reschedule, cancel);
+            addEntryActions(management, reschedule, cancel);
         } else if (entry.optBoolean("composer")) {
-            add(detail, button("Ouvrir dans Composer", LAVENDER, PURPLE, () -> {
+            add(management, button("Modifier la carte", LAVENDER, PURPLE, () -> {
                 close.run();
                 openWeb("Composer", Uri.parse(BudgetApi.ORIGIN + "/mois-a-venir/composer").buildUpon()
                     .appendQueryParameter("month", entry.optString("month"))
@@ -1688,6 +1689,7 @@ public final class BudgetActivity extends Activity {
                     .appendQueryParameter("carte", entry.optString("id")).build());
             }), 10);
         }
+        fold(detail,"Modifier la sortie",management,false);
         if (pending) {
             add(detail, button("Masquer ce rappel", CARD, MUTED, () -> {
                 getPreferences(MODE_PRIVATE).edit().putBoolean(reminderKey(entry), true).apply();
@@ -1724,7 +1726,7 @@ public final class BudgetActivity extends Activity {
         LocalDate today = LocalDate.parse(model.optString("today"));
         LocalDate scheduled = LocalDate.parse(entry.optString("date"));
         LocalDate initial = scheduled.isBefore(today) ? today : scheduled;
-        DatePickerDialog picker = new DatePickerDialog(this, (view, year, month, day) -> {
+        DatePickerDialog picker = new FoyerStyle.Day(this, (view, year, month, day) -> {
             String destination = LocalDate.of(year, month + 1, day).toString();
             if (!destination.equals(entry.optString("date"))) mutateEntry(entry, close, "move", destination);
         }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
@@ -1832,6 +1834,8 @@ public final class BudgetActivity extends Activity {
                 for(JSONObject item:group.getValue())projects.put(item);
             }
         }
+        if(goal==null&&projects.length()>0)
+            add(body,text("Quel projet veux-tu ajuster ?",20,INK,true),6);
         for (int i = 0; i < projects.length(); i++) {
             JSONObject item = projects.optJSONObject(i);
             if (item == null || goal != null && !goal.equals(item.optString("id"))) continue;
@@ -1847,6 +1851,20 @@ public final class BudgetActivity extends Activity {
             boolean current = travelProject && next != null && id.equals(next.optString("id"));
             boolean pinned = !travelProject && id.equals(prefs.getString("project", ""));
             String tag = current ? "Prochaine étape · " : pinned ? "Prioritaire · " : "";
+            if(goal==null){
+                LinearLayout copy=column();
+                if(!item.isNull("remaining")&&item.optLong("remaining")>0)tag+="Encore "+euros(item,"remaining")+" · ";
+                add(copy,text(tag+TravelExperience.state(item),14,MUTED,false),0);
+                add(panel,copy,0);
+                header.addView(text("›",24,PURPLE,true));
+                panel.setFocusable(true);
+                panel.setPadding(dp(13),dp(8),dp(13),dp(13));
+                panel.setBackground(ripple(surface(CARD,CARD,BORDER,18)));
+                panel.setOnClickListener(v->{dialog.dismiss();openSavings(id,travelProject);});
+                OutingMotion.press(panel);
+                add(body,panel,7);
+                continue;
+            }
             add(panel, text(tag + TravelExperience.state(item), 14, PURPLE, true), 4);
             if (!item.isNull("purchaseDate")) line(panel, "Achat prévu", goalDate(item.optString("purchaseDate")));
             if (!item.isNull("deadline") && !item.optString("deadline").equals(item.optString("purchaseDate")))
@@ -1880,11 +1898,7 @@ public final class BudgetActivity extends Activity {
                             load();
                         }).show();
                     }), 6);
-            } else if (goal == null && item.isNull("target") && !hidden && !"purchased".equals(item.optString("state")))
-                add(panel, homeLink("Chiffrer sur le site ↗", 0, () -> {
-                    dialog.dismiss();
-                    webSavings(id, travelProject);
-                }), 0);
+            }
             if(!item.isNull("targetRevision")&&!"purchased".equals(item.optString("state"))&&!scope.isEmpty())
                 add(panel,illustratedButton("Dates et versements",R.drawable.budget_calendar,()->{
                     dialog.dismiss();new ProjectPlan(this,item).show();
@@ -1892,10 +1906,10 @@ public final class BudgetActivity extends Activity {
             add(body, panel, 8);
         }
         if (!found) add(body, text("Aucune cagnotte disponible ici pour l’instant.", 15, MUTED, false), 8);
-        else add(body, text(hidden ? "Montants masqués." :
+        else if(goal!=null) add(body, text(hidden ? "Montants masqués." :
             "Une somme réservée est prévue dans le budget. Elle peut encore attendre son versement.", 14, MUTED, false), 10);
         showReading(dialog, travelProject ? goal == null ? "Étapes et cagnottes" : "Cagnotte Voyage" : "Nos cagnottes", body,
-            goal == null ? "Gérer les cagnottes sur le site ↗" : projects.length() == 0 ? "Ouvrir le site ↗" : "Modifier sur le site ↗", () -> webSavings(goal, travelProject));
+            goal==null?"Gestion avancée des cagnottes":"Autres options de cette cagnotte",()->webSavings(goal,travelProject));
     }
 
     private String goalDate(String value) {
@@ -1917,10 +1931,7 @@ public final class BudgetActivity extends Activity {
         Uri.Builder uri = Uri.parse(BudgetApi.ORIGIN + "/agenda").buildUpon();
         if (cardId != null) uri.appendQueryParameter("carte", cardId);
         if (action != null) uri.appendQueryParameter("action", action);
-        new BudgetWebPage(this, "Google Agenda", uri.build()).show(() -> {
-            if (cardId != null && paymentEnabled()) openSavedOuting(cardId);
-            load();
-        });
+        new BudgetWebPage(this,"Agenda",uri.build()).show(this::load);
     }
 
     void openSavedOuting(String id) {
@@ -1951,9 +1962,6 @@ public final class BudgetActivity extends Activity {
             || !entry.isNull("engaged") && entry.optLong("engaged") > entry.optLong(key));
     }
 
-    private void openForecast() {
-        new MonthReader(this, model, worker).show(false);
-    }
 
     boolean sameBudget(JSONObject source) {
         return model != null && !source.isNull("paymentScope")
@@ -2000,11 +2008,13 @@ public final class BudgetActivity extends Activity {
         long plan = entry.optLong(key, -1), estimate = entry.optLong("estimate", -1);
         if (plan >= 0 && estimate >= 0 && Math.max(plan, estimate) > 0)
             box.addView(new EnvelopeTrack(this, plan, estimate), new LinearLayout.LayoutParams(-1, dp(25)));
-        if (!entry.isNull(key)) line(box, key.equals("target") ? "Objectif" : "Plan du mois", euros(entry, key), PURPLE);
-        else add(box, text("Aucun objectif fixé", 13, MUTED, false), 4);
+        LinearLayout values=column();
+        if (!entry.isNull(key)) line(values, key.equals("target") ? "Objectif" : "Plan du mois", euros(entry, key), PURPLE);
+        else add(values, text("Aucun objectif fixé", 13, MUTED, false), 4);
         line(box, "Estimation", euros(entry, "estimate"), plan >= 0 && estimate > plan ? ROSE : INK);
-        if (!entry.isNull("engaged")) line(box, "Déjà engagé", euros(entry, "engaged"),
+        if (!entry.isNull("engaged")) line(values, "Déjà engagé", euros(entry, "engaged"),
             plan >= 0 && entry.optLong("engaged") > plan ? ROSE : INK);
+        fold(box,"Objectif et engagements",values,false);
         if (over) add(box, text(entry.optLong("engaged") > plan ? "Les engagements dépassent déjà le budget."
             : "Dépassement prévu si les dépenses se confirment.", 12, ROSE, true), 5);
         add(body, box, 8);
@@ -2042,6 +2052,7 @@ public final class BudgetActivity extends Activity {
         if(edit!=null)add(root,button(action,Color.TRANSPARENT,PURPLE,()->{dialog.dismiss();edit.run();}),2);
         dialog.setContentView(root);
         dialog.show();
+        NaoFlight.enter(root,false);
         ClayMotion.cascade(body);
     }
 
@@ -2253,8 +2264,8 @@ public final class BudgetActivity extends Activity {
 
         trialOptions = column();
         add(content, trialOptions, 10);
-        add(trialOptions, homeLink(details ? "Options de simulation  ⌃" : "Date, financement et composition  ›", 0,
-            () -> { details = !details; draw(); }), 0);
+        if(replacement==null)add(trialOptions,homeLink(details?"Réduire les options  ⌃":"Affiner la simulation  ⌄",R.drawable.budget_purse,
+            ()->{details=!details;draw();}),0);
         preview.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
         trialOptions.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
         renderResult();
@@ -2271,8 +2282,9 @@ public final class BudgetActivity extends Activity {
                 return;
             }
             add(adjustments, homeLink("Jusqu’à combien puis-je dépenser ?", 0, this::showSpendingLimits), 3);
+            LinearLayout composition=column(),finance=column(),dates=column();
             if ("manual".equals(mode) || "activity".equals(mode)) {
-                add(adjustments, illustratedButton("Composer une sortie", R.drawable.budget_outing, this::openOuting), 5);
+                add(composition, illustratedButton("Composer une sortie", R.drawable.budget_outing, this::openOuting), 5);
             }
             LinearLayout presets = row();
             LinearLayout.LayoutParams firstTile = weighted();
@@ -2280,27 +2292,30 @@ public final class BudgetActivity extends Activity {
             presets.addView(illustratedButton("Habitudes", R.drawable.budget_habit,
                 () -> choose("Trajets, repas et sorties", items("activities"), item -> select("activity", item))), firstTile);
             presets.addView(illustratedButton("Consommables", R.drawable.detergent, this::consumables), weighted());
-            add(adjustments, presets, 5);
+            add(composition, presets, 5);
             if (option != null && option.optLong("planned") > 0 || "basket".equals(mode)) {
-                add(adjustments, button(replace ? "✓ Déduire les réachats déjà prévus" : "Déduire les réachats déjà prévus", LAVENDER, PURPLE,
+                add(finance, button(replace ? "✓ Déduire les réachats déjà prévus" : "Déduire les réachats déjà prévus", LAVENDER, PURPLE,
                     () -> { replace = !replace; changed(); }), 5);
             }
-            if (!"manual".equals(mode)) add(adjustments, button(post == null ? "Choisir une enveloppe" : post.optString("label"), LAVENDER, PURPLE,
+            if (!"manual".equals(mode)) add(finance, button(post == null ? "Choisir une enveloppe" : post.optString("label"), LAVENDER, PURPLE,
                 this::chooseTrialCategory), 4);
-            add(adjustments, button(goal == null ? "Financer avec une cagnotte" : goal.optString("label"), LAVENDER, PURPLE, this::fund), 4);
-            add(adjustments, button(date == null ? "Comparer avec un achat aujourd’hui" : "Achat le " + date(date), LAVENDER, PURPLE,
+            add(finance, illustratedButton(goal == null ? "Financer avec une cagnotte" : goal.optString("label"),R.drawable.budget_travel, this::fund), 4);
+            add(dates, button(date == null ? "Comparer avec un achat aujourd’hui" : "Achat le " + date(date), LAVENDER, PURPLE,
                 () -> { if (date == null) { date = model.optString("today"); changed(); } else pickDate(false); }), 4);
             if (date != null) {
                 JSONObject cash = model.optJSONObject("cash");
                 String payday = cash == null || cash.isNull("payday") ? "" : cash.optString("payday");
                 String afterPayday = payday.isEmpty() ? "" : LocalDate.parse(payday).plusDays(1).toString();
                 if (alternative == null && afterPayday.startsWith(model.optString("month")))
-                    add(adjustments, button("Après la paie · " + date(afterPayday), LAVENDER, PURPLE,
+                    add(dates, button("Après la paie · " + date(afterPayday), LAVENDER, PURPLE,
                         () -> { alternative = afterPayday; changed(); }), 4);
-                add(adjustments, button(alternative == null ? "Choisir une autre date" : "Autre date · " + date(alternative), LAVENDER, PURPLE, () -> pickDate(true)), 4);
+                add(dates, button(alternative == null ? "Choisir une autre date" : "Autre date · " + date(alternative), LAVENDER, PURPLE, () -> pickDate(true)), 4);
             }
-            if (!model.isNull("nextMonth")) add(adjustments, button(next ? "✓ Comparer le mois suivant" : "Et le mois suivant ?", LAVENDER, PURPLE,
+            if (!model.isNull("nextMonth")) add(dates, button(next ? "✓ Comparer le mois suivant" : "Et le mois suivant ?", LAVENDER, PURPLE,
                 () -> { next = !next; changed(); }), 4);
+            fold(adjustments,"Changer de date",dates,date!=null||next);
+            fold(adjustments,"Choisir le financement",finance,goal!=null);
+            fold(adjustments,"Composer une sortie ou un panier",composition,false);
         }
     }
 
@@ -2309,7 +2324,7 @@ public final class BudgetActivity extends Activity {
         picker.setMinValue(0);
         picker.setMaxValue(31);
         picker.setValue(getPreferences(MODE_PRIVATE).getInt(key, 0));
-        new AlertDialog.Builder(this).setTitle("Maximum mensuel · 0 pour désactiver").setView(picker)
+        new FoyerStyle.Menu(this).setTitle("Maximum mensuel · 0 pour désactiver").setView(picker)
             .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", (dialog, i) -> {
                 getPreferences(MODE_PRIVATE).edit().putInt(key, picker.getValue()).apply();
                 draw();
@@ -2318,22 +2333,35 @@ public final class BudgetActivity extends Activity {
 
     private void showSpendingLimits() {
         if (unsentPayments()) {
-            new AlertDialog.Builder(this).setTitle("Paiements en attente")
+            new FoyerStyle.Menu(this).setTitle("Paiements en attente")
                 .setMessage("Vérifie les paiements en attente sur l’accueil Budget avant de calculer ce montant.")
                 .setPositiveButton("Fermer", null).show();
             return;
         }
         JSONObject limits = model.optJSONObject("spendingLimits");
-        String text = spendingLimit(limits, "central", "Principal") + "\n" + spendingLimit(limits, "prudent", "Prudent");
-        new AlertDialog.Builder(this).setTitle("Respecter le minimum de " + euros(model, "minimum"))
-            .setMessage(text).setPositiveButton("Fermer", null).show();
-    }
-
-    private String spendingLimit(JSONObject limits, String key, String label) {
-        JSONObject result = limits == null ? null : limits.optJSONObject(key);
-        if (result == null) return label + " · Données insuffisantes";
-        return label + " · " + (result.optLong("gap") > 0 ? euros(result, "gap") + " manquent déjà"
-            : euros(result, "available") + " encore disponibles");
+        LinearLayout page=column();
+        page.setPadding(dp(18),dp(10),dp(18),dp(8));
+        add(page,text("Pour garder "+euros(model,"minimum")+" après les enveloppes du mois.",15,MUTED,false),2);
+        String first=planKey(model);
+        for(String key:new String[]{first,otherKey(first)}){
+            JSONObject limit=limits==null?null:limits.optJSONObject(key);
+            boolean gap=limit!=null&&limit.optLong("gap")>0;
+            boolean known=gap||limit!=null&&!limit.isNull("available");
+            LinearLayout slab=card(CARD,gap?PALE_ROSE:known?PALE_GREEN:LAVENDER,BORDER,16);
+            TextView label=text(Scenarios.plan(key),14,INK,true);
+            FoyerStyle.illustrate(label,key.equals("prudent")?R.drawable.budget_bank:R.drawable.budget_purse,34);
+            add(slab,label,0);
+            String figure=!known?"À confirmer":gap?"Il manque "+euros(limit,"gap"):euros(limit,"available")+" disponibles";
+            add(slab,money(figure,22,14,gap?ROSE:INK,true),3);
+            add(page,slab,9);
+        }
+        add(page,text("Ces estimations ne représentent pas le solde de votre compte.",14,MUTED,false),10);
+        if(model.optBoolean("partial"))add(page,text(Scenarios.reason(model),14,ROSE,false),5);
+        ScrollView viewport=new ScrollView(this);
+        viewport.addView(page);
+        new FoyerStyle.Menu(this).setTitle("Combien peut-on dépenser ?").setView(viewport)
+            .setPositiveButton("Fermer",null).show();
+        ClayMotion.cascade(page);
     }
 
     private void chooseTrialCategory() {
@@ -2399,7 +2427,7 @@ public final class BudgetActivity extends Activity {
 
     private void consumables() {
         LinearLayout choices=column();
-        AlertDialog menu=new AlertDialog.Builder(this).setView(choices).create();
+        AlertDialog menu=new FoyerStyle.Menu(this).setTitle("Que veux-tu simuler ?").setView(choices).create();
         add(choices,illustratedButton("Les réachats à faire",R.drawable.budget_groceries,()->{
             menu.dismiss();select("basket",null);
         }),5);
@@ -2450,7 +2478,7 @@ public final class BudgetActivity extends Activity {
             public void onTextChanged(CharSequence value, int start, int before, int count) { filter.run(); }
             public void afterTextChanged(Editable value) {}
         });
-        AlertDialog menu = new AlertDialog.Builder(this).setTitle("Choisir un consommable")
+        AlertDialog menu = new FoyerStyle.Menu(this).setTitle("Choisir un consommable")
             .setView(body).setNegativeButton("Fermer", null).create();
         list.setOnItemClickListener((parent, view, position, id) -> {
             JSONObject item = visible.get(position);
@@ -2483,7 +2511,7 @@ public final class BudgetActivity extends Activity {
         LocalDate today = LocalDate.parse(model.optString("today"));
         String current = second ? alternative : date;
         LocalDate picked = current == null ? today : LocalDate.parse(current);
-        DatePickerDialog dialog = new DatePickerDialog(this, (view, year, month, day) -> {
+        DatePickerDialog dialog = new FoyerStyle.Day(this, (view, year, month, day) -> {
             String value = LocalDate.of(year, month + 1, day).toString();
             if (second) alternative = value; else date = value;
             changed();
@@ -2714,30 +2742,29 @@ public final class BudgetActivity extends Activity {
         boolean economic=!result.isNull("forecastAfter")&&Daily.forecast(basis);
         String afterKey=economic?"forecastAfter":scenarioKey(result,primary,basis,"after");
         boolean belowZero=!result.isNull(afterKey)&&result.optLong(afterKey)<0;
-        boolean tight=belowZero||negative||result.optLong(afterKey)<basis.optLong("minimum");
-        LinearLayout projection=card(CARD,tight?PALE_ROSE:partial?LAVENDER:PALE_GREEN,BORDER,15);
+        boolean tight=!result.isNull(afterKey)&&(belowZero||result.optLong(afterKey)<basis.optLong("minimum"));
+        LinearLayout projection=card(CARD,tight?PALE_ROSE:partial||result.isNull(afterKey)?LAVENDER:PALE_GREEN,BORDER,15);
         String beforeKey=scenarioKey(basis,primary,basis,"margin");
         String before=economic?euros(basis.optJSONObject("monthPlan"),"forecast"):euros(basis,beforeKey);
-        add(projection,text(result.isNull(afterKey)?"À confirmer":economic?"Fin de mois estimée":"Après enveloppes",16,INK,true),0);
+        add(projection,text(result.isNull(afterKey)?"À confirmer":Scenarios.title(economic),16,INK,true),0);
         if(!result.isNull(afterKey))add(projection,money(euros(result.optLong(afterKey)),31,16,tight?ROSE:INK,true),2);
-        add(projection,text((economic?"Avec les dépenses estimées":planName(primary))+" · avant "+before,14,MUTED,false),3);
-        if(!result.isNull("impact")&&!result.isNull(afterKey)){
-            long delta=result.optLong("impact");
+        add(projection,text("Avant · "+before,14,MUTED,false),3);
+        if(!economic)add(projection,text(Scenarios.fallback(basis,result,goal!=null,"split".equals(mode),replace),13,MUTED,false),3);
+        if((economic||!basis.isNull(beforeKey))&&!result.isNull(afterKey)){
+            long delta=(economic?basis.optJSONObject("monthPlan").optLong("forecast"):basis.optLong(beforeKey))-result.optLong(afterKey);
             String effect=delta>0?"Baisse de "+euros(delta):delta<0?"Gain de "+euros(-delta):"Aucun changement";
             add(projection,text(effect,15,INK,true),3);
         }
         add(outcome,projection,7);
         LinearLayout why=column();
-        line(why,"Avant",before,INK);
+        Scenarios.compare(this,why,basis,result);
         if(!result.isNull("bankCost"))line(why,"Coût bancaire",euros(result,"bankCost"),INK);
-        if(!result.isNull("impact"))line(why,"Variation du mois",euros(-result.optLong("impact")),INK);
+        if(!result.isNull("impact"))line(why,"Effet sur les enveloppes",euros(-result.optLong("impact")),INK);
         add(why,text(economic?"On déduit le coût supplémentaire du reste estimé en fin de mois.":
             planName(primary)+" · on tient compte des montants déjà réservés.",14,MUTED,false),5);
         if(!basis.isNull("minimum"))line(why,"Minimum à garder",euros(basis,"minimum"),INK);
         fold(outcome,"Voir pourquoi",why,false);
         LinearLayout alternatives=column();
-        if(economic&&!result.isNull(primary)&&result.optLong(primary)!=result.optLong(afterKey))
-            add(alternatives,text(planName(primary)+" · "+euros(result,primary),14,INK,true),5);
         if("manual".equals(mode)&&goal==null&&replacement==null&&result.optLong("amount")>1){
             long total=result.optLong("amount");
             LinearLayout halves=column();
@@ -2755,9 +2782,6 @@ public final class BudgetActivity extends Activity {
             if(TravelExperience.journey(model).has("scenario"))add(alternatives,homeLink("Et nos projets ?  ›",R.drawable.budget_travel,
                 ()->travel.simulateProjects(TravelExperience.journey(model),proposed)),4);
         }
-        if("manual".equals(mode)&&goal==null&&replacement==null&&!model.isNull("nextMonth")&&!next&&alternative==null)
-            add(alternatives,homeLink("Et si on attend "+month(model.optString("nextMonth"))+" ?",R.drawable.budget_calendar,
-                ()->{next=true;changed();}),5);
         addOffsets(alternatives,result.optJSONArray("offsets"));
         if(alternatives.getChildCount()>0)fold(outcome,tight?"Comment réduire l’impact ?":"Explorer les alternatives",alternatives,false);
         if("manual".equals(mode)&&replacement==null&&!result.isNull("amount")&&result.optLong("amount")>0){
@@ -2774,30 +2798,9 @@ public final class BudgetActivity extends Activity {
             });
         }
         if(partial){
-            JSONArray causes=basis.optJSONArray("partialReasons");
             String whyPartial=unsentPayments()?"Paiements en attente sur ce téléphone":missing!=null&&missing.length()>0?
-                "Prix manquants dans le panier":causes!=null&&causes.length()>0?causes.optString(0):"Relevés ou opérations à compléter";
+                "Prix manquants dans le panier":Scenarios.reason(basis);
             add(outcome,text(whyPartial,14,ROSE,false),7);
-        }
-        if (!result.isNull(secondary) && (result.isNull(afterKey) || result.optLong(secondary) != result.optLong(afterKey))) {
-            boolean alert = result.optLong(secondary) < Math.max(0, basis.optLong("minimum"));
-            String other = planName(secondary) + " · " + euros(result, secondary);
-            TextView compare = homeLink(other + "  ⌄", 0, () -> {});
-            compare.setTextColor(alert ? ROSE : PURPLE);
-            LinearLayout extra = column();
-            extra.setVisibility(View.GONE);
-            if (!basis.isNull(secondary)) line(extra, "Avant l’achat", euros(basis, secondary));
-            line(extra, "Après l’achat", euros(result, secondary), scenarioColor(secondary, basis));
-            String warning = "prudent".equals(secondary) ? prudentWarning(basis) : "";
-            if (!warning.isEmpty()) add(extra, text(warning, 13, ROSE, false), 5);
-            compare.setOnClickListener(v -> {
-                boolean open = extra.getVisibility() == View.GONE;
-                extra.setVisibility(open ? View.VISIBLE : View.GONE);
-                compare.setText((open?other:planName(secondary)) + (open ? "  ⌃" : "  ⌄"));
-                if (open) OutingMotion.enter(extra, 0, 5);
-            });
-            add(why, compare, 2);
-            add(why, extra, 0);
         }
         JSONObject revised = result.optJSONObject("replacement");
         if (revised != null) {
@@ -2816,7 +2819,7 @@ public final class BudgetActivity extends Activity {
             return;
         }
         JSONObject range = result.optJSONObject("afterAtPrices");
-        if (range != null) line(outcome, "Selon le prix final", euros(range, "low") + " à " + euros(range, "high"));
+        if (range != null) line(outcome, "Après enveloppes selon le prix", euros(range, "low") + " à " + euros(range, "high"));
         if (missing != null && missing.length() > 0) {
             ArrayList<String> names = new ArrayList<>();
             for (int i = 0; i < missing.length(); i++) names.add(missing.optString(i));
@@ -2825,7 +2828,7 @@ public final class BudgetActivity extends Activity {
         if (negative) {
             LinearLayout gap = card(0xFFF6DDE6, 0xFFF6DDE6, 0, 12);
             gap.setPadding(dp(10), 0, dp(10), dp(8));
-            line(gap, "À libérer pour atteindre le minimum", euros(result, "gap"), ROSE);
+            line(gap, "Après enveloppes · manque pour le minimum", euros(result, "gap"), ROSE);
             add(outcome, gap, 9);
         }
         if (!"manual".equals(mode) || result.optLong("amount") != result.optLong("impact"))
@@ -2861,8 +2864,7 @@ public final class BudgetActivity extends Activity {
                 String label = (checked ? "✓ " : "") + row.optString("label") + " · " + euros(row, "freed");
                 TextView choice = button(label, checked ? LAVENDER : CARD, PURPLE,
                     () -> { activeStrategy = strategy; calculate(false); });
-                choice.setBackground(ripple(surface(checked ? 0xFFF2E8FA : CARD, checked ? 0xFFEDE0F7 : CARD,
-                    checked ? 0xFFD2BCE5 : BORDER, 12)));
+                choice.setBackground(ripple(surface(checked?LAVENDER:CARD,checked?LAVENDER:CARD,checked?PURPLE:BORDER,14)));
                 choice.setSelected(checked);
                 add(reduction, choice, 6);
                 if (checked) renderEnvelopeChanges(reduction, row.optJSONArray("changes"), animate);
@@ -2880,7 +2882,7 @@ public final class BudgetActivity extends Activity {
         if (result.optBoolean("savable") && !partial) {
             boolean split = "split".equals(mode);
             add(preview, button(split ? "Appliquer la répartition" : "Appliquer aux objectifs", PURPLE, Color.WHITE, () ->
-                new AlertDialog.Builder(this).setTitle(split ? "Appliquer cette répartition ?" : "Ajuster les objectifs du mois ?")
+                new FoyerStyle.Menu(this).setTitle(split ? "Appliquer cette répartition ?" : "Ajuster les objectifs du mois ?")
                     .setMessage(split ? "Les objectifs et la réservation seront mis à jour."
                         : "Les objectifs seront ajustés. L’achat reste une simulation.")
                     .setNegativeButton("Annuler", null).setPositiveButton("Appliquer", (d, b) -> calculate(true)).show()), 9);
@@ -2890,7 +2892,7 @@ public final class BudgetActivity extends Activity {
     private void confirmReplacement(JSONObject revised) {
         JSONObject command = request();
         if (command == null || savedInProgress) return;
-        new AlertDialog.Builder(this).setTitle("Modifier " + revised.optString("title") + " ?")
+        new FoyerStyle.Menu(this).setTitle("Modifier " + revised.optString("title") + " ?")
             .setMessage("Le prix prévu passera de " + euros(revised, "planned") + " à " + euros(revised, "revised") + ".")
             .setNegativeButton("Retour", null).setPositiveButton("Mettre à jour", (dialog, index) -> {
                 if (savedInProgress || result == null || result.optJSONObject("replacement") != revised) return;
@@ -2944,7 +2946,7 @@ public final class BudgetActivity extends Activity {
         JSONObject source = trialHome == null ? null : trialHome.optJSONObject("freshness");
         String bank = source == null ? bankCoverage() : source.isNull("bankThrough") ? "Couverture bancaire inconnue"
             : "Banque au " + BudgetWidget.shortDate(source.optString("bankThrough"));
-        return month(basis.optString("month")) + " · " + bank;
+        return month(basis.optString("month")) + " · " + bank + (partial?" · Incomplet":"");
     }
 
     private void updateKeyboardSummary(String status) {
@@ -2964,7 +2966,7 @@ public final class BudgetActivity extends Activity {
         boolean economic=status==null&&!result.isNull("forecastAfter")&&Daily.forecast(basis);
         keyboardResult.setText(economic?"Fin de mois estimée · "+euros(basis.optJSONObject("monthPlan"),"forecast")+" → "+euros(result,"forecastAfter"):
             status==null?scenario(planName(primary),primary,basis):status);
-        keyboardResult.setTextColor(economic?result.optLong("forecastAfter")<0?ROSE:INK:status==null?scenarioColor(primary,basis):INK);
+        keyboardResult.setTextColor(economic?result.optLong("forecastAfter")<Math.max(0,basis.optLong("minimum"))?ROSE:INK:status==null?scenarioColor(primary,basis):INK);
         keyboardContext.setText(context);
     }
 
@@ -2973,7 +2975,7 @@ public final class BudgetActivity extends Activity {
     }
 
     private static String otherKey(String key) { return "central".equals(key) ? "prudent" : "central"; }
-    private static String planName(String key) { return "central".equals(key) ? "Si on tient nos objectifs" : "Avec des revenus plus bas"; }
+    private static String planName(String key) { return Scenarios.plan(key); }
 
     private String scenario(String label, String key, JSONObject basis) {
         String afterKey = scenarioKey(result, key, basis, "after");
@@ -2996,8 +2998,8 @@ public final class BudgetActivity extends Activity {
         return before < basis.optLong("minimum") ? "Le scénario prudent était déjà sous le minimum." : "";
     }
 
-    private static String scenarioKey(JSONObject source, String key, JSONObject basis, String fallback) {
-        return !source.has(key) && key.equals(basis.optString("basis", "central")) ? fallback : key;
+    static String scenarioKey(JSONObject source, String key, JSONObject basis, String fallback) {
+        return source.isNull(key)&&key.equals(planKey(basis))?fallback:key;
     }
 
     void addOffsets(LinearLayout parent,JSONArray offsets){
@@ -3199,13 +3201,12 @@ public final class BudgetActivity extends Activity {
 
     private void choose(String title, JSONArray values, Consumer<JSONObject> selected, String neutral, Runnable reset) {
         if (values.length() == 0) {
-            new AlertDialog.Builder(this).setTitle(title).setMessage("Aucun élément disponible.").setPositiveButton("Fermer", null).show();
+            new FoyerStyle.Menu(this).setTitle(title).setMessage("Aucun élément disponible.").setPositiveButton("Fermer", null).show();
             return;
         }
         LinearLayout board=column();board.setPadding(dp(16),dp(10),dp(16),dp(12));
         ScrollView viewport=new ScrollView(this);viewport.addView(board);
-        AlertDialog menu=new AlertDialog.Builder(this).setView(viewport).create();
-        Nao.talk(board,Nao.THINK,title,"Un choix suffit. Tu peux revenir dessus.",null);
+        AlertDialog menu=new FoyerStyle.Menu(this).setTitle(title).setView(viewport).create();
         LinearLayout pair=null;
         int columns=narrowText()?1:2;
         for(int i=0;i<values.length();i++){
@@ -3393,7 +3394,7 @@ public final class BudgetActivity extends Activity {
         button.setPadding(dp(12), dp(4), dp(12), dp(4));
         boolean primary = tint == PURPLE && ink == Color.WHITE;
         int border = tint == Color.TRANSPARENT || primary ? 0 : BORDER;
-        button.setBackground(ripple(surface(primary?0xff087a70:tint,tint,border,16)));
+        button.setBackground(ripple(surface(primary?FoyerStyle.ACTIVE:tint,tint,border,16)));
         if (primary) button.setElevation(dp(2));
         button.setOnClickListener(v -> action.run());
         OutingMotion.press(button);

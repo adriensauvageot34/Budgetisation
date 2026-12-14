@@ -11,7 +11,7 @@ import java.util.*;
 import org.json.*;
 
 final class Nao extends ImageView {
-    static final int SEA=0xff006861, INK=0xff142f39, SAND=0xfffff1d8, MIST=0xffe1f4ef;
+    static final int SEA=FoyerStyle.SEA, INK=FoyerStyle.INK, SAND=FoyerStyle.SAND, MIST=FoyerStyle.MIST;
     static final int GUIDE=0, MAP=1, FIRM=2, THINK=3, COMPASS=4, PEN=5, WIN=6, TICKET=7,
         LOOK=8, SHOP=9, POINT=10, SLEEP=11, PACK=12, FLY=13, FACE=14, LOVE=15;
     private static final Bitmap[] frames=new Bitmap[16];
@@ -56,7 +56,7 @@ final class Nao extends ImageView {
     private final Runnable idle=new Runnable(){
         public void run(){
             if(!isAttachedToWindow())return;
-            if(ClayMotion.ambient(Nao.this)&&isShown()&&hasWindowFocus()&&getLocalVisibleRect(new Rect())&&pose==base&&base!=SLEEP){
+            if(leading&&flight==null&&ClayMotion.ambient(Nao.this)&&isShown()&&hasWindowFocus()&&getLocalVisibleRect(new Rect())&&pose==base&&base!=SLEEP){
                 react(switch(base){case SHOP->LOOK;case MAP,COMPASS->POINT;case GUIDE->THINK;case PACK->MAP;default->base;});
             }
             postDelayed(this,9400);
@@ -88,19 +88,32 @@ final class Nao extends ImageView {
         }else setPose(n);
         postDelayed(rest,1500);
     }
-    // Only the most prominent fully visible pose owns the scene. The header takes
-    // over as a postcard leaves the viewport. A modal with a bird takes precedence.
+    // All anchors share one owner, including those in a separate dialog window.
     private static final Set<Nao> flock=Collections.newSetFromMap(new WeakHashMap<Nao,Boolean>());
+    private static long serial;
+    private long attached;
     private final Rect visibleArea=new Rect();
-    private boolean leads(){
-        int best=-1;Nao winner=null;
+    private boolean eligible(){
+        if(!isAttachedToWindow()||getWindowVisibility()!=VISIBLE||!isShown()||getWidth()==0||getHeight()==0)return false;
+        for(View node=this;node!=null;node=node.getParent() instanceof View v?v:null)
+            if(node.getAlpha()<.08f)return false;
+        if(!getGlobalVisibleRect(visibleArea))return false;
+        // A little hysteresis avoids bouncing between card and title while scrolling.
+        float ratio=leading?.66f:.86f;
+        return visibleArea.height()>=getHeight()*ratio&&visibleArea.width()>=getWidth()*ratio;
+    }
+    private static Nao candidate(){
+        Nao winner=null;
+        int best=-1;
         for(Nao bird:flock){
-            if(!bird.isAttachedToWindow()||!bird.isShown()||bird.getAlpha()<.1f||
-                !bird.getGlobalVisibleRect(bird.visibleArea)||bird.visibleArea.height()<bird.getHeight()*.83f)continue;
-            int rank=(bird.leading?3:0)+bird.visibleArea.height()+(bird.hasWindowFocus()?100000:0);
-            if(rank>best){best=rank;winner=bird;}
+            if(!bird.eligible())continue;
+            int rank=(bird.hasWindowFocus()?100000:0)+Math.min(bird.getHeight(),bird.getWidth())
+                +(bird.leading?dp(bird.getContext(),8):0);
+            if(winner==null||rank>best||rank==best&&bird.attached>winner.attached){
+                best=rank;winner=bird;
+            }
         }
-        return winner==this;
+        return winner;
     }
     private boolean leading;
     private static final Rect lastSpot=new Rect();
@@ -110,56 +123,113 @@ final class Nao extends ImageView {
     private android.animation.ValueAnimator flight;
     private void follow(){
         long now=android.os.SystemClock.uptimeMillis();
-        getLocationOnScreen(coords);
-        Rect target=new Rect(coords[0],coords[1],coords[0]+getWidth(),coords[1]+getHeight());
         if(owner.get()!=this){
-            Nao old=owner.get();
-            if(old!=null){old.stopFlight();old.invalidate();}
             owner=new java.lang.ref.WeakReference<>(this);
-            if(!lastSpot.isEmpty()&&now-lastFrame<2500&&ClayMotion.active(this)&&
-                Math.hypot(target.centerX()-lastSpot.centerX(),target.centerY()-lastSpot.centerY())>dp(getContext(),15)){
-                Rect start=new Rect(lastSpot);
-                View root=getRootView();
-                android.graphics.drawable.BitmapDrawable flying=new android.graphics.drawable.BitmapDrawable(getResources(),art(getContext(),pose));
-                root.getOverlay().add(flying);
-                flight=android.animation.ValueAnimator.ofFloat(0,1);
-                flight.setDuration(255);
-                flight.addUpdateListener(a->{
-                    float t=(float)a.getAnimatedValue();
-                    root.getLocationOnScreen(coords);
-                    int x=coords[0],y=coords[1];
-                    getLocationOnScreen(coords);
-                    int left=Math.round(start.left+(coords[0]-start.left)*t)-x;
-                    int top=Math.round(start.top+(coords[1]-start.top)*t-dp(getContext(),12)*(float)Math.sin(Math.PI*t))-y;
-                    int size=Math.round(start.width()+(getWidth()-start.width())*t);
-                    flying.setBounds(left,top,left+size,top+size);
-                });
-                flight.addListener(new android.animation.AnimatorListenerAdapter(){
-                    public void onAnimationEnd(android.animation.Animator a){
-                        root.getOverlay().remove(flying);flight=null;invalidate();
-                    }
-                });
-                flight.start();
+            getLocationOnScreen(coords);
+            double distance=Math.hypot(coords[0]+getWidth()*.5-lastSpot.centerX(),
+                coords[1]+getHeight()*.5-lastSpot.centerY());
+            if(!lastSpot.isEmpty()&&now-lastFrame<2400&&ClayMotion.active(this)&&
+                (distance>dp(getContext(),10)||Math.abs(lastSpot.height()-getHeight())>dp(getContext(),10))){
+                travel(new Rect(lastSpot),null);
             }
         }
-        lastFrame=now;lastSpot.set(target);
+        if(flight==null){
+            getLocationOnScreen(coords);
+            lastSpot.set(coords[0],coords[1],coords[0]+getWidth(),coords[1]+getHeight());
+        }
+        lastFrame=now;
     }
-    private void stopFlight(){if(flight!=null)flight.cancel();}
-    private final android.view.ViewTreeObserver.OnPreDrawListener visibilityPass=()->{
-        boolean next=leads();
-        if(next!=leading){
-            leading=next;
-            for(Nao bird:flock){
-                if(next&&bird!=this){bird.leading=false;bird.stopFlight();}
-                bird.invalidate();
+    static boolean inAppTransition(){
+        Nao bird=owner.get();
+        return bird!=null&&bird.isAttachedToWindow()&&ClayMotion.active(bird);
+    }
+    static void approach(View tile){
+        Nao bird=owner.get();
+        if(bird==null||!bird.leading||bird.flight!=null||tile==bird||!bird.hasWindowFocus()
+            ||bird.getRootView()!=tile.getRootView()||!ClayMotion.ambient(bird))return;
+        int[] point=new int[2];tile.getLocationOnScreen(point);
+        point[0]+=tile.getWidth()/2;point[1]+=tile.getHeight()/2;
+        bird.travel(new Rect(lastSpot),point);
+    }
+
+    private void travel(Rect start,int[] toward){
+        View root=getRootView();
+        if(root.getWidth()<=0||root.getHeight()<=0)return;
+        boolean gesture=toward!=null;
+        float density=getResources().getDisplayMetrics().density;
+        root.getLocationOnScreen(coords);
+        // A bottom sheet cannot draw outside its own window. Enter at the closest edge.
+        int half=Math.min(start.width(),start.height())/2;
+        float x0=bound(start.centerX(),coords[0]+half,coords[0]+root.getWidth()-half);
+        float y0=bound(start.centerY(),coords[1]+half,coords[1]+root.getHeight()-half);
+        getLocationOnScreen(coords);
+        float dx=(gesture?toward[0]:coords[0]+getWidth()*.5f)-x0;
+        float dy=(gesture?toward[1]:coords[1]+getHeight()*.5f)-y0;
+        float dist=Math.max(1,(float)Math.hypot(dx,dy));
+        float reach=gesture?Math.min(dist*.42f,64*density):0;
+        float arc=gesture?8*density:Math.min(dist*.23f,55*density);
+        float side=Math.abs(dx)<dist*.32f?(x0>getResources().getDisplayMetrics().widthPixels/2f?-1:1):0;
+        NaoFlight sprite=new NaoFlight(this,pose,gesture);
+        sprite.setBounds(0,0,root.getWidth(),root.getHeight());
+        root.getOverlay().add(sprite);
+        flight=android.animation.ValueAnimator.ofFloat(0,1);
+        flight.setDuration(gesture?450:Math.round(Math.min(510,290+dist/density*.4)));
+        flight.setInterpolator(new android.view.animation.LinearInterpolator());
+        flight.addUpdateListener(a->{
+            float t=(float)a.getAnimatedValue();
+            float glide=t*t*(3-2*t);
+            float wave=(float)Math.sin(t*Math.PI);
+            root.getLocationOnScreen(coords);
+            int left=coords[0],top=coords[1];
+            getLocationOnScreen(coords);
+            float x=x0+(coords[0]+getWidth()*.5f-x0)*glide+wave*(reach*dx/dist+side*arc*.76f);
+            float y=y0+(coords[1]+getHeight()*.5f-y0)*glide+wave*(reach*dy/dist-arc);
+            float size=half*2+(Math.min(getWidth(),getHeight())-half*2)*glide;
+            float radius=size/2;
+            x=bound(x,left+radius,left+root.getWidth()-radius);
+            y=bound(y,top+radius,top+root.getHeight()-radius);
+            float bank=wave*(dx/dist*13+side*7)*(gesture?1-2*t:1);
+            sprite.frame(x-left,y-top,size,t,bank);
+            // Preserve the actual position for an interrupted navigation or a quick return.
+            lastSpot.set(Math.round(x-radius),Math.round(y-radius),Math.round(x+radius),Math.round(y+radius));
+            lastFrame=android.os.SystemClock.uptimeMillis();
+        });
+        flight.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a){
+                root.getOverlay().remove(sprite);
+                if(flight==a)flight=null;
+                invalidate();
             }
-        }
-        if(next)follow();else stopFlight();
+        });
+        flight.start();
+    }
+    private static float bound(float v,float low,float high){return Math.max(low,Math.min(v,high));}
+    private void stopFlight(){if(flight!=null)flight.cancel();}
+    private void lead(boolean yes){
+        if(leading==yes)return;
+        leading=yes;
+        if(!yes)stopFlight();
+        if(isClickable())setImportantForAccessibility(yes?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
+        invalidate();
+    }
+    private final ViewTreeObserver.OnPreDrawListener visibilityPass=()->{
+        Nao next=candidate();
+        if(next!=owner.get()){
+            for(Nao bird:flock)bird.lead(bird==next);
+            if(next!=null)next.follow();else owner.clear();
+        }else if(next==this)follow();
         return true;
     };
-    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);for(Nao bird:flock)bird.invalidate();}
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        return leading&&super.dispatchTouchEvent(event);
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(leading)lastFrame=android.os.SystemClock.uptimeMillis();
+        for(Nao bird:flock)bird.invalidate();
+    }
     @Override protected void onDraw(Canvas c){
-        if(!leads()||flight!=null)return;
+        if(!leading||owner.get()!=this||flight!=null)return;
         super.onDraw(c);
         if(pose==THINK){
             float d=Math.min(getWidth(),getHeight())/80f;
@@ -218,8 +288,24 @@ final class Nao extends ImageView {
     }
     void jump(){react(base==FIRM?FIRM:base==SHOP?SHOP:WIN);}
     void pull(float f){if(ClayMotion.active(this))setTranslationY(f*dp(getContext(),5));}
-    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();flock.add(this);getViewTreeObserver().addOnPreDrawListener(visibilityPass);for(Nao b:flock)b.invalidate();postDelayed(idle,5800);}
-    @Override protected void onDetachedFromWindow(){stopFlight();leading=false;flock.remove(this);getViewTreeObserver().removeOnPreDrawListener(visibilityPass);for(Nao b:flock)b.invalidate();removeCallbacks(idle);removeCallbacks(rest);removeCallbacks(anticipate);animate().cancel();setTranslationY(0);setPose(base);super.onDetachedFromWindow();}
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        attached=++serial;
+        if(isClickable())setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        flock.add(this);
+        getViewTreeObserver().addOnPreDrawListener(visibilityPass);
+        for(Nao b:flock)b.invalidate();
+        postDelayed(idle,5800);
+    }
+    @Override protected void onDetachedFromWindow(){
+        if(owner.get()==this){lastFrame=android.os.SystemClock.uptimeMillis();owner.clear();}
+        stopFlight();leading=false;flock.remove(this);
+        getViewTreeObserver().removeOnPreDrawListener(visibilityPass);
+        for(Nao b:flock)b.invalidate();
+        removeCallbacks(idle);removeCallbacks(rest);removeCallbacks(anticipate);
+        animate().cancel();setTranslationY(0);setPose(base);
+        super.onDetachedFromWindow();
+    }
     static int dp(Context c,int v){return Math.round(c.getResources().getDisplayMetrics().density*v);}
     static GradientDrawable bg(Context c,int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(c,radius));return g;

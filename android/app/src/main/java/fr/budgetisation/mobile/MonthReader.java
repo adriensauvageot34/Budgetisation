@@ -97,18 +97,17 @@ final class MonthReader {
         String bank = freshness == null || freshness.isNull("bankThrough") ? "Date bancaire inconnue"
             : "Banque au " + BudgetWidget.shortDate(freshness.optString("bankThrough"));
         boolean partial = source.optBoolean("partial") || new PaymentOutbox(ui).count(source.optString("paymentScope")) > 0;
-        JSONArray reasons=source.optJSONArray("partialReasons");
-        String cause=new PaymentOutbox(ui).count(source.optString("paymentScope"))>0?"Paiements à vérifier":
-            reasons!=null&&reasons.length()>0?reasons.optString(0):"Relevés ou opérations à compléter";
+        String cause=new PaymentOutbox(ui).count(source.optString("paymentScope"))>0?"Paiements à vérifier":Scenarios.reason(source);
         ui.add(body,ui.text(bank+(partial?" · "+cause:""),13,partial?ROSE:MUTED,true),4);
         if (calendar) timeline(home, source);
         else {
             LinearLayout summary=ui.column();
             Long value=Daily.end(source);
-            ui.heading(summary,Daily.forecast(source)?"Fin de mois estimée":"Après enveloppes",INK);
-            ui.add(summary,ui.money(value==null?"À confirmer":euros(value),30,16,value!=null&&value<0?ROSE:INK,true),3);
-            if(value!=null&&!source.isNull("margin")&&value!=source.optLong("margin"))
-                ui.line(summary,"Après enveloppes",euros(source,"margin"),MUTED);
+            ui.heading(summary,Scenarios.title(Daily.forecast(source)),INK);
+            ui.add(summary,ui.money(value==null?"À confirmer":euros(value),30,16,value!=null&&value<Math.max(0,source.optLong("minimum"))?ROSE:INK,true),3);
+            LinearLayout explanation=ui.column();
+            Scenarios.compare(ui,explanation,source,null);
+            ui.fold(summary,"Comparer les scénarios",explanation,false);
             if(future){
                 Long earlier=Daily.end(current);
                 ui.line(summary,Daily.forecast(current)?"Fin de mois estimée ce mois-ci":"Après enveloppes ce mois-ci",earlier==null?"À confirmer":euros(earlier),MUTED);
@@ -118,7 +117,7 @@ final class MonthReader {
             ui.add(body, summary, 10);
             ui.envelopeList(body, source);
         }
-        ui.add(body, ui.homeLink("Prévisions détaillées sur le site ↗", 0,
+        ui.add(body, ui.homeLink("Gestion avancée du mois  ›", R.drawable.budget_calendar,
             () -> { dialog.dismiss(); ui.webForecast(month); }), 10);
         if (dialog.isShowing()) OutingMotion.enter(body, 0, 6);
     }
@@ -219,7 +218,7 @@ final class MonthReader {
             addEntry(day, entry);
         }
         if (day == null) ui.add(body, ui.text("Aucune échéance reçue pour cette période.", 15, MUTED, false), 18);
-        if (!future) ui.add(body, ui.homeLink("Google Agenda ↗", R.drawable.budget_calendar,
+        if (!future) ui.add(body, ui.homeLink("Voir dans Agenda  ›", R.drawable.budget_calendar,
             () -> { dialog.dismiss(); ui.openAgenda(null); }), 9);
     }
 

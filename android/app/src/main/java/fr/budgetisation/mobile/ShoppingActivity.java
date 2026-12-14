@@ -100,9 +100,15 @@ public final class ShoppingActivity extends Activity {
         Product(String key, String label, String category, String store) { this(key, label, category, store, ""); }
     }
 
+    @Override public void finish(){
+        super.finish();
+        if(OutingMotion.enabled())overridePendingTransition(0,0);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         ClayMotion.prepare(this);
+        if(Nao.inAppTransition())overridePendingTransition(0,0);
         access = new DeviceAccess(this);
         stock = new StockExperience(this);
         stockInputs = new StockInputs(this, stock);
@@ -229,7 +235,7 @@ public final class ShoppingActivity extends Activity {
         scroll = null;
         shell = column();
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xFFE5F5EF, PAPER, PAPER});
+            new int[]{LAVENDER, PAPER, PAPER});
         shell.setBackground(sky);
         shell.setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -242,8 +248,9 @@ public final class ShoppingActivity extends Activity {
         });
         setContentView(shell);
         companion = null;
-        String page = snapshot == null ? "welcome" : stock.auditVisible() && stockView ? "audit" : stockView ? "stock" : "courses";
+        String page = homeScreen ? "home" : snapshot == null ? "welcome" : stock.auditVisible() && stockView ? "audit" : stockView ? "stock" : "courses";
         boolean entering = !page.equals(previousPage);
+        if(entering)NaoFlight.enter(shell,homeScreen||"stock".equals(page)&&!previousPage.isEmpty()&&!"home".equals(previousPage));
         previousPage = page;
 
         LinearLayout header = row();
@@ -269,7 +276,6 @@ public final class ShoppingActivity extends Activity {
             companion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             companion.setContentDescription("Nao · Un conseil"); 
             companion.setOnClickListener(v->{companion.react(Nao.POINT);showNotice(stockView?"Un doute ? Vérifie la réserve avant de racheter.":"Confirme le panier après le passage en caisse.");});
-            if(entering)OutingMotion.arrive(companion);
         }
         if(!homeScreen&&access.configured()){
             title.setOnLongClickListener(v->{if(!busy)refresh();return true;});
@@ -371,9 +377,12 @@ public final class ShoppingActivity extends Activity {
         }
         if (!storeMode) addStockOutbox();
         if (stockView) {
-            stock.renderHomeActions(content);
+            LinearLayout commands=column();
+            commands.setPadding(0,dp(2),0,dp(6));
             stock.renderHome(content);
+            stock.renderHomeActions(content,commands);
             shell.addView(feedback);
+            shell.addView(commands);
         } else {
             shell.addView(feedback);
             drawCourses();
@@ -434,12 +443,13 @@ public final class ShoppingActivity extends Activity {
             storeFilter = null;
             access.preferences.edit().remove("courses_store").apply();
         }
+        add(content,label(storeMode?"Que reste-t-il à prendre ?":"Que faut-il acheter ?",20,INK,true),10);
         if (!storeMode) {
             LinearLayout tools = row();
             tools.addView(action("+ Ajouter", PURPLE, CARD, stock::pickCourses), weightWithEnd(4));
             if (!byStore.isEmpty())
                 tools.addView(action("En magasin", LAVENDER, PURPLE, () -> setStoreMode(true)), weightWithStart(4));
-            shell.addView(tools, shell.indexOfChild(scroll));
+            add(shell,tools,5);
         }
         if (byStore.size() > 1 || storeFilter != null) {
             selectedStore = action(storeFilter == null ? "Tous les magasins  ⌄" : storeFilter + "  ⌄",
@@ -467,7 +477,7 @@ public final class ShoppingActivity extends Activity {
             }
             add(receipt, bought, 2);
             if (BudgetApi.sessionKnown(this)) add(receipt, action("Noter le total du ticket",CARD,PURPLE,()->
-                new AlertDialog.Builder(this).setTitle("Ticket déjà noté ?")
+                new FoyerStyle.Menu(this).setTitle("Ticket déjà noté ?")
                     .setMessage("Vérifie que le foyer n’a pas déjà saisi cette dépense.")
                     .setNegativeButton("Retour",null).setPositiveButton("Saisir le total",(d,i)->
                         startActivity(BudgetActivity.noteExpense(this))).show()),5);
@@ -596,7 +606,7 @@ public final class ShoppingActivity extends Activity {
     private void selectStore(Map<String, List<Product>> stores) {
         List<String> options = new ArrayList<>(stores.keySet());
         options.add(0, "Tous les magasins");
-        new AlertDialog.Builder(this).setTitle("Magasin")
+        new FoyerStyle.Menu(this).setTitle("Magasin")
             .setSingleChoiceItems(options.toArray(new String[0]), storeFilter == null ? 0 : options.indexOf(storeFilter), (dialog, index) -> {
                 dialog.dismiss();
                 filterStore(index == 0 ? null : options.get(index));
@@ -713,7 +723,7 @@ public final class ShoppingActivity extends Activity {
         name.setContentDescription("Nom de l’article");
         inputs.addView(name);
         add(inputs, label(store, 13, MUTED, false), 6);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Ajouter un article ponctuel").setView(inputs)
+        AlertDialog dialog = new FoyerStyle.Menu(this).setTitle("Ajouter un article ponctuel").setView(inputs)
                 .setNegativeButton("Annuler", null).setPositiveButton("Ajouter", null).create();
         name.requestFocus();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
@@ -800,7 +810,7 @@ public final class ShoppingActivity extends Activity {
         }
         ScrollView viewport = new ScrollView(this);
         viewport.addView(inputs);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(product.label()).setView(viewport)
+        AlertDialog dialog = new FoyerStyle.Menu(this).setTitle(product.label()).setView(viewport)
                 .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", null).create();
         boolean reserved = "other".equals(line.optString("claim"));
         boolean mine = "mine".equals(line.optString("claim"));
@@ -815,7 +825,7 @@ public final class ShoppingActivity extends Activity {
             }),8);
         }
         add(inputs, action("Retirer de la liste", Color.TRANSPARENT, ROSE, () ->
-            new AlertDialog.Builder(this).setTitle("Retirer « " + product.label() + " » ?")
+            new FoyerStyle.Menu(this).setTitle("Retirer « " + product.label() + " » ?")
                 .setMessage("L’article sera retiré des courses pour vous deux.")
                 .setNegativeButton("Garder", null).setPositiveButton("Retirer", (d, w) -> {
                     if (busy) return;
@@ -982,7 +992,7 @@ public final class ShoppingActivity extends Activity {
                             showNotice("Partage les observations en attente avant de déconnecter Stock.");
                             return;
                         }
-                        new AlertDialog.Builder(this).setTitle("Déconnecter Stock ?")
+                        new FoyerStyle.Menu(this).setTitle("Déconnecter Stock ?")
                             .setMessage("La liste reste disponible pour le foyer. Les préférences Stock de ce téléphone seront effacées.")
                             .setNegativeButton("Annuler", null).setPositiveButton("Déconnecter", (d, b) -> {
                                 if (busy || !stockOutbox.items().isEmpty()) return;
@@ -1328,7 +1338,7 @@ public final class ShoppingActivity extends Activity {
 
     void forgetObservation(StockOutbox.Item item) {
         if (busy || !access.configured()) return;
-        new AlertDialog.Builder(this).setTitle("Retirer le signalement de ce téléphone ?")
+        new FoyerStyle.Menu(this).setTitle("Retirer le signalement de ce téléphone ?")
             .setMessage("La version du foyer sera conservée. Un envoi déjà reçu restera enregistré.")
             .setNegativeButton("Garder", null).setPositiveButton("Retirer", (d, i) -> {
                 if (busy || !stockOutbox.complete(item.id(), false)) return;

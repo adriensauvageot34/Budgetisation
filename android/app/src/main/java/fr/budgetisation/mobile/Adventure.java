@@ -86,7 +86,7 @@ final class Adventure {
         ui.add(p,label(ui,text,size,bold?INK:0xff476267,bold),7);
     }
     private void action(LinearLayout p,String title,Runnable run){
-        ui.add(p,ui.button(title,MIST,SEA,run),6);
+        ui.add(p,ui.illustratedButton(title,FoyerStyle.art(title),run),6);
     }
     private void changed(){
         FoyerWidget.render(ui);
@@ -108,10 +108,10 @@ final class Adventure {
         owner.setAdapter(new ArrayAdapter<>(ui,android.R.layout.simple_spinner_dropdown_item,people));
         owner.setSelection(Math.min(2,Math.max(0,store.getInt(key+"_who",0))));
         form.addView(owner,-1,dp(ui,48));form.addView(text);
-        action(form,"Choisir une idée",()->new FoyerStyle.Menu(ui).setItems(GOALS,(d,i)->{
+        action(form,"Choisir une idée",()->new FoyerStyle.Menu(ui).setTitle("Quel engagement ?").setItems(GOALS,(d,i)->{
             text.setText(i==GOALS.length-1?"":GOALS[i]);text.requestFocus();
         }).show());
-        AlertDialog d=new AlertDialog.Builder(ui).setTitle(monthly?"Notre mois":"Notre semaine").setView(form)
+        AlertDialog d=new FoyerStyle.Menu(ui).setTitle(monthly?"Notre mois":"Notre semaine").setView(form)
             .setPositiveButton("Garder",null).setNegativeButton("Retour",(a,b)->journal()).create();
         d.show();
         d.getButton(-1).setOnClickListener(v->{
@@ -131,7 +131,7 @@ final class Adventure {
         note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(350)});
         note.setHint("Écrivez un souvenir ou une décision");note.setText(store.getString(key+"_review",""));
         form.addView(note);
-        AlertDialog d=new AlertDialog.Builder(ui).setTitle("Bilan à deux").setView(form).setPositiveButton("Conserver",null)
+        AlertDialog d=new FoyerStyle.Menu(ui).setTitle("Bilan à deux").setView(form).setPositiveButton("Conserver",null)
             .setNegativeButton("Retour",(a,b)->journal()).create();
         d.show();d.getButton(-1).setOnClickListener(v->{
             String msg=note.getText().toString().trim();
@@ -242,9 +242,9 @@ final class Adventure {
         String[] drafts={"Merci d’avoir tenu le cap avec moi cette semaine.","Ce soir, dix minutes pour rêver à l’Asie ?",
             "Je prends le prochain tour des placards. À toi de choisir le menu !","Une journée compliquée ne change pas notre destination. On reprend ensemble ?",
             "Défi du week-end, une sortie mémorable avec ce qu’on a déjà."};
-        action(form,"Piocher une idée",()->new FoyerStyle.Menu(ui).setItems(drafts,(d,i)->text.setText(drafts[i])).show());
+        action(form,"Piocher une idée",()->new FoyerStyle.Menu(ui).setTitle("Quelle idée te plaît ?").setItems(drafts,(d,i)->text.setText(drafts[i])).show());
         add(form,"La carte partira au prochain partage du carnet.",13,false);
-        AlertDialog d=new AlertDialog.Builder(ui).setView(form).setPositiveButton("Confier à Nao",null)
+        AlertDialog d=new FoyerStyle.Menu(ui).setView(form).setPositiveButton("Confier à Nao",null)
            .setNegativeButton("Retour",(a,i)->journal()).create();
         d.show();d.getButton(-1).setOnClickListener(v->{
             String msg=text.getText().toString().trim();
@@ -260,7 +260,7 @@ final class Adventure {
         BayScene.postcard(ui,p,124,LOVE,null);
         add(p,(received?"Pour toi":"Ma carte")+"  ·  "+card.optString("field").substring(5),14,false);
         add(p,card.optString("text"),19,true);
-        AlertDialog.Builder b=new AlertDialog.Builder(ui).setView(p).setNegativeButton("Retour",(a,i)->journal());
+        AlertDialog.Builder b=new FoyerStyle.Menu(ui).setView(p).setNegativeButton("Retour",(a,i)->journal());
         if(received)b.setPositiveButton("Répondre",(a,i)->compose());
         b.show();
     }
@@ -286,7 +286,7 @@ final class Adventure {
         LinearLayout p=col(ui);p.setPadding(dp(ui,18),dp(ui,8),dp(ui,18),dp(ui,16));
         ScrollView scroll=new ScrollView(ui);scroll.addView(p);
         LinearLayout root=col(ui);
-        AlertDialog d=new AlertDialog.Builder(ui).setView(root).setPositiveButton("Fermer",null).create();
+        AlertDialog d=new FoyerStyle.Menu(ui).setTitle("Notre carnet").setView(root).setPositiveButton("Fermer",null).create();
         LinearLayout tabs=new LinearLayout(ui);
         int outer=dp(ui,12);tabs.setPadding(outer,outer,outer,0);
         String[] titles={"Semaine","Mois","Courrier"};
@@ -388,7 +388,7 @@ final class Adventure {
                     LinearLayout page=col(ui);int pad=dp(ui,15);page.setPadding(pad,pad,pad,pad);
                     add(page,title,17,true);add(page,body.trim(),16,false);
                     ScrollView wrap=new ScrollView(ui);wrap.addView(page);
-                    new AlertDialog.Builder(ui).setView(wrap).setPositiveButton("Fermer",null).show();
+                    new FoyerStyle.Menu(ui).setTitle("Souvenir du carnet").setView(wrap).setPositiveButton("Fermer",null).show();
                 });
             }
         }
@@ -404,7 +404,7 @@ final class Adventure {
     private void feedback(int pose,String title,String message,Runnable next){
         LinearLayout p=col(ui);p.setPadding(dp(ui,12),dp(ui,12),dp(ui,12),0);
         talk(p,pose,title,message,null);
-        AlertDialog d=new AlertDialog.Builder(ui).setView(p).setPositiveButton("Continuer",null).create();
+        AlertDialog d=new FoyerStyle.Menu(ui).setView(p).setPositiveButton("Continuer",null).create();
         d.setOnDismissListener(x->next.run());
         d.show();
         p.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -419,7 +419,7 @@ final class Adventure {
         prompt.setOnClickListener(v->{
             if(!prompt.isAttachedToWindow())return;
             LinearLayout items=col(ui);
-            AlertDialog menu=new AlertDialog.Builder(ui).setView(items).create();
+            AlertDialog menu=new FoyerStyle.Menu(ui).setTitle("Que fait-on ?").setView(items).create();
             int[] art={R.drawable.budget_shopping,R.drawable.budget_purse,R.drawable.budget_calendar,R.drawable.budget_travel};
             for(int n=0;n<OPTIONS.length;n++){
                 int i=n;

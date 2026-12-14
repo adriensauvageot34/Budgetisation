@@ -30,7 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class WidgetsActivity extends Activity {
-    private static final int PAPER = 0xFFFAF8F1, INK = 0xFF142F39, PURPLE = 0xFF006861, LAVENDER = 0xFFE1F4EF;
+    private static final int PAPER=FoyerStyle.PAPER, INK=Nao.INK, PURPLE=Nao.SEA, LAVENDER=Nao.MIST;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     static final int REQUEST = 8471;
     private boolean refreshing;
@@ -59,9 +59,15 @@ public final class WidgetsActivity extends Activity {
             Toast.makeText(context, "Le lanceur n’a pas pu ajouter le raccourci.", Toast.LENGTH_LONG).show();
     }
 
+    @Override public void finish(){
+        super.finish();
+        if(OutingMotion.enabled())overridePendingTransition(0,0);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         ClayMotion.prepare(this);
+        if(Nao.inAppTransition())overridePendingTransition(0,0);
 
     }
 
@@ -89,6 +95,7 @@ public final class WidgetsActivity extends Activity {
         });
         setContentView(shell);
         shell.requestApplyInsets();
+        if(scroll==null)NaoFlight.enter(shell,false);
 
         LinearLayout header = row();
         Button back = button("‹", false, this::finish);
@@ -186,9 +193,9 @@ public final class WidgetsActivity extends Activity {
     private LinearLayout section(LinearLayout root, String title) {
         LinearLayout panel = column();
         GradientDrawable paper = new GradientDrawable();
-        paper.setColor(Color.WHITE);
+        paper.setColor(FoyerStyle.CARD);
         paper.setCornerRadius(dp(20));
-        paper.setStroke(dp(1), 0xFFD4E5DF);
+        paper.setStroke(dp(1), FoyerStyle.BORDER);
         panel.setBackground(paper);
         panel.setPadding(dp(14), dp(14), dp(14), dp(10));
         TextView heading = label(title, 18, true);
@@ -211,11 +218,12 @@ public final class WidgetsActivity extends Activity {
         OutingMotion.press(row);
         LinearLayout copy = column();
         TextView name = label(text, 15, true);
+        FoyerStyle.illustrate(name,FoyerStyle.art(text),32);
         name.setTextColor(PURPLE);
         add(copy, name, 0);
         if (!subtitle.isEmpty()) {
             TextView detail = label(subtitle, 13, false);
-            detail.setTextColor(0xFF695977);
+            detail.setTextColor(FoyerStyle.MUTED);
             add(copy, detail, 2);
         }
         row.addView(copy, weight());
@@ -228,7 +236,7 @@ public final class WidgetsActivity extends Activity {
     private void chooseEntry() {
         var local = getSharedPreferences("mobile_home", MODE_PRIVATE);
         String[] entries = {"Stock", "Budget", "Voyage"};
-        new AlertDialog.Builder(this).setTitle("Ouvrir Budgetisation sur")
+        new FoyerStyle.Menu(this).setTitle("Ouvrir Budgetisation sur")
             .setSingleChoiceItems(entries, local.getInt("entry", BudgetApi.sessionKnown(this)?1:0), (dialog, selected) -> {
                 local.edit().putInt("entry", selected).apply();
                 dialog.dismiss();
@@ -268,7 +276,7 @@ public final class WidgetsActivity extends Activity {
             .putExtra("showAgenda", true))), 4);
         ScrollView viewport = new ScrollView(this);
         viewport.addView(panel);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connexions du foyer").setView(viewport)
+        AlertDialog dialog = new FoyerStyle.Menu(this).setTitle("Connexions du foyer").setView(viewport)
             .setNegativeButton("Retour", null).setPositiveButton("Vérifier les lectures", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             v.setEnabled(false);
@@ -359,7 +367,7 @@ public final class WidgetsActivity extends Activity {
         update.run();
         ScrollView viewport = new ScrollView(this);
         viewport.addView(body);
-        new AlertDialog.Builder(this).setTitle("Confidentialité").setView(viewport)
+        new FoyerStyle.Menu(this).setTitle("Confidentialité").setView(viewport)
             .setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (dialog, index) -> {
                 if (discreet.isChecked()) DiscreetMode.set(this, true);
                 BudgetWidget.setVisible(this, amounts.isChecked());

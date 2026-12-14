@@ -31,21 +31,25 @@ final class Household {
         String estimate=budget.getString("forecast",budget.getString("amount","À confirmer"));
         String bank=budget.getString("bank","");
         boolean pending=BudgetWidget.hasPending(host)||budget.getBoolean("refreshAfterPayment",false);
-        boolean warning=budget.contains("forecast")?budget.getBoolean("forecastDeficit",false):budget.getBoolean("deficit",false);
-        String msg=!known?"Connecte ton budget":pending?"Paiements à vérifier":!fresh?"Ouvrir les prévisions":estimate+" · "+(budget.getBoolean("hasEstimate",budget.contains("forecast"))?"Fin de mois estimée":"Après enveloppes");
+        boolean deficit=budget.contains("forecast")?budget.getBoolean("forecastDeficit",false):budget.getBoolean("deficit",false);
+        boolean warning=fresh&&!pending&&(deficit||budget.getBoolean("belowMinimum",false));
+        String status=deficit?" · déficit":warning?" · sous le minimum":"";
+        String msg=!known?"Connecte ton budget":pending?"Paiements à vérifier":!fresh?"Ouvrir les prévisions":
+            estimate+" · "+Scenarios.title(budget.getBoolean("hasEstimate",budget.contains("forecast")))+status;
         BayScene.postcard(host,board,126,BayScene.evening()?SLEEP:warning?LOOK:GUIDE,null);
+        host.add(board,host.label("On commence par quoi ?",19,INK,true),10);
         if(fresh&&budget.getBoolean("activity",false)&&!budget.getString("nextKey","").isEmpty()){
             String day=budget.getString("nextDate","");
             String label=budget.getString("nextTitle","Sortie");
             if(!day.isEmpty())host.add(board,host.action(Daily.when(day,budget.getString("nextEnd",day))+" · "+label+"  ›",MIST,SEA,
                 ()->host.startActivity(BudgetActivity.cardIntent(host,budget.getString("nextKey","")))),6);
         }
-        tile(board,"Notre argent","Comment finit le mois ?",msg,fresh&&!pending?"Banque "+(bank.isEmpty()?"à vérifier":"au "+BudgetWidget.shortDate(bank))+(budget.getBoolean("partial",false)?" · "+budget.getString("incomplete","Relevés à compléter"):""):"",
-            R.drawable.budget_shopping,warning?0xffffe6df:0xffe6f2fd,()->host.startActivity(BudgetActivity.intent(host,false)));
-        tile(board,"Notre maison","Que manque-t-il ?",!host.access.configured()?"Connecter la maison":!tour.isEmpty()?"Reprendre · "+tour:
+        tile(board,"Budget","Fin du mois",msg,fresh&&!pending?"Banque "+(bank.isEmpty()?"à vérifier":"au "+BudgetWidget.shortDate(bank))+(budget.getBoolean("partial",false)?" · "+budget.getString("incomplete","Relevés à compléter"):""):"",
+            R.drawable.budget_purse,warning?FoyerStyle.WARNING:FoyerStyle.COOL,()->host.startActivity(BudgetActivity.intent(host,false)));
+        tile(board,"Maison","Stock et courses",!host.access.configured()?"Connecter la maison":!tour.isEmpty()?"Reprendre · "+tour:
             todo>0?todo+(todo==1?" article à prendre":" articles à prendre"):"Voir le stock",local.getBoolean("widget_stale",false)?"Dernière liste enregistrée":"",R.drawable.budget_groceries,MIST,host::enterStock);
         var travel=TravelWidget.cache(host);
-        tile(board,"Notre voyage","Où en est-on ?",known?travel.getString("total","Découvrir nos étapes"):"Découvrir nos étapes",
+        tile(board,"Voyage","Cap sur l’Asie",Daily.privateNumber(host,"asia_savings_cents")>0?Daily.savings(host,null):known?travel.getString("total","Découvrir nos étapes"):"Découvrir nos étapes",
             Daily.countdown(host),TravelExperience.art(travel.getString("art","")),SAND,()->host.startActivity(BudgetActivity.travelIntent(host)));
         if(known)host.add(board,host.action("Le carnet de Nao  ›",0,SEA,()->host.startActivity(BudgetActivity.intent(host,false).putExtra("journal",true))),8);
         ClayMotion.cascade(board);

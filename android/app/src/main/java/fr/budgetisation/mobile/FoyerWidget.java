@@ -67,7 +67,11 @@ public final class FoyerWidget extends AppWidgetProvider {
     }
 
     static RemoteViews preview(Context context, int id, float width, float height) {
-        return view(context, id, width, height);
+        RemoteViews sample=view(context,id,width,height);
+        // The settings header already hosts the live companion.
+        show(sample,R.id.day_nao,false);
+        show(sample,R.id.day_still,false);
+        return sample;
     }
 
     private static RemoteViews view(Context c,int id,float width,float height){
@@ -84,6 +88,7 @@ public final class FoyerWidget extends AppWidgetProvider {
         boolean old=now<updated||now-updated>7200000||b.getBoolean("widgetFailure",false);
         boolean forecast=b.getBoolean("hasEstimate",b.contains("forecast"));
         boolean risk=b.contains("forecast")?b.getBoolean("forecastDeficit",false):b.getBoolean("deficit",false);
+        boolean low=cached&&!pending&&b.getBoolean("belowMinimum",b.getBoolean("shortfall",false));
         String bank=b.getString("bank","");
         String total=b.getString("forecast",b.getString("amount","À confirmer"));
         String key=b.getString("nextKey","");
@@ -110,10 +115,9 @@ public final class FoyerWidget extends AppWidgetProvider {
         show(card,R.id.day_source,free>=295);
         show(card,R.id.day_countdown,free>=220);
         show(card,R.id.day_phrase,large);
-        show(card,R.id.day_nao,width>=268*scale&&free>=270);
         int pose=night?Nao.SLEEP:Nao.COMPASS;
         String tip=trip.getString("tip","");
-        if(cached&&!pending&&!old&&risk){pose=Nao.FIRM;tip="On regarde ce qui pèse sur la fin du mois ?";}
+        if(cached&&!pending&&!old&&(risk||low)){pose=Nao.FIRM;tip="On regarde ce qui pèse sur la fin du mois ?";}
         else if(pending)tip="Des paiements restent à vérifier ensemble.";
         else if(!voyage||old||!cached||b.getBoolean("partial",false))tip="On fait le point avant la prochaine dépense ?";
         else{
@@ -122,7 +126,7 @@ public final class FoyerWidget extends AppWidgetProvider {
             else if(night&&today.getDayOfWeek()==java.time.DayOfWeek.SUNDAY)tip="On prépare la semaine ensemble ?";
             else if(today.lengthOfMonth()-today.getDayOfMonth()<=2&&trip.getString("trackedDate","").startsWith(today.toString().substring(0,7))&&!trip.getString("variation","").isEmpty())
                 tip="Asie · "+trip.getString("variation","");
-            else if(today.lengthOfMonth()-today.getDayOfMonth()<=2&&!b.getBoolean("shortfall",false))tip="La fin du mois s’annonce bien. Gardez le cap !";
+            else if(today.lengthOfMonth()-today.getDayOfMonth()<=2&&!b.getBoolean("belowMinimum",b.getBoolean("shortfall",false)))tip="La fin du mois s’annonce bien. Gardez le cap !";
             else if(trip.getInt("percent",-1)>=85&&trip.getInt("percent",-1)<100)tip="Encore un effort pour "+trip.getString("label","la prochaine étape")+" !";
             else if(trip.getString("variation","").startsWith("+")&&now/3600000%2==0)tip="Vous avancez ! "+trip.getString("variation","");
             else if(!trip.getString("progress","").isEmpty()&&now/3600000%3==1)tip="Déjà "+trip.getString("progress","").replace('.',',')+" pour l’Asie !";
@@ -133,26 +137,22 @@ public final class FoyerWidget extends AppWidgetProvider {
         }
         card.setTextViewText(R.id.day_phrase,tip);
         for(int label:new int[]{R.id.day_countdown,R.id.day_source,R.id.day_savings,R.id.day_phrase})card.setTextColor(label,0xffffffff);
-        card.setImageViewBitmap(R.id.day_pose1,portrait(c,pose));
-        card.setImageViewBitmap(R.id.day_pose2,portrait(c,night?Nao.MAP:trip.getInt("pose",Nao.FLY)));
-        card.setImageViewBitmap(R.id.day_pose3,portrait(c,risk?Nao.THINK:night?Nao.SLEEP:Nao.LOVE));
         open(c,card,R.id.day_trip,BudgetActivity.travelIntent(c));
-        String title=forecast?"Fin de mois estimée":"Après enveloppes";
-        if(risk&&cached&&!pending)title="Manque estimé · Ajuster  ›";
+        String title=Scenarios.title(forecast);
         card.setTextViewText(R.id.day_basis,title);
         String value=!known?"Connecter le budget":!cached?"À actualiser":pending?"Paiements à vérifier":total;
         card.setTextViewText(R.id.day_amount,value);
         card.setTextViewTextSize(R.id.day_amount,2,medium&&wide?24:medium?20:16);
         card.setTextColor(R.id.day_amount,c.getColor(!cached||pending?R.color.widget_muted:risk?R.color.widget_red:
-            old||b.getBoolean("partial",false)||b.getBoolean("shortfall",false)?R.color.widget_amber:R.color.widget_mint));
+            old||b.getBoolean("partial",false)||low?R.color.widget_amber:R.color.widget_mint));
         String cause=b.getString("incomplete","");
-        String warning=old?"À actualiser":b.getBoolean("partial",false)?(cause.isEmpty()?"Données manquantes":cause):"";
+        String warning=pending?"":old?"À actualiser":b.getBoolean("partial",false)?(cause.isEmpty()?"Données manquantes":cause):risk?"Déficit":low?"Sous le minimum":"";
         String freshness=bank.isEmpty()?"Banque à vérifier":"Banque au "+BudgetWidget.shortDate(bank);
         card.setTextViewText(R.id.day_bank,warning.isEmpty()?freshness:freshness+" · "+warning);
-        card.setContentDescription(R.id.day_budget,value+" · "+freshness+" · "+warning);
+        card.setContentDescription(R.id.day_budget,title+" · "+value+" · "+freshness+" · "+warning);
         show(card,R.id.day_bank,cached&&free>=295);
         show(card,R.id.day_basis,medium||!tools&&free>=200);
-        if(!medium&&tools)card.setTextViewText(R.id.day_amount,"Fin de mois · "+value);
+        if(!medium&&(tools||free<200)&&cached&&!pending)card.setTextViewText(R.id.day_amount,(forecast?"Estimé · ":"Objectifs · ")+value);
         show(card,R.id.day_actions,tools);
         open(c,card,R.id.day_budget,BudgetActivity.marginIntent(c));
         open(c,card,R.id.day_sim,BudgetActivity.intent(c,true));
@@ -222,14 +222,31 @@ public final class FoyerWidget extends AppWidgetProvider {
         boolean attention=connected&&!queue.isEmpty();
         if(attention){product=null;show(card,R.id.day_more,false);}
         boolean active=!room.isEmpty();
+        int[] story=pose==Nao.FIRM?new int[]{Nao.FIRM,Nao.THINK,Nao.PEN,Nao.POINT,Nao.LOOK}:
+            pending||attention?new int[]{Nao.LOOK,Nao.THINK,Nao.PEN,Nao.MAP,Nao.POINT}:
+            active?new int[]{Nao.SHOP,Nao.LOOK,Nao.POINT,Nao.FLY,Nao.COMPASS}:
+            event?new int[]{Nao.TICKET,Nao.MAP,Nao.FLY,Nao.PEN,Nao.GUIDE}:
+            night?new int[]{Nao.SLEEP,Nao.LOOK,Nao.MAP,Nao.LOVE,Nao.SLEEP}:
+            new int[]{pose,Nao.MAP,Nao.FLY,voyage?trip.getInt("pose",Nao.PACK):Nao.PACK,Nao.LOVE};
+        boolean space=width>=268*scale&&free>=270;
+        var power=c.getSystemService(android.os.PowerManager.class);
+        boolean motion=space&&android.animation.ValueAnimator.areAnimatorsEnabled()
+            &&c.getSharedPreferences("mobile_home",0).getInt("clay_motion",ClayMotion.FULL)==ClayMotion.FULL
+            &&(power==null||!power.isPowerSaveMode());
+        show(card,R.id.day_nao,motion);
+        show(card,R.id.day_still,space&&!motion);
+        if(motion){
+            int[] frames={R.id.day_pose1,R.id.day_pose2,R.id.day_pose3,R.id.day_pose4,R.id.day_pose5};
+            for(int i=0;i<frames.length;i++)card.setImageViewBitmap(frames[i],portrait(c,story[i],i,night));
+        }else if(space)card.setImageViewBitmap(R.id.day_still,portrait(c,story[0],0,night));
         if(!medium&&active&&!attention)main=room;
         if(attention)info=queue.stream().anyMatch(StockOutbox.Item::conflict)?"Comparer deux réponses  ›":"Enregistré sur ce téléphone · envoi en attente";
         boolean quiet=connected&&!attention&&!active&&!stale&&todo+picked==0&&info.isEmpty();
         if(android.os.Build.VERSION.SDK_INT>=31){
             int bonus=(int)Math.max(0,Math.min(100,(free-410)*scale*(quiet?.64:.23)));
             int dp=android.util.TypedValue.COMPLEX_UNIT_DIP;
-            card.setViewLayoutHeight(R.id.day_trip,!risk&&!active&&!attention?bonus:0,dp);
-            card.setViewLayoutHeight(R.id.day_budget,risk&&!active?bonus:0,dp);
+            card.setViewLayoutHeight(R.id.day_trip,!(risk||low)&&!active&&!attention?bonus:0,dp);
+            card.setViewLayoutHeight(R.id.day_budget,(risk||low)&&!active?bonus:0,dp);
             card.setViewLayoutHeight(R.id.day_stock,active||attention?bonus:0,dp);
         }
         show(card,R.id.day_resume,!quiet&&tools);
@@ -273,9 +290,25 @@ public final class FoyerWidget extends AppWidgetProvider {
         return card;
     }
 
-    private static android.graphics.Bitmap portrait(Context c,int index){
-        var b=Nao.art(c,index);
-        return android.graphics.Bitmap.createScaledBitmap(b,b.getWidth()*172/b.getHeight(),172,true);
+    private static android.graphics.Bitmap portrait(Context c,int index,int step,boolean night){
+        var bird=Nao.art(c,index>=0&&index<=Nao.LOVE?index:Nao.GUIDE);
+        var scene=android.graphics.Bitmap.createBitmap(168,168,android.graphics.Bitmap.Config.ARGB_8888);
+        var canvas=new android.graphics.Canvas(scene);
+        var brush=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG|android.graphics.Paint.FILTER_BITMAP_FLAG);
+        brush.setColor(0x350c2431);
+        canvas.drawOval(46,145,122,155,brush);
+        for(int i=0;i<3;i++){
+            double angle=step*.55+i*2.35-1.05;
+            float x=84+66*(float)Math.cos(angle),y=76+58*(float)Math.sin(angle);
+            brush.setColor(i==0?0xffffda80:night?0xffb7e5ff:0xfffff8dd);
+            float radius=i==0?9:5;
+            canvas.drawOval(x-2,y-radius,x+2,y+radius,brush);
+            canvas.drawOval(x-radius,y-2,x+radius,y+2,brush);
+        }
+        float x=step==1?74:step==3?94:84,y=index==Nao.FLY?2:10;
+        float half=71f*bird.getWidth()/bird.getHeight();
+        canvas.drawBitmap(bird,null,new android.graphics.RectF(x-half,y,x+half,y+142),brush);
+        return scene;
     }
     private static void moreProducts(Context c,RemoteViews card,android.content.SharedPreferences prefs,org.json.JSONArray products)throws org.json.JSONException{
         var all=new org.json.JSONObject(prefs.getString("stock_catalogue_cache","{}")).optJSONArray("catalogue");

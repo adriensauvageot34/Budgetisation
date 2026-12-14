@@ -49,13 +49,14 @@ final class GoalEditor {
         dialog = new Dialog(ui);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
-        LinearLayout paper = ui.card(PAPER, 0xFFF8F3FF, 0xFFE7DCEF, 24);
+        LinearLayout paper = ui.card(PAPER, FoyerStyle.CARD, FoyerStyle.BORDER,24);
         LinearLayout heading = ui.row();
         heading.addView(ui.clay(TravelExperience.art(goal.optString("art"))),
             new LinearLayout.LayoutParams(ui.dp(54), ui.dp(54)));
         TextView label = ui.text(goal.optString("label"), 19, INK, true);
         label.setAccessibilityHeading(true);
         heading.addView(label, ui.weighted());
+        Nao.add(heading,Nao.THINK,46);
         ui.add(paper, heading, 2);
         ui.add(paper, ui.text("Quel montant viser pour cette cagnotte ?", 15, MUTED, false), 8);
         amount = new EditText(ui);FoyerStyle.input(amount);
@@ -89,11 +90,16 @@ final class GoalEditor {
         ui.add(paper, ui.text("L’objectif est partagé. Aucun versement ne sera effectué.", 13, MUTED, false), 4);
         submit = ui.button("Voir le résultat", PURPLE, Color.WHITE, this::send);
         cancel = ui.button("Annuler", Color.TRANSPARENT, PURPLE, dialog::dismiss);
-        ui.add(paper, submit, 10);
-        ui.add(paper, cancel, 0);
         ScrollView scroll = new ScrollView(ui);
         scroll.addView(paper);
-        dialog.setContentView(scroll);
+        LinearLayout root=ui.column(),commands=ui.row();
+        root.setBackground(Nao.bg(ui,PAPER,24));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+        commands.setPadding(ui.dp(12),ui.dp(5),ui.dp(12),ui.dp(8));
+        commands.addView(cancel,ui.weighted());
+        commands.addView(submit,ui.weighted());
+        root.addView(commands);
+        dialog.setContentView(root);
         select(estimated);
         amount.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -117,6 +123,7 @@ final class GoalEditor {
         amount.requestFocus();
         dialog.show();
         window.setLayout(-1, -2);
+        NaoFlight.enter(window.findViewById(android.R.id.content),false);
     }
 
     private void select(boolean estimateSelected) {

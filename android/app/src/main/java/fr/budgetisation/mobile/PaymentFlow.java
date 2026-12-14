@@ -138,7 +138,7 @@ final class PaymentFlow {
         }
         sheet.show();
         if (window != null) window.setLayout(-1, -2);
-        animate(wrap, 46, false);
+        NaoFlight.enter(parent,false);
         wrap.requestFocus();
         return wrap;
     }
@@ -402,7 +402,7 @@ final class PaymentFlow {
             int[] art={R.drawable.budget_bar,R.drawable.budget_restaurant,R.drawable.budget_car,R.drawable.budget_outing,R.drawable.budget_work_meal,R.drawable.budget_shopping};
             LinearLayout tiles=ui.column();
             android.widget.ScrollView scroll=new android.widget.ScrollView(ui);scroll.addView(tiles);
-            AlertDialog menu=new AlertDialog.Builder(ui).setView(scroll).create();
+            AlertDialog menu=new FoyerStyle.Menu(ui).setTitle("Que veux-tu ajouter ?").setView(scroll).create();
             for(int j=0;j<labels.length;j++){
                 int pos=j;
                 ui.add(tiles,ui.illustratedButton(labels[pos],art[pos],()->{
@@ -444,7 +444,7 @@ final class PaymentFlow {
         TextView date=button(today.equals(day[0])?"Aujourd’hui":BudgetWidget.shortDate(day[0]),()->{});
         date.setOnClickListener(v->pickDay(day,date,""));
         TextView hour = button(time[0] == null ? "Ajouter l’heure" : time[0], () -> {});
-        hour.setOnClickListener(v -> new TimePickerDialog(ui, (picker, h, m) -> {
+        hour.setOnClickListener(v -> new FoyerStyle.Hour(ui, (picker, h, m) -> {
             time[0] = String.format(Locale.ROOT, "%02d:%02d", h, m);
             hour.setText(time[0]);
             ClayMotion.pop(hour, 0);
@@ -463,7 +463,7 @@ final class PaymentFlow {
         }
         how.setOnClickListener(v->{
             LinearLayout choices=ui.column();choices.setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(14));
-            AlertDialog menu=new AlertDialog.Builder(ui).setView(choices).create();
+            AlertDialog menu=new FoyerStyle.Menu(ui).setTitle("Comment as-tu payé ?").setView(choices).create();
             int[] art={R.drawable.budget_shopping,R.drawable.budget_purse,R.drawable.budget_work_meal,R.drawable.budget_restaurant,R.drawable.budget_groceries};
             for(int i=0;i<art.length;i++){
                 int k=i==METHODS.length?-1:i;
@@ -562,7 +562,7 @@ final class PaymentFlow {
                 int[] icons={R.drawable.budget_bar,R.drawable.budget_restaurant,R.drawable.budget_car,R.drawable.budget_activity,R.drawable.budget_purse};
                 LinearLayout options=ui.column();
                 ScrollView scroll=new ScrollView(ui);scroll.addView(options);
-                AlertDialog pick=new AlertDialog.Builder(ui).setView(scroll).create();
+                AlertDialog pick=new FoyerStyle.Menu(ui).setTitle("Quelle dépense ?").setView(scroll).create();
                 for(int n=0;n<kinds.length;n++){
                     int i=n;
                     ui.add(options,ui.illustratedButton(kinds[i],icons[i],()->{
@@ -659,7 +659,7 @@ final class PaymentFlow {
         List<String> original = values.get();
         Runnable close = () -> {
             if (!save.isEnabled() || original.equals(values.get())) formSheet.dismiss();
-            else new AlertDialog.Builder(ui).setTitle("Fermer le paiement en cours ?")
+            else new FoyerStyle.Menu(ui).setTitle("Fermer le paiement en cours ?")
                 .setNegativeButton("Continuer la saisie", null)
                 .setPositiveButton("Fermer", (dialog, button) -> formSheet.dismiss()).show();
         };
@@ -865,7 +865,7 @@ final class PaymentFlow {
         zoom.addView(button("Zoom +", () -> receipt.step(1.4f)), ui.weighted());
         ui.add(layout, zoom, 4);
         Rect origin = OutingMotion.bounds(thumbnail);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Ticket du paiement").setView(layout)
+        AlertDialog dialog = new FoyerStyle.Menu(ui).setTitle("Ticket du paiement").setView(layout)
             .setPositiveButton("Fermer", null).create();
         dialog.setOnDismissListener(ignored -> OutingMotion.pulse(thumbnail, PURPLE));
         dialog.show();
@@ -1025,7 +1025,7 @@ final class PaymentFlow {
                 button("Décider · " + item.optString("label"), () -> new FoyerStyle.Menu(ui)
                     .setTitle(item.optString("label")).setItems(new String[]{"Pris · Noter le paiement", "Pas pris · Retirer du prévu"}, (d, choice) -> {
                         if (choice == 0) edit(card, -1, null, null, 0, item);
-                        else new AlertDialog.Builder(ui).setTitle("Retirer " + item.optString("label") + " du prévu ?")
+                        else new FoyerStyle.Menu(ui).setTitle("Retirer " + item.optString("label") + " du prévu ?")
                             .setNegativeButton("Retour", null).setPositiveButton("Retirer", (confirmation, index) ->
                                 command(card, object("id", UUID.randomUUID().toString(), "kind", "skip-line", "target", item.optString("id")))).show();
                     }).setNegativeButton("Plus tard", null).show()), 3);
@@ -1120,7 +1120,7 @@ final class PaymentFlow {
             }
             if (!reconciled && !refunded) {
                 ui.add(panel, button("Corriger le paiement", () -> edit(card, -1, payment)), 5);
-                ui.add(panel, button("Annuler ce paiement", () -> new AlertDialog.Builder(ui)
+                ui.add(panel, button("Annuler ce paiement", () -> new FoyerStyle.Menu(ui)
                     .setTitle("Annuler la déclaration ?").setNegativeButton("Retour", null)
                     .setPositiveButton("Annuler le paiement", (dialog, index) ->
                         undo(card, payment.optString("id"))).show()), 4);
@@ -1221,7 +1221,7 @@ final class PaymentFlow {
         TextView date = button("Reçu le " + BudgetWidget.shortDate(day[0]), () -> {});
         date.setOnClickListener(v -> pickDay(day, date, "Reçu le "));
         ui.add(body, date, 4);
-        AlertDialog confirm = new AlertDialog.Builder(ui).setTitle("Remboursement reçu").setView(body)
+        AlertDialog confirm = new FoyerStyle.Menu(ui).setTitle("Remboursement reçu").setView(body)
             .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", null).create();
         confirm.setOnShowListener(v -> confirm.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(action -> {
             long value = cents(value(amount));
@@ -1258,7 +1258,7 @@ final class PaymentFlow {
 
     private void pickDay(String[] day, TextView date, String prefix) {
         LocalDate current = LocalDate.parse(day[0]);
-        new DatePickerDialog(ui, (picker, y, m, d) -> {
+        new FoyerStyle.Day(ui, (picker, y, m, d) -> {
             day[0] = LocalDate.of(y, m + 1, d).toString();
             date.setText(prefix + BudgetWidget.shortDate(day[0]));
             ClayMotion.pop(date, 0);
@@ -1276,9 +1276,9 @@ final class PaymentFlow {
         new FoyerStyle.Menu(ui).setTitle("Quelle ligne a été payée à un autre moment ?").setItems(names, (dialog, index) -> {
             Row row = lines.get(index);
             LocalDate start = LocalDate.parse(row.timing[0] == null ? fallbackDay : row.timing[0]);
-            new DatePickerDialog(ui, (datePicker, y, m, d) -> {
+            new FoyerStyle.Day(ui, (datePicker, y, m, d) -> {
                 row.timing[0] = LocalDate.of(y, m + 1, d).toString();
-                new TimePickerDialog(ui, (timePicker, h, min) -> {
+                new FoyerStyle.Hour(ui, (timePicker, h, min) -> {
                     row.timing[1] = String.format(Locale.ROOT, "%02d:%02d", h, min);
                     status.setText(value(row.label) + " · " + BudgetWidget.shortDate(row.timing[0]) + " à " + row.timing[1]);
                 }, 1, 0, true).show();
@@ -1290,8 +1290,7 @@ final class PaymentFlow {
         JSONArray people = ui.paymentPeople();
         LinearLayout list=ui.column();
         list.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(12));
-        AlertDialog menu=new AlertDialog.Builder(ui).setView(list).create();
-        Nao.talk(list,Nao.PEN,"Qui a payé ?","Le payeur reste modifiable pour chaque dépense.",null);
+        AlertDialog menu=new FoyerStyle.Menu(ui).setTitle("Qui a payé ?").setView(list).create();
         for(int i=0;i<people.length();i++){
             JSONObject who=people.optJSONObject(i);
             if(who==null)continue;

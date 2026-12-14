@@ -25,13 +25,13 @@ final class ProjectPlan {
         this.ui=ui;goal=item;scope=ui.paymentScope();
         body=ui.column();int p=ui.dp(16);body.setPadding(p,p,p,p);
         scroll=new ScrollView(ui);scroll.addView(body);
-        message=ui.text("",14,0xff97362c,true);message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        dialog=new AlertDialog.Builder(ui).setView(scroll).setNegativeButton("Retour",null).create();
+        message=ui.text("",14,FoyerStyle.RISK,true);message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        dialog=new FoyerStyle.Menu(ui).setTitle(goal.optString("label")).setView(scroll).setNegativeButton("Retour",null).create();
     }
     void show(){dialog.show();start();}
     void page(String title){
         body.removeAllViews();scroll.scrollTo(0,0);
-        Nao.talk(body,PEN,goal.optString("label"),title,null);
+        ui.add(body,ui.text(title,18,INK,true),4);
         ui.add(body,message,3);message.setText("");message.setVisibility(View.GONE);
     }
     void pick(String label,int art,Runnable action){
@@ -41,7 +41,7 @@ final class ProjectPlan {
         page("Qu’est-ce qu’on ajuste ?");
         pick(goal.isNull("purchaseDate")?"Fixer la date d’achat":"Décaler l’achat · "+day(goal.optString("purchaseDate")),R.drawable.budget_calendar,()->{
             LocalDate d=goal.isNull("purchaseDate")?LocalDate.now():LocalDate.parse(goal.optString("purchaseDate"));
-            DatePickerDialog picker=new DatePickerDialog(ui,(view,y,m,n)->preview("date",object("date",LocalDate.of(y,m+1,n).toString())),d.getYear(),d.getMonthValue()-1,d.getDayOfMonth());
+            DatePickerDialog picker=new FoyerStyle.Day(ui,(view,y,m,n)->preview("date",object("date",LocalDate.of(y,m+1,n).toString())),d.getYear(),d.getMonthValue()-1,d.getDayOfMonth());
             picker.getDatePicker().setMinDate(System.currentTimeMillis());picker.show();
         });
         if(goal.optLong("unassigned")>0){

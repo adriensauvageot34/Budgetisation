@@ -8,11 +8,14 @@
                     <TextView android:id="@+id/day_savings" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="28sp" android:textColor="@color/widget_ink" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
                     <TextView android:id="@+id/day_source" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/widget_ink" android:textStyle="normal" android:maxLines="1" android:ellipsize="end" />
                 </LinearLayout>
-                <ViewFlipper android:id="@+id/day_nao" android:layout_width="82dp" android:layout_height="match_parent" android:autoStart="true" android:flipInterval="6800" android:inAnimation="@anim/mascot_trip" android:animateFirstView="false" android:importantForAccessibility="noHideDescendants">
+                <ViewFlipper android:id="@+id/day_nao" android:layout_width="82dp" android:layout_height="match_parent" android:autoStart="true" android:flipInterval="4300" android:inAnimation="@anim/mascot_trip" android:animateFirstView="true" android:importantForAccessibility="noHideDescendants">
                     <ImageView android:id="@+id/day_pose1" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"/>
                     <ImageView android:id="@+id/day_pose2" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"/>
                     <ImageView android:id="@+id/day_pose3" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"/>
+                    <ImageView android:id="@+id/day_pose4" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"/>
+                    <ImageView android:id="@+id/day_pose5" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"/>
                 </ViewFlipper>
+        <ImageView android:id="@+id/day_still" android:layout_width="82dp" android:layout_height="match_parent" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no"/>
             </LinearLayout>
             <TextView android:id="@+id/day_phrase" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/widget_ink" android:textStyle="normal" android:maxLines="2" android:ellipsize="end" android:layout_marginBottom="9dp"/>
         </LinearLayout>

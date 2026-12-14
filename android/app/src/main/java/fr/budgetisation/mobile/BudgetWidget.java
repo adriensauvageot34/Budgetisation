@@ -87,8 +87,7 @@ public final class BudgetWidget extends AppWidgetProvider {
             if (freshness != null && !freshness.isNull("bankThrough")) coverage = freshness.optString("bankThrough");
         }
         JSONObject plan = summary.optJSONObject("monthPlan");
-        boolean alternative = plan != null && !plan.isNull("forecast")
-            && (summary.isNull("margin") || plan.optLong("forecast") != summary.optLong("margin"));
+        boolean alternative=Daily.forecast(summary);
         SharedPreferences.Editor edit=settings.edit().putString("amount",euros(summary,"margin"))
             .putString("nextEnd",next==null?null:next.optString("endDate",next.optString("date")))
             .putBoolean("activity",next!=null&&!"charge".equals(next.optString("kind")))
@@ -99,6 +98,7 @@ public final class BudgetWidget extends AppWidgetProvider {
             .putString("incomplete",summary.optJSONArray("partialReasons")==null?"":summary.optJSONArray("partialReasons").optString(0,""))
             .putString("activityBudget",next==null||next.isNull("amount")?null:euros(next,next.isNull("initialBudget")?"amount":"initialBudget"))
             .putBoolean("hasEstimate",Daily.forecast(summary))
+            .putBoolean("belowMinimum",Daily.end(summary)!=null&&Daily.end(summary)<summary.optLong("minimum"))
             .putString("forecast", alternative ? euros(plan, "forecast") : null)
             .putBoolean("forecastDeficit", alternative && plan.optLong("forecast") < 0)
             .putBoolean("deficit", !summary.isNull("margin") && summary.optLong("margin") < 0)
