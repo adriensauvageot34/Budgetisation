@@ -33,7 +33,7 @@ import { BenefitPostFunding, ForecastBenefitWallets } from "./forecast-benefit-w
 import { ForecastBreakdown } from "./forecast-breakdown";
 import { ForecastPost, ForecastPostOperations, type ForecastPostOperation } from "./forecast-post";
 import { budgetModules, day, ForecastBudgetSummary, ForecastTryPurchase, forecastMoney } from "./forecast-budget";
-import { categoryForecastEvidence, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision, presentMinimumMonth } from "@/server/phase2/forecast-budget-presentation";
+import { categoryForecastEvidence, forecastDeviations, difference, essentialStageKeys, forecastWorkKeys, presentBudgetJourney, presentForecastDecision, presentMinimumMonth } from "@/server/phase2/forecast-budget-presentation";
 import { leisureForecastKeys, monthlyFuelKey } from "@/server/phase2/forecast-monthly-history";
 import { composerCalendarHref } from "./month-entry";
 import { monthLabel } from "./composer/display";
@@ -472,11 +472,7 @@ export function MonthStory({ scenario, reference, targetMonth, plannedExpenses, 
     month: targetMonth, earliest: today, savingsProtected: plan?.savingsAllocations.protectedTotal,
   }));
   const changes = decision?.change;
-  const deviations = current && prediction ? [...prediction.essential, ...prediction.optional]
-    .filter(category => category.usualAtThisPoint !== null && Number(category.observedEconomic) !== 0)
-    .map(category => ({ category, gap: difference(category.observedEconomic, category.usualAtThisPoint) }))
-    .filter(item => Math.abs(Number(item.gap)) >= 15)
-    .sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2) : [];
+  const deviations = current ? forecastDeviations(scenario) : [];
   if (current && (deviations.length || changes?.visibleDelta)) {
     right.push({ id: "changes", title: "Ce qui a changé", icon: "categories", variant: "attention", rows: [
       ...(changes?.visibleDelta ? [{ id: "variation", label: "Depuis la dernière estimation", value: (changes.visibleDelta > 0 ? "+" : "") + forecastMoney(changes.visibleDelta),

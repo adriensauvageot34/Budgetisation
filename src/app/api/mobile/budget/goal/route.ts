@@ -28,6 +28,30 @@ export async function POST(request: Request) {
     const body = await request.text();
     if (body.length > 2048) return json({ message: "Demande trop longue." }, 413);
     const input = JSON.parse(body);
+    if (input?.action === "create" && input.scope === householdId + ":" + session.user.id) {
+      const id = plannerUuid(input.id);
+      const project = input.project;
+      const label = typeof input.label === "string" ? input.label.trim() : "";
+      const target = typeof input.amount === "string" ? parseSavingsCents(input.amount) : null;
+      const deadline = input.date ? parseLocalDate(String(input.date)) : null;
+      if (!["birthday", "other"].includes(project) || !label || label.length > 70 || !target ||
+          (project === "birthday" && !deadline) || (deadline && (deadline < planningDate(context.household!.timezone)
+            || Number(deadline.slice(0, 4)) > 2099))) return json({ message: "Vérifie le nom, le montant et la date." }, 422);
+      const { error } = await session.supabase.from("phase2_savings_goals").insert({
+        goal_id: id, household_id: householdId, label, project, deadline, target_cents: target,
+        season_year: project === "birthday" ? Number(deadline!.slice(0, 4)) : null,
+        budget_kind: "estimate", priority: "normal", allocations: [],
+      });
+      if (error) {
+        if (error.code !== "23505") throw error;
+        const previous = await readSavingsGoal(session.supabase, householdId, id);
+        if (!previous || previous.label !== label || previous.project !== project ||
+            previous.deadline !== deadline || previous.targetCents !== target || previous.abandoned) return changed();
+      }
+      revalidatePath("/cagnottes");
+      revalidatePath("/objectifs");
+      return json({ saved: true, id });
+    }
     if (!input || input.scope !== householdId + ":" + session.user.id ||
         !Number.isSafeInteger(input.revision) || !["preview", "confirm"].includes(input.action) ||
       !["estimate","exact","date","plan","move"].includes(input.kind))

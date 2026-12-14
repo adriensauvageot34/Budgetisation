@@ -22,7 +22,7 @@ const parts = {
 type Part = keyof typeof parts;
 type LineInput = { part: Part; label?: string; quantity: number; unit?: number; low?: number; high?: number;
   share?: number; expected: number; swile?: number; edenred?: number; habit?: ActivityKey; post?: AllocationPost | null };
-export type MobileOuting = { lines: LineInput[]; transfers: Omit<PlannedBudgetTransfer, "cents">[];
+export type MobileOuting = { guests?: string[]; participants?: string[]; lines: LineInput[]; transfers: Omit<PlannedBudgetTransfer, "cents">[];
   title?: string; date?: string; place?: string; sharedPlaceLink?: string };
 
 const invalid = (): never => { throw new TypeError("MOBILE_TRIAL_OUTING_INVALID"); };
@@ -61,7 +61,24 @@ export function parseMobileOuting(value: unknown): MobileOuting {
   if (new Set(transfers.map(row => row.to)).size !== transfers.length) return invalid();
   const shared = raw.sharedPlaceLink === undefined ? undefined : placeLink.safeParse(raw.sharedPlaceLink);
   if (shared && !shared.success) return invalid();
-  return { lines, transfers, title: label(raw.title, 120), place: label(raw.place, 120), sharedPlaceLink: shared?.data,
+  const participants: string[] = [];
+  if (raw.participants !== undefined) {
+    if (!Array.isArray(raw.participants) || raw.participants.length > 20) return invalid();
+    for (const name of raw.participants) {
+      if (typeof name !== "string" || !name.trim() || name.length > 120 || participants.includes(name)) return invalid();
+      participants.push(name);
+    }
+  }
+  const guests: string[] = [];
+  if (raw.guests !== undefined) {
+    if (!Array.isArray(raw.guests) || raw.guests.length + participants.length > 20) return invalid();
+    for (const guest of raw.guests) {
+      const name = label(guest, 60);
+      if (!name || guests.includes(name) || participants.includes(name)) return invalid();
+      guests.push(name);
+    }
+  }
+  return { ...(guests.length ? { guests } : {}), ...(participants.length ? { participants } : {}), lines, transfers, title: label(raw.title, 120), place: label(raw.place, 120), sharedPlaceLink: shared?.data,
     date: raw.date === undefined ? undefined : isForecastDate(raw.date) ? raw.date : invalid() };
 }
 
@@ -161,6 +178,10 @@ export function calculateMobileOuting(data: Context, month: string, input: Mobil
 export function mobileOutingCard(id: string, input: MobileOuting, answer: ReturnType<typeof calculateMobileOuting>,
   people: readonly { personId: string; displayName: string }[]): PlannedExpenseDraft {
   const meals = answer.lines.filter(row => row.part === "meal");
+  const participantPersonIds = input.participants?.map(name => {
+    const matches = people.filter(row => row.displayName === name);
+    return matches.length === 1 ? matches[0]!.personId : invalid();
+  });
   const worker = meals.length === 1 && (meals[0]!.post === "work-adrien" || meals[0]!.post === "work-manon")
     ? people.find(row => row.displayName === (meals[0]!.post === "work-adrien" ? "Adrien" : "Manon")) : undefined;
   const familyKey = meals.length ? "food" : answer.lines.some(row => row.part === "drink") ? "outing" : "activity";
@@ -180,7 +201,7 @@ export function mobileOutingCard(id: string, input: MobileOuting, answer: Return
       baselineKey: null, fundingAllocations, priceSource: "MANUAL" };
   });
   return { familyKey, subtypeKey, title: input.title ?? (meals.length ? "Resto" : "Sortie"), plannedDate: input.date ?? null, costItems,
-    context: { ...(worker ? { participantPersonIds: [worker.personId], workMealMode: "BOUGHT" as const } : {}),
+    context: { ...(input.guests?.length ? { participantRefs: input.guests.map(label => ({ kind: "TEXT" as const, label })) } : {}), ...(participantPersonIds?.length ? { participantPersonIds } : {}), ...(worker ? { participantPersonIds: [worker.personId], workMealMode: "BOUGHT" as const } : {}),
       ...(input.place ? { place: { kind: "TEXT" as const, label: input.place } } : {}), sharedPlaceLink: input.sharedPlaceLink,
       budgetFunding: { lines: fundingLines, transfers: answer.accepted.map(({ from, to, cents }) => ({ from, to, cents })),
         command: mobileOutingCommand(input) } } };

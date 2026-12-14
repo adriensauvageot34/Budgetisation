@@ -18,6 +18,15 @@ const lifestyleDetails = ["work-adrien", "work-manon", "leisure"] as const;
 const budgetSteps = ["resources", "fixed", "savings", ...essentialStageKeys, ...constraintDetails, "essential", "work-adrien", "work-manon", "optional", "leisure"] as const;
 const forecastStages = [...budgetSteps, "projects", "margin"] as const;
 export type ForecastStage = typeof forecastStages[number];
+const groupRanges: Partial<Record<ForecastStage, readonly string[]>> = {
+  groceries: ["groceries"], "tobacco-vape": ["tobacco-vape"], vehicle: ["manon-work-mobility", monthlyFuelKey],
+  "work-adrien": forecastWorkKeys["work-adrien"], "work-manon": forecastWorkKeys["work-manon"],
+  essential: [monthlyEssentialKey], leisure: leisureForecastKeys,
+};
+
+export function forecastStageForCategory(key: string) {
+  return Object.entries(groupRanges).find(([, keys]) => keys.includes(key))?.[0] ?? key;
+}
 type Amounts = Record<Exclude<ForecastStage, typeof constraintDetails[number] | typeof lifestyleDetails[number]>, string | null>
   & Partial<Record<typeof constraintDetails[number] | typeof lifestyleDetails[number], string | null>>;
 export type ForecastEvidence = { paid?: string | null; bank?: string | null; laterPaid?: string | null; planned?: string | null; pending?: string | null; due?: string | null; estimated?: string | null };
@@ -158,11 +167,6 @@ export function presentBudgetJourney(scenario: MonthScenario, reference?: MonthR
   const categoryEvidence = (key: typeof essentialStageKeys[number]): ForecastEvidence => prediction
     ? categoryForecastEvidence(prediction.essential.filter(category => category.key === key), cards)
     : { estimated: essentialAmount(key) };
-  const groupRanges: Partial<Record<ForecastStage, readonly string[]>> = {
-    groceries: ["groceries"], "tobacco-vape": ["tobacco-vape"], vehicle: ["manon-work-mobility", monthlyFuelKey],
-    "work-adrien": forecastWorkKeys["work-adrien"], "work-manon": forecastWorkKeys["work-manon"],
-    essential: [monthlyEssentialKey], leisure: leisureForecastKeys,
-  };
   const postRanges: BudgetJourney["postRanges"] = prediction?.monthlyHistoryPeriod ? Object.fromEntries(Object.entries(groupRanges).flatMap(([stage, keys]) => {
     const categories = [...prediction.essential, ...prediction.optional].filter(row => keys.includes(row.key));
     if (!categories.length) return [];
@@ -230,6 +234,15 @@ function forecastProjectCommitments(prediction: NonNullable<MonthEconomicPlan["n
       && !(assigned.has(monthlyFuelKey) && isForecastFuelUsage(item))).map(plannedLineGross)))!;
   const boundedPending = Big(pending).lt(amount) ? pending : amount;
   return { planned: difference(amount, boundedPending), pending: boundedPending };
+}
+
+export function forecastDeviations(scenario: MonthScenario) {
+  const prediction = scenario.spendingPrediction ?? scenario.economicPlan?.narrative.prediction;
+  return prediction ? [...prediction.essential, ...prediction.optional]
+    .filter(category => category.usualAtThisPoint !== null && Number(category.observedEconomic) !== 0)
+    .map(category => ({ category, gap: difference(category.observedEconomic, category.usualAtThisPoint) }))
+    .filter(item => Math.abs(Number(item.gap)) >= 15)
+    .sort((a, b) => Math.abs(Number(b.gap)) - Math.abs(Number(a.gap))).slice(0, 2) : [];
 }
 
 export function presentMinimumMonth(scenario: MonthScenario, cards: readonly DecisionCard[]) {

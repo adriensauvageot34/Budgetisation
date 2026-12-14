@@ -19,6 +19,7 @@ import { mobileReplaceableCards, previewMobileReplacement, saveMobileReplacement
 import { maximumAllocation, readAllocationAmount } from "@/domain/phase2/month-allocation";
 import { placeLink } from "@/domain/phase2/outing-agenda";
 import { revalidatePath } from "next/cache";
+import { mobileObjectives, prepareObjectives } from "@/server/phase2/mobile-objectives";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "private, no-store" },
@@ -66,7 +67,7 @@ async function budget(request: Request, simulate: boolean) {
         : undefined;
       const nightOutings = (nightHome?.toDeclare ?? []).filter(card => card.payable && ["meal", "outing"].includes(card.kind)
         && (card.endDate ?? card.date) === yesterday).slice(0, 3);
-      const summary = { ...reading, journey, replaceable: mobileReplaceableCards(data),
+      const summary = { ...reading, objectives: mobileObjectives(data), forecastDetails: await data.mobileForecast?.(new URL(request.url).searchParams.get("board") === "1"), journey, replaceable: mobileReplaceableCards(data),
         nightOutings, bankAccounts: bankReading.accounts, householdName: auth.context.household.name,
         paymentScope: auth.context.household.householdId + ":" + auth.session.user.id,
         paymentPeople: auth.context.persons.filter(person => person.status === "active")
@@ -87,6 +88,20 @@ async function budget(request: Request, simulate: boolean) {
     const body = await request.text();
     if (body.length > 8192) return json({ message: "Simulation trop longue." }, 413);
     const raw = JSON.parse(body);
+    if (raw && Object.hasOwn(raw, "scope") && raw.scope !== auth.context.household.householdId + ":" + auth.session.user.id)
+      return json({ message: "Le foyer a changé. Recharge les prévisions." }, 409);
+    if (raw && Object.hasOwn(raw, "objectives")) {
+      if (raw.scope !== auth.context.household.householdId + ":" + auth.session.user.id)
+        return json({ message: "Le foyer a changé. Recharge les prévisions." }, 409);
+      const data = await allocationContext(auth, month);
+      if (raw.revision !== data.revision) return json({ message: "Le mois a changé. Actualise les chiffres avant de reprendre." }, 409);
+      const prepared = prepareObjectives(data, raw.objectives);
+      if (!prepared.draft) return json({ message: prepared.error }, 422);
+      if (raw.confirm !== true) return json(prepared.preview);
+      if (prepared.preview.issue) return json({ message: prepared.preview.issue }, 422);
+      const result = await applyMonthAllocation(month, data.revision, prepared.draft);
+      return json(result, result.ok ? 200 : result.reload ? 409 : 422);
+    }
     if (raw && Object.hasOwn(raw, "attachPlace")) {
       const input = raw.attachPlace;
       const link = placeLink.safeParse(input?.url);
@@ -142,11 +157,13 @@ async function budget(request: Request, simulate: boolean) {
       return json(preview);
     }
     if (raw && Object.hasOwn(raw, "cardAction")) {
-      if ((raw.cardAction !== "cancel" && raw.cardAction !== "move") || typeof raw.id !== "string"
+      if ((raw.cardAction !== "cancel" && raw.cardAction !== "move" && raw.cardAction !== "restore"
+        && raw.cardAction !== "declare" && raw.cardAction !== "match")
+        || raw.cardAction === "match" && (typeof raw.candidate !== "string" || !/^(?:OPERATION|PURCHASE_EVENT):[\w-]{1,100}$/.test(raw.candidate)) || typeof raw.id !== "string"
         || !raw.id || raw.id.length > 100 || typeof raw.version !== "string" || !raw.version || raw.version.length > 100
         || raw.cardAction === "move" && (typeof raw.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)))
         return json({ message: "Vérifie la carte et sa date." }, 422);
-      const saved = await changeKanbanCard(month, raw.id, raw.version, raw.cardAction, raw.date);
+      const saved = await changeKanbanCard(month, raw.id, raw.version, raw.cardAction, raw.cardAction === "match" ? raw.candidate : raw.date);
       return json(saved, saved.ok ? 200 : 409);
     }
     if (raw && Object.hasOwn(raw, "outing")) {
@@ -168,7 +185,7 @@ async function budget(request: Request, simulate: boolean) {
       }
       if (raw.revision !== data.revision) return json({ message: "Le mois a changé. Actualise la simulation avant d’enregistrer." }, 409);
       const preview = calculateMobileOuting(data, month, input);
-      const draft = mobileOutingCard(id, input, preview, auth.context.persons);
+      const draft = mobileOutingCard(id, input, preview, auth.context.persons.filter(person => person.status === "active"));
       const saved = await persistMobileOuting(data, month, id, draft);
       if (!saved.ok) return json({ message: saved.issue.message }, saved.issue.repairTarget === "reload" ? 409 : 422);
       return readReceipt(saved.expense);

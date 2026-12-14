@@ -23,12 +23,18 @@ import { planningDate } from "./planning-date";
 import { monthlyEffectiveSimulation } from "./planner/monthly-simulation-runtime";
 import { readPlannedExpenses, type PlannedExpense } from "./planned-expenses";
 import { projectPlannedExpenseCards } from "./planned-expense-cards";
-import { categoryForecastEvidence, forecastWorkKeys, presentBudgetJourney, presentMinimumMonth, type ForecastEvidence } from "./forecast-budget-presentation";
+import { categoryForecastEvidence, forecastBudgetReading, forecastDeviations, forecastEngaged, forecastLeisureEvidence, forecastLeisureRange, forecastWorkKeys, presentBudgetJourney, presentMinimumMonth, type ForecastEvidence } from "./forecast-budget-presentation";
+import { readCancelledPlanCards } from "./planner/repository";
+import { isForecastDate } from "@/domain/phase2/forecast-trial";
+import { summarizeCardTracking, trackPlannedCards } from "./card-tracking";
+import { bankExpenseTotal, estimatedMonthSpending } from "./forecast-spending-summary";
 import { monthlyFuelKey, monthlyLeisureKey } from "./forecast-monthly-history";
 import { matchesMonthGoalPost, planGoalFacts, projectForecastGoals } from "./month-goals";
 import { projectForecastLeisureDetail } from "./forecast-leisure-detail";
 import { matchesForecastCategory, type MonthPredictionEvidence } from "./remaining-month-forecast";
 import { monthCashPath } from "./forecast-move";
+import { forecastCards } from "./mobile-forecast-cards";
+import { readPlannedContextOptions } from "./planned-context";
 import { forecastPlanContexts } from "./forecast-plan-contexts";
 import { projectMobileBudgetHome } from "./mobile-budget-home";
 import { plannedBudgetCharges } from "@/domain/phase2/planned-budget-funding";
@@ -211,6 +217,73 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
       cash: allocationCashReading(cashPath, today, payday) };
     const tickets = includeTickets ? await readConsumableTickets(client, observed) : [];
     const bankBalance = plan?.bankCash.currentRealBankBalance ?? scenario.planningReference.balance;
+    const planCards = includeHome && evaluation.preview && effective.semanticState ? forecastPlanContexts(evaluation.preview, effective.semanticState) : [];
+    // Only the authenticated monthly reader needs the detailed forecast. Keep unknown values null.
+    async function mobileForecast(board = false) {
+      const amount = (value?: string | null) => value == null ? null : cents(value);
+      const spending = estimatedMonthSpending(scenario, forecast, cards, today);
+      const tracked = trackPlannedCards(month, today, cards, planCards);
+      const tracking = summarizeCardTracking(tracked);
+      async function boardRows() {
+        const [all, retired] = await Promise.all([
+          readPlannedExpenses(supabase, householdId, month, { includeCancelled: true }),
+          readCancelledPlanCards(supabase, householdId, month),
+        ]);
+        const reference = new Map(rows.map(row => [row.id, row]));
+        const cancelled = all.filter(row => row.context.cancelledAt && !reference.has(row.id));
+        const versions = new Map([...rows, ...cancelled].map(row => [row.id, row.updatedAt]));
+        const current = [...tracked, ...trackPlannedCards(month, today,
+          projectPlannedExpenseCards(cancelled, today, []), [])];
+        const ids = new Set(current.map(card => card.id));
+        return [
+          ...current.map(card => {
+            const source = reference.get(card.id);
+            const independent = !planCards.some(plan => plan.id === card.id) && card.lane !== "evidence"
+              && !source?.context.agenda && !source?.context.mobilePayment;
+            const candidates = independent && (card.lane === "overdue" || card.lane === "human")
+              ? scenario.economicPlan?.observationCandidates[card.id] ?? [] : [];
+            return { id: card.id, title: card.label, date: card.date, amount: amount(card.amount),
+              lane: card.lane, missing: card.missing, proof: card.proof,
+              version: independent ? versions.get(card.id) : undefined,
+              candidates: candidates.slice(0, 3).map(row => ({ key: row.kind + ":" + row.id,
+                date: row.date, label: row.label, amount: amount(row.amount) })) };
+          }),
+          ...retired.filter(row => !ids.has(row.id)).map(row => ({
+            id: row.id, title: row.label, date: isForecastDate(row.date) ? row.date : null, amount: null, lane: "lost" as const })),
+        ];
+      }
+      const steps = forecastBudgetReading(journey.amounts, {}, journey.postRanges).map(step => {
+        const leisure = step.id === "leisure";
+        const range = leisure ? forecastLeisureRange(journey.amounts, journey.postRanges) : journey.postRanges?.[step.id];
+        const proof = leisure ? forecastLeisureEvidence(journey) : journey.evidence?.[step.id];
+        const engaged = forecastEngaged(proof);
+        return { key: step.id, estimate: amount(step.amount), low: amount(range?.low), high: amount(range?.high),
+          after: amount(step.remaining), afterLow: amount(step.remainingRange?.[0]), afterHigh: amount(step.remainingRange?.[1]),
+          bank: amount(engaged?.bank), paid: amount(engaged?.paid),
+          planned: amount(engaged?.planned), pending: amount(engaged?.pending), due: amount(engaged?.due),
+          estimated: amount(proof?.estimated) };
+      });
+      const people = context.persons.filter(person => person.status === "active");
+      const options = board ? await readPlannedContextOptions(client, householdId, people).catch(() => null) : null;
+      const entries = await forecastCards({
+        cards, plans: planCards, entries: mobileHome?.calendarEntries ?? [], people, today, month, timezone,
+        fields: new Map(effective.semanticState?.contexts.map(row => [row.contextOccurrenceId, row.fields] as const) ?? []),
+        places: async () => options?.places ?? (await readPlannedContextOptions(client, householdId, people)).places,
+      });
+      return {
+        cards: entries,
+        ...(board ? { board: await boardRows(), guestsEnabled: true,
+          placeNames: [...new Set((options?.places ?? []).map(place => place.name))].slice(0, 120), participantNames: people.map(row => row.displayName)
+          .filter((name, _, names) => names.indexOf(name) === names.lastIndexOf(name)) } : {}),
+        steps, spending: { low: amount(spending.low), high: amount(spending.high), estimate: amount(spending.central),
+          human: amount(tracking.humanAmount), bank: amount(bankExpenseTotal(evidence, month, today)) },
+        tight: minimum && { amount: amount(minimum.amount), fixed: amount(minimum.fixed), repairs: amount(minimum.repairTotal),
+          rows: minimum.rows.map(row => ({ label: row.label, amount: amount(row.amount) })) },
+        deviations: month === today.slice(0, 7) ? forecastDeviations(scenario).map(({ category, gap }) => ({
+          label: category.label, gap: amount(gap), observed: amount(category.observedEconomic), usual: amount(category.usualAtThisPoint),
+        })) : [],
+      };
+    }
     const mobileHome = includeHome ? projectMobileBudgetHome({
       month, today, timezone, cards, fixed: plan?.certainOutflows.items ?? [], coverage: evidence?.coverageBySource,
       createdAtById: new Map(rows.map(row => [row.id, row.createdAt])),
@@ -220,7 +293,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
       ]
         .filter((row): row is NonNullable<typeof row> => !!row && row.asOfDate <= today)
         .sort((a, b) => b.asOfDate.localeCompare(a.asOfDate))[0],
-      planCards: evaluation.preview && effective.semanticState ? forecastPlanContexts(evaluation.preview, effective.semanticState) : [],
+      planCards,
       linkedCards: new Set([
         ...(evaluation.preview?.compiled.contexts.flatMap(row => row.externalIntentId ? [row.externalIntentId] : []) ?? []),
         ...(evaluation.preview?.compiled.journeys.flatMap(row => row.externalExpenseId ? [row.externalExpenseId] : []) ?? []),
@@ -233,7 +306,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
       cashPath, bankBalance,
       nextFixed: plan?.certainOutflows.items.filter(row => row.date && row.date >= today && row.state !== "OBSERVED" && row.state !== "CANCELLED")
         .sort((a, b) => a.date!.localeCompare(b.date!)).find(row => cents(row.amount) >= 5000) ?? null,
-      savingsGoals, mobileHome, partialReasons,
+      savingsGoals, mobileHome, mobileForecast: includeHome ? mobileForecast : undefined, partialReasons,
       range: journey.range };
   }
 }
