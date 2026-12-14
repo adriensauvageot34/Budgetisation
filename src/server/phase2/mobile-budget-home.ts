@@ -28,6 +28,7 @@ export type MobileBudgetEntry = {
   composer: boolean;
   payable?: boolean;
   paid?: number;
+  atRisk?: boolean;
   initialBudget?: number;
   paymentVersion?: string;
   agenda?: boolean;
@@ -75,7 +76,7 @@ export function projectMobileBudgetHome(data: {
     const ledger = card.context.mobilePayment;
     const payments = !composer && ledger && !ledger.origin ? mobilePaymentState(ledger) : null;
     return [{ key: "card:" + card.id, id: card.id, month, title: card.title, kind,
-      ...(payments ? { paid: payments.paid, initialBudget: payments.planned } : {}),
+      ...(payments ? { paid: payments.paid, initialBudget: payments.planned } : !composer && !ledger && !card.observedMatch && status !== "declared" ? { paid: 0 } : {}),
       date: period.startDate, endDate: period.endDate, time: card.context.agenda
         ? new Intl.DateTimeFormat("fr-FR", { timeZone: data.timezone, hour: "2-digit", minute: "2-digit" }).format(new Date(card.context.agenda.start))
         : period.startTime ?? null, status, estimatedDate: false, composer,
@@ -107,6 +108,9 @@ export function projectMobileBudgetHome(data: {
     if (!charge.date || charge.date < today || charge.state === "OBSERVED" || charge.state === "CANCELLED" || Number(charge.amount) <= 0) continue;
     entries.push({ key: "fixed:" + charge.key, id: charge.key, month, title: charge.label, kind: "charge",
       date: charge.date, time: null, amount: cents(charge.amount), status: "planned",
+      atRisk: !!data.lastBankBalance && data.lastBankBalance.asOfDate <= today && charge.date <= addCalendarDays(today, 7) &&
+        Number(charge.amount) > Math.max(0,Number(data.lastBankBalance.amount)) &&
+        (charge.provenance === "MONTH_OVERRIDE" || charge.kind === "INSTALLMENT" || charge.dateCertainty === "DECLARED"),
       estimatedDate: charge.dateCertainty === "HISTORICAL_ESTIMATE", version: null, composer: false });
   }
   // Count each active expense card once, including cards without a display date.

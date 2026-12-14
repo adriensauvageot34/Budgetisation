@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { allocationBalance, allocationDecimal, allocationLabels, allocationPosts, allocationTargets,
+import { allocationBalance, changeEnvelope, allocationDecimal, allocationLabels, allocationPosts, allocationTargets,
   maximumAllocation, maximumProjects, readAllocationAmount, rebalanceAllocation, type AllocationDraft, type AllocationPost,
   type AllocationProject } from "@/domain/phase2/month-allocation";
 import { allocationCashReading, allocationChanges } from "@/domain/phase2/month-allocation-insights";
@@ -110,12 +110,19 @@ export function mobileBudgetSummary(data: Context, month: string) {
   const spendingLimit = (margin: number | null) => facts.partial || margin === null ? null : {
     available: Math.max(0, margin - draft.minimum), gap: Math.max(0, draft.minimum - margin),
   };
+  const forecast = cents(data.range?.usual);
+  const contributions = allocationPosts.map(key => ({
+    label: allocationLabels[key], difference: draft.envelopes[key].cents - facts.posts[key].estimate,
+  })).filter(item => item.difference !== 0).sort((a,b) => Math.abs(b.difference) - Math.abs(a.difference));
+  const bridge = current.remainder == null || forecast == null ? null : {
+    contributions, residual: forecast - current.remainder - contributions.reduce((sum,row) => sum + row.difference,0),
+  };
   return { month, today: data.today, calculatedAt: new Date().toISOString(), revision: data.revision,
     margin: current.remainder, basis: draft.basis, central, prudent,
     // Preserve the simulation's allocation baseline. Expose the economic forecast
     // separately so clients never reconstruct it from rounded envelope values.
     monthPlan: {
-      forecast: cents(data.range?.usual),
+      forecast, bridge,
       resources: current.resources, fixed: facts.fixed, savings: facts.savings,
       other: facts.protectedOther, allocated: current.allocated, projects: current.projectTotal,
       saved: !!data.saved,
@@ -195,9 +202,19 @@ export function calculateMobileTrial(data: Context, month: string, input: Trial)
   const draftForSave = chosen?.draft ?? (input.split && base > 0 ? surplusDraft(data, input.split, goal) : undefined);
   const meetsMinimum = !chosen || after !== null && after + chosen.freed >= model.minimum;
   const savable = !!draftForSave && meetsMinimum && !model.partial && (allocationBalance(data.facts, draftForSave).free ?? -1) >= 0;
-  return { model, label, amount: base, bankCost, fromWallet, already, impact, fromSavings, fromReservation, missingPrices, after, central, prudent, gap,
+  const offsets = impact <= 0 || model.partial || input.split || input.replace || goal || missingPrices.length ? [] :
+    allocationPosts.flatMap(key => {
+      const row = data.draft.envelopes[key];
+      if (row.locked || key === post) return [];
+      const reduced = changeEnvelope(data.facts, data.draft, key, Math.max(0, row.cents - impact));
+      const cut = row.cents - reduced.envelopes[key].cents;
+      if (cut <= 0) return [];
+      return [{ key, label: allocationLabels[key], cut, limit: row.cents - cut, uncovered: impact - cut,
+        after: after === null ? null : after + cut }];
+    }).sort((a,b) => b.cut - a.cut);
+  return { model, offsets, label, amount: base, bankCost, fromWallet, already, impact, fromSavings, fromReservation, missingPrices, after, central, prudent, gap,
     // Only extrapolate the usual forecast for a genuinely additional purchase.
-    forecastAfter: model.monthPlan.forecast === null || input.split || goal || input.replace || input.basket || input.fuelUsage || product || activity
+    forecastAfter: model.monthPlan.forecast === null || input.split || goal || input.replace || input.fuelUsage || missingPrices.length > 0
       ? null : model.monthPlan.forecast - impact,
     fuelUsage: input.fuelUsage,
     prices, envelope: envelope && { ...envelope, after: adjustment },

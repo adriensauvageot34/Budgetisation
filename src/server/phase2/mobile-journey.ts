@@ -44,6 +44,9 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
       targetRevision: progress.complete ? null : goal.revision,
       deadline: goal.deadline, purchaseDate: goal.plannedPurchaseDate ?? null, target: goal.targetCents, estimated: goal.budgetKind !== "exact",
       acquired: progress.funded, saved: progress.saved, purchased: progress.purchased, reserved, remaining: progress.remaining,
+      unassigned: progress.unassigned, deposits: effectiveSavingsAllocations(goal)
+        .filter(row => row.status === "planned" && !row.accounted && row.month >= month)
+        .map(row => ({ id: row.id, month: row.month, cents: row.cents })),
       percent: goal.targetCents ? savingsProgressPercent(Math.max(0, progress.funded), goal.targetCents) : null,
       needed, coverageMonth,
       finishedOn: progress.complete ? (goal.purchaseAmounts ?? []).map(row => row.date).filter(date => date <= today).sort().at(-1) ?? null : null };
@@ -67,7 +70,34 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
     if (priority && free !== null && conditional !== null) free -= conditional;
     if (priority && freeBefore !== null && conditionalBefore !== null) freeBefore -= conditionalBefore;
   }
-  const withFunding = (row: typeof milestones[number]) => ({ ...row, ...funding.get(row.id)! });
+  // Compare identical monthly schedules. Unknown future transfers never become fictitious dates.
+  const goalById = new Map(goals.map(goal => [goal.goalId, goal]));
+  const withFunding = (row: typeof milestones[number]) => {
+    const estimate = funding.get(row.id)!;
+    const goal = goalById.get(row.id)!;
+    const planned = effectiveSavingsAllocations(goal)
+      .filter(x => x.status === "planned" && !x.accounted && x.month > month)
+      .toSorted((a, b) => a.month.localeCompare(b.month));
+    const reaches = (left: number | null) => {
+      if (left == null) return null;
+      if (left <= 0) return month;
+      for (const payment of planned) {
+        left -= payment.cents;
+        if (left <= 0) return payment.month;
+      }
+      return null;
+    };
+    const before = reaches(estimate.afterScenario == null || estimate.scenarioLoss == null
+      ? null : estimate.afterScenario - estimate.scenarioLoss);
+    const after = reaches(estimate.afterScenario);
+    // Compare the ends of funding months, never a guaranteed purchase date.
+    const monthEnd = (key: string) => Date.UTC(Number(key.slice(0,4)), Number(key.slice(5,7)), 0);
+    const delayWeeks = before && after ? Math.round((monthEnd(after) - monthEnd(before)) / 604800000) : null;
+    return { ...row, ...estimate, fundedBefore: before, fundedAfter: after, delayWeeks };
+  };
+  const costsKnown = all.every(item => item.state === "purchased" || item.needed != null);
+  const protectAll = !costsKnown || baseline == null ? null :
+    Math.max(0, baseline - all.reduce((sum, item) => sum + (item.state === "purchased" ? 0 : item.needed ?? 0), 0));
   const cap = milestones.find(row => row.state !== "purchased" && row.state !== "funded" && row.remaining !== null)
     ?? milestones.find(row => row.state !== "purchased") ?? milestones[0] ?? null;
   const total = summarizeSavingsGoals(travel);
@@ -83,6 +113,6 @@ export function projectMobileJourney(input: { goals: readonly SavingsGoal[]; mon
     remaining: travel.length && !total.unpriced ? total.remaining : null, hasUnpriced: total.unpriced > 0,
     unpriced: total.unpriced, cap: cap?.id ?? null, milestones: milestones.map(withFunding), projects: projects.map(withFunding),
     scenario: { mode: priority ? "priority" : "alternatives", priority: priority?.id ?? null,
-      available, freeAfterProjects: priority ? free : null, additional: input.scenario?.additional ?? 0 },
+      available, protectAll, freeAfterProjects: priority ? free : null, additional: input.scenario?.additional ?? 0 },
     bankThrough: input.bankThrough, bank };
 }

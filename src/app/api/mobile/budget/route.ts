@@ -185,7 +185,10 @@ async function budget(request: Request, simulate: boolean) {
     let following = null;
     if (input.next && model.nextMonth && !input.split && "amount" in trial && typeof trial.amount === "number") {
       const next = mobileBudgetSummary(await allocationContext(auth, model.nextMonth), model.nextMonth);
-      following = { month: next.month, before: next.margin, after: next.margin === null ? null : next.margin - trial.bankCost, partial: next.partial };
+        const economic = "forecastAfter" in trial && trial.forecastAfter != null && next.monthPlan.forecast != null;
+        const before = economic ? next.monthPlan.forecast : next.margin;
+        following = { month: next.month, before, after: before === null ? null : before - trial.bankCost, partial: next.partial,
+          basis: economic ? "forecast" : "allocation" };
     }
     return json({ ...trial, following, revision: model.revision });
   } catch (error) {
