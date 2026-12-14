@@ -11,7 +11,7 @@ import { planningDate } from "@/server/phase2/planning-date";
 import { addCalendarDays } from "@/server/phase2/forecast-opportunities";
 import { calculateMobileOuting, mobileOutingCard, mobileOutingCommand, parseMobileOuting } from "@/server/phase2/mobile-outing";
 import { attachPlannedPlaceLink, grossPlannedExpenseCost } from "@/server/phase2/planned-expenses";
-import { persistMobileOuting } from "@/server/phase2/mobile-outing-persistence";
+import { editMobileCard, persistMobileOuting } from "@/server/phase2/mobile-outing-persistence";
 import { plannedLineGross } from "@/domain/phase2/planned-money";
 import { projectMobileJourney } from "@/server/phase2/mobile-journey";
 import { readBankStatementDates, readSavingsStatements } from "@/server/phase2/bank-statements";
@@ -101,6 +101,18 @@ async function budget(request: Request, simulate: boolean) {
       if (prepared.preview.issue) return json({ message: prepared.preview.issue }, 422);
       const result = await applyMonthAllocation(month, data.revision, prepared.draft);
       return json(result, result.ok ? 200 : result.reload ? 409 : 422);
+    }
+    if (raw && Object.hasOwn(raw, "editCard")) {
+      if (raw.scope !== auth.context.household.householdId + ":" + auth.session.user.id)
+        return json({ message: "Recharge ce foyer." }, 409);
+      const data = await allocationContext(auth, month, false, true);
+      try {
+        if (await editMobileCard(data, raw.editCard, auth.context.persons.filter(p => p.status === "active")))
+          return json({ ok: true });
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+      }
+      return json({ message: "La carte a changé ou un champ est protégé. Actualise avant de réessayer." }, 409);
     }
     if (raw && Object.hasOwn(raw, "attachPlace")) {
       const input = raw.attachPlace;

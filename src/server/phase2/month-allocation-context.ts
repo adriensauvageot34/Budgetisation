@@ -34,6 +34,7 @@ import { projectForecastLeisureDetail } from "./forecast-leisure-detail";
 import { matchesForecastCategory, type MonthPredictionEvidence } from "./remaining-month-forecast";
 import { monthCashPath } from "./forecast-move";
 import { forecastCards } from "./mobile-forecast-cards";
+import { mobileCardFields } from "./mobile-outing-persistence";
 import { readPlannedContextOptions } from "./planned-context";
 import { forecastPlanContexts } from "./forecast-plan-contexts";
 import { projectMobileBudgetHome } from "./mobile-budget-home";
@@ -245,6 +246,7 @@ export async function allocationContext(auth: Awaited<ReturnType<typeof getBoots
             return { id: card.id, title: card.label, date: card.date, amount: amount(card.amount),
               lane: card.lane, missing: card.missing, proof: card.proof,
               version: independent ? versions.get(card.id) : undefined,
+              editableFields: independent && source ? mobileCardFields(source, people) : undefined,
               candidates: candidates.slice(0, 3).map(row => ({ key: row.kind + ":" + row.id,
                 date: row.date, label: row.label, amount: amount(row.amount) })) };
           }),
