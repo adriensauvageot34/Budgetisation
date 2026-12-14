@@ -35,8 +35,9 @@ export function ComposerCockpit({ projection, goalMargin, temporary, pending, st
   const hasSavings = projection.economic.savingsReservations !== null && Number(projection.economic.savingsReservations) !== 0;
   return <div className={styles.financialHud} data-cockpit data-temporary={temporary} data-calculating={pending} data-stale={stale} aria-label={stale ? staleLabel ?? "Projection en attente de simulation" : "Projection financière du mois"}>
     <button className={styles.hudMain} data-financial-details onClick={details} title="Reste prévisionnel, distinct du solde bancaire actuel. Voir les finances du mois.">
-      <span>{temporary ? "Hypothèse · reste prévisionnel" : variant ? "Variante · reste prévisionnel" : "Reste prévisionnel du mois"}</span>
+      <span>{temporary ? "Hypothèse · reste prévisionnel" : variant ? "Variante · reste prévisionnel" : "Fin du mois avec ces choix"}</span>
       <strong key={stale ? "stale" : projection.plan.economicMonthEndRemainder} data-remainder data-unknown={!stale && projection.plan.economicMonthEndRemainder === null}>{stale ? "—" : hudMoney(projection.plan.economicMonthEndRemainder)}</strong>
+      {!temporary && !stale && projection.baseline.economicMonthEndRemainder !== null && projection.baseline.economicMonthEndRemainder !== projection.plan.economicMonthEndRemainder && <small data-canonical-remainder>Référence {hudMoney(projection.baseline.economicMonthEndRemainder)}</small>}
       {temporary && !stale && <small data-canonical-remainder>Scénario actuel {hudMoney(canonicalRemainder ?? null)}</small>}</button>
     {hasImpact && <div className={styles.hudMetric} data-gesture-impact={temporary || undefined} data-tone={stale ? "unknown" : tone(impact)} title={temporary ? "Impact de ce geste, calculé par le serveur" : "Impact consolidé par rapport à la référence"}><span>{temporary ? "Impact du geste" : "Impact de mes choix"}</span><b>{stale ? "—" : signedMoney(impact)}</b></div>}
     {hasSavings && <div className={styles.hudMetric} title="Somme réservée dans le scénario, pas un mouvement bancaire"><span>Cagnottes réservées</span><b>{stale ? "—" : money(projection.economic.savingsReservations)}</b></div>}
@@ -59,7 +60,7 @@ export function ComposerProjectionDetails({ projection, stale = false, budgetRea
   const missingSalaries = budgetReading?.missingSalaryForecasts ?? [];
   return <div className={styles.projectionDetails}>
     <section className={styles.financeSummary} aria-label="Projection du mois">
-      <span>Reste prévisionnel du mois</span><strong data-finance-summary>{stale ? "En attente de simulation" : blocked ? "Projection bloquée" : projection.plan.economicMonthEndRemainder === null ? "Projection incomplète" : money(projection.plan.economicMonthEndRemainder)}</strong>
+      <span>Fin du mois avec ces choix</span><strong data-finance-summary>{stale ? "En attente de simulation" : blocked ? "Projection bloquée" : projection.plan.economicMonthEndRemainder === null ? "Projection incomplète" : money(projection.plan.economicMonthEndRemainder)}</strong>
       {stale && <p>Les résultats attendent une nouvelle simulation.</p>}
       {blocked && !stale && <p>Les valeurs ci-dessous sont les repères disponibles dans le calcul bloqué.</p>}
       {showStatus && <MonthlySimulationStatus projection={projection} stale={stale} />}

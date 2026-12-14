@@ -81,7 +81,8 @@ export async function previewMobileReplacement(data: Context, month: string, raw
   const impact = before.margin === null || after.margin === null ? null : before.margin - after.margin;
   const partial = before.partial || after.partial;
   const canApply = !partial && included !== null && impact !== null;
-  return { model: { ...before, partial: before.partial || after.partial }, amount, after: after.margin, central: after.central, prudent: after.prudent, impact,
+  return { model: { ...before, partial: before.partial || after.partial }, amount, forecastBefore: before.monthPlan.forecast,
+    forecastAfter: after.monthPlan.forecast, after: after.margin, central: after.central, prudent: after.prudent, impact,
     gap: after.margin === null ? 0 : Math.max(0, after.minimum - after.margin), already: included,
     replacement: { id: card.id, title: card.title, version: card.updatedAt, included, revised: amount,
       planned: total(card), difference: amount - total(card), impact, partial, canApply,

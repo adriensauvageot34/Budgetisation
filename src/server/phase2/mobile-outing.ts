@@ -161,6 +161,8 @@ export function calculateMobileOuting(data: Context, month: string, input: Mobil
   const after = model.margin === null ? null : model.margin - bank;
   return { revision: model.revision, lines: linePrices, total: totals("total"), share: totals("share"),
     expected: totals("expected"), swile: totals("swile"), edenred: totals("edenred"), bank,
+    forecastBefore: model.monthPlan.forecast,
+    forecastAfter: model.monthPlan.forecast === null ? null : model.monthPlan.forecast - bank,
     before: model.margin, after, central: model.central === null ? null : model.central - bank,
     prudent: model.prudent === null ? null : model.prudent - bank,
     partial: model.partial || model.margin === null, minimum: model.minimum,
