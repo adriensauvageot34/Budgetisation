@@ -53,3 +53,7 @@ next-env.d.ts
 # L4-A generated fixtures and intermediate logs; reviewed proofs live in docs/status/evidence.
 /outputs/l4-a-*
 /outputs/l4-a1-*
+
+# Local household declaration, embedded only in the private Android package
+/android/app/src/main/res/values/household_private.xml
+/android/app/src/main/res/raw/household_rooms.json

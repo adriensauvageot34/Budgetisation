@@ -30,8 +30,8 @@ import static fr.budgetisation.mobile.BudgetWidget.euros;
 import static fr.budgetisation.mobile.ShoppingApi.object;
 
 final class OutingSimulator {
-    private static final int PAPER = 0xFFFFFDFB, INK = 0xFF2C2138, MUTED = 0xFF655671, PURPLE = 0xFF5D3B83;
-    private static final int SOFT = 0xFFF0E7F7, BORDER = 0xFFE7DCEF, GREEN = 0xFF24634F, ROSE = 0xFF85324D;
+    private static final int PAPER=FoyerStyle.PAPER,INK=Nao.INK,MUTED=FoyerStyle.MUTED,PURPLE=Nao.SEA;
+    private static final int SOFT=Nao.MIST,BORDER=FoyerStyle.BORDER,GREEN=FoyerStyle.GREEN,ROSE=FoyerStyle.RISK;
     private static final int CREAM = 0xFFFFF1DF, MINT = 0xFFE8F3EB, BLUE = 0xFF425F92;
     private static final String[] KEYS = {"meal", "drink", "ticket", "parking", "uber", "other"};
     private static final String[] LABELS = {"Repas", "Verres", "Billets", "Parking", "Uber", "Autre"};
@@ -123,7 +123,7 @@ final class OutingSimulator {
         Version version = current();
         JSONObject answer = version.answer;
         LinearLayout summary = card(parent, PAPER);
-        ui.heading(summary, "Marge prévue", INK);
+        ui.heading(summary, "Après enveloppes", INK);
         line(summary, "Avant la sortie", euros(budget, "margin"));
         if (answer != null) {
             Long after = answer.isNull("after") ? null : answer.optLong("after");
@@ -190,7 +190,7 @@ final class OutingSimulator {
                 }
             }
             tile.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(ui).setTitle(label)
+                new FoyerStyle.Menu(ui).setTitle(label)
                     .setItems(new String[]{"Modifier la ligne", "Dupliquer la ligne"}, (dialog, option) -> {
                         if (saving || current() != version) return;
                         if (option == 0) edit(index, entry);
@@ -440,7 +440,7 @@ final class OutingSimulator {
                 .distinct().limit(3).reduce((a, b) -> a + " + " + b).orElse("Sans ligne");
             ui.add(choice, ui.text(outline, 12, INK, true), 4);
             ui.add(choice, ui.text(euros(answer, "total"), 16, PURPLE, true), 3);
-            ui.add(choice, ui.text("Marge " + euros(answer, "after"), 12, MUTED, false), 3);
+            ui.add(choice, ui.text("Après enveloppes · " + euros(answer, "after"), 12, MUTED, false), 3);
             choice.setOnClickListener(v -> select(index));
             TouchActions.drag(choice, true, 0, 47, progress -> {
                 float tilt = ClayMotion.active(choice) ? (float) Math.max(-1, Math.min(1, progress)) : 0f;
@@ -524,7 +524,7 @@ final class OutingSimulator {
         JSONArray habits = rows(budget, "activities");
         String[] names = new String[habits.length()];
         for (int i = 0; i < names.length; i++) names[i] = habits.optJSONObject(i).optString("label");
-        new AlertDialog.Builder(ui).setTitle("Vos habitudes").setItems(names, (dialog, index) ->
+        new FoyerStyle.Menu(ui).setTitle("Vos habitudes").setItems(names, (dialog, index) ->
             edit(-1, habitLine(habits.optJSONObject(index), "", 1))).setNegativeButton("Retour", null).show();
     }
 

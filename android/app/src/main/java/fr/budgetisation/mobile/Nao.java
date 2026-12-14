@@ -63,7 +63,7 @@ final class Nao extends ImageView {
         }
     };
     Nao(Context c,int n){
-        super(c);base=n;setScaleType(ScaleType.FIT_CENTER);setPose(n);
+        super(c);memory=c.getApplicationContext().getSharedPreferences("nao_phrases",Context.MODE_PRIVATE);base=n;setScaleType(ScaleType.FIT_CENTER);setPose(n);if(n==PEN)started=android.os.SystemClock.uptimeMillis();
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     static Nao add(LinearLayout parent,int n,int size){
@@ -88,13 +88,106 @@ final class Nao extends ImageView {
         }else setPose(n);
         postDelayed(rest,1500);
     }
+    // Only the most prominent fully visible pose owns the scene. The header takes
+    // over as a postcard leaves the viewport. A modal with a bird takes precedence.
+    private static final Set<Nao> flock=Collections.newSetFromMap(new WeakHashMap<Nao,Boolean>());
+    private final Rect visibleArea=new Rect();
+    private boolean leads(){
+        int best=-1;Nao winner=null;
+        for(Nao bird:flock){
+            if(!bird.isAttachedToWindow()||!bird.isShown()||bird.getAlpha()<.1f||
+                !bird.getGlobalVisibleRect(bird.visibleArea)||bird.visibleArea.height()<bird.getHeight()*.83f)continue;
+            int rank=(bird.leading?3:0)+bird.visibleArea.height()+(bird.hasWindowFocus()?100000:0);
+            if(rank>best){best=rank;winner=bird;}
+        }
+        return winner==this;
+    }
+    private boolean leading;
+    private static final Rect lastSpot=new Rect();
+    private static long lastFrame;
+    private static java.lang.ref.WeakReference<Nao> owner=new java.lang.ref.WeakReference<>(null);
+    private final int[] coords=new int[2];
+    private android.animation.ValueAnimator flight;
+    private void follow(){
+        long now=android.os.SystemClock.uptimeMillis();
+        getLocationOnScreen(coords);
+        Rect target=new Rect(coords[0],coords[1],coords[0]+getWidth(),coords[1]+getHeight());
+        if(owner.get()!=this){
+            Nao old=owner.get();
+            if(old!=null){old.stopFlight();old.invalidate();}
+            owner=new java.lang.ref.WeakReference<>(this);
+            if(!lastSpot.isEmpty()&&now-lastFrame<2500&&ClayMotion.active(this)&&
+                Math.hypot(target.centerX()-lastSpot.centerX(),target.centerY()-lastSpot.centerY())>dp(getContext(),15)){
+                Rect start=new Rect(lastSpot);
+                View root=getRootView();
+                android.graphics.drawable.BitmapDrawable flying=new android.graphics.drawable.BitmapDrawable(getResources(),art(getContext(),pose));
+                root.getOverlay().add(flying);
+                flight=android.animation.ValueAnimator.ofFloat(0,1);
+                flight.setDuration(255);
+                flight.addUpdateListener(a->{
+                    float t=(float)a.getAnimatedValue();
+                    root.getLocationOnScreen(coords);
+                    int x=coords[0],y=coords[1];
+                    getLocationOnScreen(coords);
+                    int left=Math.round(start.left+(coords[0]-start.left)*t)-x;
+                    int top=Math.round(start.top+(coords[1]-start.top)*t-dp(getContext(),12)*(float)Math.sin(Math.PI*t))-y;
+                    int size=Math.round(start.width()+(getWidth()-start.width())*t);
+                    flying.setBounds(left,top,left+size,top+size);
+                });
+                flight.addListener(new android.animation.AnimatorListenerAdapter(){
+                    public void onAnimationEnd(android.animation.Animator a){
+                        root.getOverlay().remove(flying);flight=null;invalidate();
+                    }
+                });
+                flight.start();
+            }
+        }
+        lastFrame=now;lastSpot.set(target);
+    }
+    private void stopFlight(){if(flight!=null)flight.cancel();}
+    private final android.view.ViewTreeObserver.OnPreDrawListener visibilityPass=()->{
+        boolean next=leads();
+        if(next!=leading){
+            leading=next;
+            for(Nao bird:flock){
+                if(next&&bird!=this){bird.leading=false;bird.stopFlight();}
+                bird.invalidate();
+            }
+        }
+        if(next)follow();else stopFlight();
+        return true;
+    };
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);for(Nao bird:flock)bird.invalidate();}
     @Override protected void onDraw(Canvas c){
+        if(!leads()||flight!=null)return;
         super.onDraw(c);
+        if(pose==THINK){
+            float d=Math.min(getWidth(),getHeight())/80f;
+            c.save();c.scale(d,d);effects.setStyle(Paint.Style.FILL);
+            effects.setColor(0xff174f57);c.drawRoundRect(47,48,68,76,4,4,effects);
+            effects.setColor(0xffc7f2ce);c.drawRoundRect(50,51,65,57,1,1,effects);
+            for(int i=0;i<9;i++){
+                effects.setColor(i==8?0xffffa365:0xfffffbef);
+                c.drawCircle(52+i%3*5,61+i/3*5,1.7f,effects);
+            }
+            c.restore();
+        }
         float f=(android.os.SystemClock.uptimeMillis()-started)/900f;
         if(f<0||f>1||!ClayMotion.active(this)||!hasWindowFocus())return;
         float size=Math.min(getWidth(),getHeight());
         if(size<=0)return;
         float unit=size/80f;
+        if(pose==PEN){
+            c.save();c.scale(unit,unit);effects.setStyle(Paint.Style.FILL);
+            effects.setColor(SEA);c.drawRoundRect(34,54,76,77,4,4,effects);
+            effects.setColor(0xfffff4d8);c.drawRoundRect(37,56,73,74,2,2,effects);
+            effects.setColor(0xffdaae70);c.drawRect(54,56,56,74,effects);
+            float theta=(float)Math.PI*((f*3)%1);
+            float right=55+17*(float)Math.cos(theta);
+            token.reset();token.moveTo(55,57);token.lineTo(right,56-6*(float)Math.sin(theta));
+            token.lineTo(right,73-6*(float)Math.sin(theta));token.lineTo(55,74);token.close();
+            effects.setColor(Color.WHITE);c.drawPath(token,effects);c.restore();
+        }
         boolean heart=pose==LOVE;
         boolean observe=pose==LOOK||pose==THINK||pose==PEN;
         for(int i=0;i<(observe?3:7);i++){
@@ -125,8 +218,8 @@ final class Nao extends ImageView {
     }
     void jump(){react(base==FIRM?FIRM:base==SHOP?SHOP:WIN);}
     void pull(float f){if(ClayMotion.active(this))setTranslationY(f*dp(getContext(),5));}
-    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();postDelayed(idle,5800);}
-    @Override protected void onDetachedFromWindow(){removeCallbacks(idle);removeCallbacks(rest);removeCallbacks(anticipate);animate().cancel();setTranslationY(0);setPose(base);super.onDetachedFromWindow();}
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();flock.add(this);getViewTreeObserver().addOnPreDrawListener(visibilityPass);for(Nao b:flock)b.invalidate();postDelayed(idle,5800);}
+    @Override protected void onDetachedFromWindow(){stopFlight();leading=false;flock.remove(this);getViewTreeObserver().removeOnPreDrawListener(visibilityPass);for(Nao b:flock)b.invalidate();removeCallbacks(idle);removeCallbacks(rest);removeCallbacks(anticipate);animate().cancel();setTranslationY(0);setPose(base);super.onDetachedFromWindow();}
     static int dp(Context c,int v){return Math.round(c.getResources().getDisplayMetrics().density*v);}
     static GradientDrawable bg(Context c,int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(c,radius));return g;
@@ -151,19 +244,22 @@ final class Nao extends ImageView {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(c,5),0,dp(c,7));parent.addView(row,p);
         return row;
     }
+    private static volatile SharedPreferences memory;
+    private static final Map<String,Integer> lines=new HashMap<>();
     static String say(String event){
         String[] words=switch(event){
             case "pledge"->new String[]{"Vous voulez me rejoindre en Asie ? Commencez par une promesse que vous saurez vérifier dimanche.","Une seule promesse. Si elle demande trois lignes d’explication, recommencez."};
             case "sign"->new String[]{"Vous êtes d’accord ? Chacun signe sur son téléphone. Je veux voir les deux empreintes !","Une promesse qui vous ressemble ? Signez-la chacun de votre côté."};
             case "relay"->new String[]{"Une signature au port. Il me manque le deuxième passager !","Passez le relais. L’autre téléphone peut signer dès qu’il a reçu la promesse."};
             case "together"->new String[]{"Deux signatures. Maintenant, faites-le. Je vous retrouve au bilan.","Vos deux empreintes sont là. Au bilan, racontez-moi ce qui a vraiment marché."};
-            case "complete"->new String[]{"Trois tampons sur le passeport ! Quel geste mérite de refaire le voyage la semaine prochaine ?","Vous avez joué collectif. Gardez cette page pour les semaines où ça coince."};
+            case "complete"->new String[]{"Vous avez fait le bilan à deux. Quel geste gardez-vous la semaine prochaine ?","Vous avez joué collectif. Gardez cette page pour les semaines où ça coince."};
             case "send"->new String[]{"Je garde votre mot sous mon aile jusqu’au prochain échange.","Une lettre dans ma sacoche. Pensez à partager le carnet pour qu’elle arrive."};
             case "mail"->new String[]{"Du courrier pour toi. Celui-là vient de ton équipage.","J’ai volé jusqu’ici avec une carte sous l’aile. Ouvre-la !"};
             case "stale"->new String[]{"Votre relevé date. Mon bec est long, mais je ne vois pas ce que la banque n’a pas encore envoyé.","Un vieux relevé et beaucoup d’optimisme ? Vérifiez vos derniers paiements avant de trancher.","On actualise les comptes sur l’ordinateur avant de crier victoire ?"};
             case "risk"->new String[]{"À ce rythme, je vais devoir venir vous chercher à la nage. Regardez ce qui pèse sur la fin du mois.","La prévision passe sous zéro. Qu’est-ce qu’on peut décaler sans toucher à l’essentiel ?","On regarde le chiffre qui fâche. Puis on choisit ensemble une chose à changer."};
             case "home"->new String[]{"Le bateau est là. Il me manque deux passagers. Quelle décision vous rapproche de moi aujourd’hui ?","Manon, Adrien, je vous garde la meilleure vue. On vérifie les dépenses à venir ?","Vous avez cinq minutes ? C’est assez pour préparer le week-end avant qu’il vous coûte une aile.","Je vous attends en Asie. Un doute sur un achat ? Faites le calcul avant de sortir la carte."};
             case "partial"->new String[]{"Il manque des infos. On peut réfléchir, mais je ne vous signe pas un chèque en blanc.","Les comptes sont incomplets. Regardez ce qui reste à confirmer avant de vous emballer.","Je garde un œil sur le voyage. Vous, faites le point sur ce qui manque."};
+            case "sound"->new String[]{"Ça passe dans la prévision. On garde le cap !","Le mois reste dans le vert avec cet achat.","La marge tient. À vous de choisir !"};
             case "trial"->new String[]{"Vous en avez vraiment envie ? Alors choisissez-le à deux, les yeux ouverts.","Une envie, un prix, une décision. Ça vous apporte quoi, vraiment ?","Plaisir choisi ou achat automatique ? Prenez dix secondes avant de répondre."};
             case "over"->new String[]{"Vous avez vu le manque prévu ? Avant de foncer, essayez un autre montant.","La prévision passe dans le rouge. Si c’est indispensable, quel autre poste peut attendre ?","Ça coince dans cette simulation. On cherche une option moins chère ?"};
             case "keep"->new String[]{"Un plaisir choisi se savoure. Si vous payez, pensez à le noter.","Décision prise. Maintenant, assumez-la jusqu’au bout et notez l’achat une fois payé."};
@@ -189,6 +285,13 @@ final class Nao extends ImageView {
             case "review"->new String[]{"Bilan fait. On garde ce qui marche et on ajuste le reste.","Voilà une vraie étape. Vous avez pris le temps de vous parler."};
             default->new String[]{"Je vous attends sur le ponton. À vous de jouer !","Levez le nez du téléphone. La suite se passe dehors."};
         };
-        return words[Math.floorMod(LocalDate.now().toEpochDay()+event.hashCode(),words.length)];
+        synchronized(lines){
+            int initial=Math.floorMod(LocalDate.now().toEpochDay()+event.hashCode(),words.length);
+            int index=Math.floorMod(lines.getOrDefault(event,memory==null?initial:memory.getInt(event,initial)),words.length);
+            int next=(index+1)%words.length;
+            lines.put(event,next);
+            if(memory!=null)memory.edit().putInt(event,next).apply();
+            return words[index];
+        }
     }
 }

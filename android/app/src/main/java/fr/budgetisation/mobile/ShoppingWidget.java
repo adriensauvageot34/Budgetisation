@@ -266,7 +266,7 @@ public final class ShoppingWidget extends AppWidgetProvider {
         var prefs = new DeviceAccess(context).preferences;
         for (int i = 0; i < SLOTS.length; i++) {
             if (!show) {
-                card.setImageViewResource(SLOTS[i], R.drawable.ic_budgetisation);
+                card.setImageViewResource(SLOTS[i], R.drawable.budget_groceries);
                 card.setTextViewText(LABELS[i], "");
                 card.setTextViewText(STATES[i], "");
                 card.setContentDescription(TILES[i], null);
@@ -278,7 +278,7 @@ public final class ShoppingWidget extends AppWidgetProvider {
             Bitmap bitmap = StockExperience.clay(context, p.art());
             if (bitmap == null) {
                 int fallback = art(p.key());
-                card.setImageViewResource(SLOTS[i], fallback == 0 ? R.drawable.ic_budgetisation : fallback);
+                card.setImageViewResource(SLOTS[i], fallback == 0 ? R.drawable.budget_groceries : fallback);
             } else {
                 float scale = 96f / Math.max(bitmap.getWidth(), bitmap.getHeight());
                 card.setImageViewBitmap(SLOTS[i], scale >= 1 ? bitmap : Bitmap.createScaledBitmap(bitmap,

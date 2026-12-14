@@ -51,7 +51,7 @@ final class StockExperience {
     private static final String[] DEFAULTS = {"coffee", "binBags", "detergent"};
     private static final String[] DEFAULT_LABELS = {"Café", "Sacs-poubelle", "Lessive"};
     private static final String[] STATES = {"enough", "soon", "empty"};
-    private static final String[] RESPONSES = {"Assez", "Un peu", "Épuisé"};
+    private static final String[] RESPONSES = {"Assez", "Presque fini", "Vide"};
     private static final int AMBER = Color.rgb(118, 72, 26);
     private static final int PALE_AMBER = Color.rgb(252, 238, 216);
     private static final LruCache<String, Bitmap> ART = new LruCache<>(12);
@@ -137,7 +137,7 @@ final class StockExperience {
         if (art != null) view.setImageBitmap(art);
         else {
             int fallback = ShoppingWidget.art(p.key());
-            view.setImageResource(fallback == 0 ? R.drawable.ic_budgetisation : fallback);
+            view.setImageResource(fallback == 0 ? R.drawable.budget_groceries : fallback);
         }
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return view;
@@ -186,7 +186,7 @@ final class StockExperience {
         return switch (state) {
             case "enough" -> "Il en reste assez";
             case "soon" -> "Il en reste un peu";
-            case "empty" -> "Épuisé";
+            case "empty" -> "Vide";
             default -> "À vérifier";
         };
     }
@@ -231,7 +231,7 @@ final class StockExperience {
     private boolean postponed(Product p) { return prefs().getLong("stock_later_" + p.key(), 0) > System.currentTimeMillis(); }
 
     private String suggestion(Product p) {
-        if (listed(p) || postponed(p)) return "";
+        if (!house.routine(p)||house.excluded(p)||listed(p) || postponed(p)) return "";
         String state = state(p);
         JSONObject row = detail(p);
         JSONObject pack = row.optJSONObject("pack");
@@ -241,11 +241,8 @@ final class StockExperience {
         if (pack != null && pack.optInt("remaining") == 1 && pack.optInt("total") > 1)
             return "1 sur " + pack.optInt("total") + (row.optBoolean("refillPattern")
                     ? " · racheté à ce niveau auparavant" : " · à vérifier avant le prochain achat");
-        if (row.optInt("spares") == 0 && daysSince(p) >= Math.max(7, row.optInt("usualDays", 21)))
+        if (daysSince(p)>=cadence(p))
             return "Dernière vérification il y a " + daysSince(p) + " j";
-        int uses = prefs().getInt("stock_uses_" + p.key(), 0);
-        if (uses >= 3 && favouriteSlot(p.key()) < 0 && !prefs().getBoolean("stock_unpinned_" + p.key(), false))
-            return "Signalé plusieurs fois · épingler ?";
         return "";
     }
 
@@ -263,18 +260,16 @@ final class StockExperience {
     void renderHomeActions(LinearLayout parent) {
         JSONObject audit = audit();
         boolean resuming = inProgress(audit);
-        int quick=products(HouseMap.ALL,true).size();
-        if(resuming||quick>0){
-            String name=resuming?"Continuer · "+resumeLabel(audit):"Tour rapide · "+quick+(quick==1?" produit":" produits");
-            TextView start=host.action(name,PURPLE,CARD,()->{
-                if(resuming)resumeAudit();else beginAudit(HouseMap.ALL,true);
-            });
-            host.add(parent,start,8);
-            if(auditOrigin!=null){OutingMotion.from(start,auditOrigin,true);auditOrigin=null;}
-        }
+        String name=resuming?"Continuer · "+resumeLabel(audit):"Faire le tour avec Nao";
+        TextView start=host.action(name,PURPLE,CARD,()->{
+            if(resuming)resumeAudit();else launchAudit();
+        });
+        host.add(parent,start,8);
+        if(auditOrigin!=null){OutingMotion.from(start,auditOrigin,true);auditOrigin=null;}
         LinearLayout actions=host.row();
         actions.addView(host.action("Signaler",LAVENDER,PURPLE,this::search),host.weightWithEnd(4));
-        actions.addView(host.action("Par pièce  ›",LAVENDER,PURPLE,this::launchAudit),host.weightWithStart(4));
+        actions.addView(host.action("Dicter",LAVENDER,PURPLE,host.stockInputs::dictate),host.weightWithStart(4));
+        if(resuming)host.add(parent,host.action("Changer de parcours",Color.TRANSPARENT,PURPLE,this::launchAudit),1);
         host.add(parent,actions,6);
         if(!resuming&&audit.optBoolean("summary")&&audit.optJSONArray("keys")!=null)
             host.add(parent,host.action("Dernier bilan  ›",Color.TRANSPARENT,PURPLE,this::resumeAudit),1);
@@ -352,7 +347,7 @@ final class StockExperience {
     }
 
     private boolean toBuy(Product p) {
-        return !listed(p) && Set.of("requested", "empty", "soon").contains(need(p));
+        return !listed(p) && ("requested".equals(need(p))||house.routine(p)&&Set.of("empty","soon").contains(need(p)));
     }
 
     private String listState(Product p) {
@@ -450,54 +445,9 @@ final class StockExperience {
         shortageCount = null;
         JSONObject audit = audit();
 
-        var config = host.getResources().getConfiguration();
-        boolean vertical = config.screenWidthDp / Math.max(1f, config.fontScale) < 330;
-        LinearLayout favourites = vertical ? host.column() : host.row();
-        favourites.setBaselineAligned(false);
-        for (int i = 0; i < DEFAULTS.length; i++) {
-            Favourite slot = favourite(host, i);
-            Product p = host.catalogue.get(slot.key());
-            if (p == null) continue;
-            LinearLayout tile = vertical ? host.row() : host.column();
-            tile.setGravity(vertical ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
-            tile.setPadding(host.dp(4), host.dp(6), host.dp(4), host.dp(7));
-            tile.setBackground(host.round(CARD, 14));
-            ImageView image = image(p, true);
-            tile.addView(image, new LinearLayout.LayoutParams(host.dp(62), host.dp(62)));
-            TextView name = host.label(slot.label(), 13, INK, true);
-            name.setGravity(vertical ? Gravity.START : Gravity.CENTER);
-            if (vertical) tile.addView(name, host.weight()); else host.add(tile, name, 1);
-            String st = state(p);
-            TextView status = host.label(st.equals("unknown") ? "À vérifier" : RESPONSES[st.equals("empty") ? 2 : st.equals("soon") ? 1 : 0], 11, ink(st), true);
-            status.setGravity(Gravity.CENTER);
-            LinearLayout caption = vertical ? host.column() : tile;
-            host.add(caption, status, 1);
-            if (listed(p)) {
-                TextView list = host.label(listState(p), 11, GREEN, true);
-                list.setGravity(Gravity.CENTER);
-                host.add(caption, list, 2);
-            }
-            if (vertical) tile.addView(caption, host.weight());
-            tile.setOnClickListener(v -> signal(p, OutingMotion.bounds(image)));
-            tile.setOnLongClickListener(v -> { OutingMotion.lift(tile); productOptions(p); return true; });
-            tile.setFocusable(true);
-            tile.setContentDescription(slot.label() + ", " + displayState(st) + (listed(p) ? ", " + listState(p) : ""));
-            TouchActions.action(tile, "Options du favori", () -> productOptions(p));
-            OutingMotion.press(tile);
-            favouriteProducts.put(p.key(), tile);
-            if (vertical) host.add(favourites, tile, 5);
-            else favourites.addView(tile, host.weightWithEnd(i < DEFAULTS.length - 1 ? 4 : 0));
-        }
-        if (favourites.getChildCount() > 0) {
-            LinearLayout heading = host.row();
-            heading.addView(host.label("Favoris", 17, INK, true), host.weight());
-
-            host.add(content, heading, 12);
-            host.add(content, favourites, 5);
-        }
 
         List<Product> suggestions = host.catalogue.values().stream()
-                .filter(p -> !Set.of("requested", "empty", "soon").contains(need(p)) && !suggestion(p).isEmpty())
+                .filter(p -> !house.excluded(p) && !Set.of("requested", "empty", "soon").contains(need(p)) && !suggestion(p).isEmpty())
                 .sorted(Comparator.comparingInt(this::priority).thenComparing(Comparator.comparingLong(this::daysSince).reversed()))
                 .limit(inProgress(audit) ? 2 : 3).collect(Collectors.toList());
         if (!suggestions.isEmpty()) {
@@ -522,16 +472,11 @@ final class StockExperience {
             calm.setPadding(host.dp(16), host.dp(16), host.dp(16), host.dp(16));
             calm.setBackground(host.round(PALE_GREEN, 18));
             host.add(calm, host.label(listed == 0 ? "Aucun manque signalé" : "La liste est prête", 16, GREEN, true), 0);
-            if (listed > 0) {
-                host.add(calm, host.label(listed == 1 ? "Voir l’article en cours  ›" : "Voir les " + listed + " articles  ›", 14, GREEN, true), 3);
-                calm.setOnClickListener(v -> host.switchTab(false));
-                OutingMotion.press(calm);
-            } else host.add(calm, host.label("D’après les derniers signalements du foyer.", 13, MUTED, false), 3);
+            host.add(calm,host.label(listed>0?listed+(listed>1?" articles dans Courses":" article dans Courses"):"D’après les derniers signalements du foyer.",13,MUTED,false),3);
             host.add(content, calm, 12);
         }
         host.add(content, host.action("Historique des signalements  ›", Color.TRANSPARENT, PURPLE, this::showHistory), 8);
-        if (audit.has("keys")&&!inProgress(audit)) host.add(content, host.action("Voir le dernier bilan",
-            Color.TRANSPARENT, PURPLE, inProgress(audit) ? this::launchAudit : this::resumeAudit), 7);
+
     }
 
     private void addHomeProduct(LinearLayout content, Product p, String context) {
@@ -566,7 +511,7 @@ final class StockExperience {
             Product product = host.catalogue.get(favourite(host, i).key());
             if (product != null) products.add(product);
         }
-        new AlertDialog.Builder(host).setTitle("Régler les favoris")
+        new FoyerStyle.Menu(host).setTitle("Régler les favoris")
             .setItems(products.stream().map(StockExperience::shortName).toArray(String[]::new),
                 (dialog, index) -> configure(products.get(index)))
             .setNegativeButton("Retour", null).show();
@@ -615,7 +560,7 @@ final class StockExperience {
         LinearLayout row = host.row();
         row.setPadding(host.dp(6), host.dp(4), host.dp(8), host.dp(4));
         row.setBackground(host.round(CARD, 13));
-        row.addView(image(p, false), new LinearLayout.LayoutParams(host.dp(60), host.dp(58)));
+        row.addView(image(p, false), new LinearLayout.LayoutParams(host.dp(67), host.dp(64)));
         LinearLayout labels = host.column();
         labels.setPadding(host.dp(6), 0, 0, 0);
         host.add(labels, host.label(p.label(), 15, INK, true), 0);
@@ -650,8 +595,10 @@ final class StockExperience {
         TextView name = host.label(title, 20, INK, true);
         name.setAccessibilityHeading(true);
         heading.addView(name, host.weight());
-        heading.addView(host.action("Fermer", Color.TRANSPARENT, PURPLE, dialog::cancel));
+        Nao.add(heading,keyboardSearch?Nao.LOOK:Nao.MAP,45);
+        if(keyboardSearch)heading.addView(host.action("Fermer", Color.TRANSPARENT, PURPLE, dialog::cancel));
         TextView handle = host.action("━", Color.TRANSPARENT, MUTED, dialog::cancel);
+        handle.setMinimumHeight(host.dp(42));
         handle.setContentDescription("Fermer la feuille");
         TouchActions.drag(handle, false, 1, 44, progress -> {
             if (OutingMotion.enabled()) frame.setTranslationY(host.dp(28) * (float) Math.min(1.2, progress));
@@ -796,9 +743,9 @@ final class StockExperience {
                 if (host.snapshot == null || host.categories == null) { dialog.dismiss(); return; }
                 String query = ShoppingActivity.normalized(input.getText().toString());
                 var matching = host.catalogue.values().stream()
-                        .filter(p -> (!shopping || !p.key().startsWith("product:")) && matches(p, query))
+                        .filter(p -> (!shopping || !p.key().startsWith("product:")) && !house.archived(p) && (shopping||!query.isEmpty()||house.routine(p)) && matches(p, query))
                         .sorted(Comparator.comparingInt((Product p) -> ShoppingActivity.normalized(p.label()).equals(query) ? 0 : 1)
-                                .thenComparingInt(p -> favouriteSlot(p.key()) >= 0 ? 0 : 1)
+                .thenComparing(Comparator.comparingDouble(this::urgency).reversed())
                                 .thenComparingInt(p -> STATE_LOW.contains(state(p)) ? 0 : 1)
                                 .thenComparing(Comparator.comparingInt((Product p) -> prefs().getInt("stock_uses_" + p.key(), 0)).reversed()))
                         .collect(Collectors.toList());
@@ -941,28 +888,133 @@ final class StockExperience {
 
     private boolean matches(Product product, String query) {
         if (ShoppingActivity.normalized(product.label()).contains(query)) return true;
-        if (Set.of("poubelle", "sacs noirs", "sac noir").contains(query) && product.key().equals("binBags")) return true;
+        String synonyms=switch(product.key()){
+            case "dishSoap"->"savon pour les mains distributeur lavabo";
+            case "hairAccessories"->"chouchous barrettes elastiques pour cheveux";
+            case "bodyCream"->"lait corporel lait pour le corps";
+            case "pads","tampons","liners"->"protections periodiques";
+            case "wrap"->"film plastique";case "bakingPaper"->"papier sulfurise";
+            case "vacuumBags"->"sacs aspirateur";default->"";
+        };
+        if(!query.isEmpty()&&synonyms.contains(query))return true;
+        if(query.length()>=3)for(int spot:house.places(product))
+            if(spot>=0&&ShoppingActivity.normalized(HouseMap.address(spot)).contains(query))return true;
+        if (Set.of("poubelle", "sacs noirs", "sac noir").contains(query) && Set.of("binBags","largeBinBags","smallBinBags").contains(product.key())) return true;
         return !query.isEmpty() && query.equals(prefs().getString("stock_alias_" + product.key(), ""));
     }
 
     private void chooseAlias(String query, Dialog dialog) {
         List<Product> products = new ArrayList<>(host.catalogue.values());
         String[] names = products.stream().map(Product::label).toArray(String[]::new);
-        new AlertDialog.Builder(host).setTitle("Mémoriser « " + query + " »").setItems(names, (picker, index) -> {
+        new FoyerStyle.Menu(host).setTitle("Mémoriser « " + query + " »").setItems(names, (picker, index) -> {
             prefs().edit().putString("stock_alias_" + products.get(index).key(), query).apply();
             dialog.dismiss();
             search(query, "", 0, false, true);
         }).setNegativeButton("Retour", null).show();
     }
 
-    void confirmDictation(String transcript) {
-        String text = ShoppingActivity.normalized(transcript);
-        Product selected = host.catalogue.values().stream().filter(p -> text.contains(ShoppingActivity.normalized(p.label())))
-            .max(Comparator.comparingInt(p -> p.label().length())).orElse(null);
-        if (selected == null) { search(transcript.substring(0, Math.min(80, transcript.length())), "", 0, true, true); return; }
-        Draft draft = draft(selected);
-        var reserve = java.util.regex.Pattern.compile("(aucun|zero|un|une|deux|trois|[0-9]{1,2}) (?:pack|paquet|recharge)s?").matcher(text);
-        if (reserve.find()) {
+    private static String heard(String raw){
+        return ShoppingActivity.normalized(raw).replaceAll("[^a-z0-9]+"," ")
+            .replaceAll("\\bgels? (?:de )?douches?\\b","gel douche")
+            .replaceAll("\\bsacs? poubelles?\\b","sac poubelle")
+            .replaceAll("\\bcotons? tiges?\\b","coton tige")
+            .replaceAll("\\bdentifrices\\b","dentifrice").trim();
+    }
+    void confirmDictation(String transcript){
+        List<String> parts=new ArrayList<>();
+        for(String bit:transcript.split("(?iu)\\s+(?:et puis|et|puis)\\s+|[,;]")){
+            if(bit.isBlank())continue;
+            if(!parts.isEmpty()&&heard(bit).matches(".*(?:paquet|recharge|avance|reserve)s?")&&!heard(bit).matches(".*(?:gel douche|cafe|sac poubelle|dentifrice).*"))
+                parts.set(parts.size()-1,parts.get(parts.size()-1)+" "+bit);
+            else parts.add(bit.trim());
+        }
+        if(!batchVoice(parts))reviewVoice(parts,0,false,null);
+    }
+    private String voiceState(String text){
+        if(text.matches(".*(presque|bientot|un peu|dernier|plus beaucoup|fond de|pas beaucoup|quasiment plus|presqu a sec).*"))return "soon";
+        if(text.matches(".*(plus de [a-z]|plus d |plus du tout|aucun|vide|epuise|fini|plus rien|il manque).*"))return "empty";
+        return text.matches(".*(assez|en stock|plein|beaucoup|suffisamment).*")?"enough":"";
+    }
+    private boolean batchVoice(List<String> parts){
+        if(parts.size()<2||parts.size()>12)return false;
+        ArrayList<Product> found=new ArrayList<>();
+        ArrayList<String> states=new ArrayList<>();
+        ArrayList<Integer> counts=new ArrayList<>();
+        boolean buy=false;StringBuilder recap=new StringBuilder();
+        for(String bit:parts){
+            String words=heard(bit);
+            if(words.matches(".*(reserve|avance|recharge|paquet).*"))return false;
+            buy=words.matches(".*\\b(achete|rachete|pris|achetees|achetes)\\b.*")||buy&&!words.matches(".*(reste|plus|manque|vide|fini).*");
+            String state=buy?"buy":voiceState(words);
+            if(state.isEmpty())return false;
+            String phrase=" "+words+" ";
+            Product picked=null;
+            for(Product p:host.catalogue.values()){
+                String alias=heard(prefs().getString("stock_alias_"+p.key(),""));
+                if(!phrase.contains(" "+heard(shortName(p))+" ")&&(alias.isEmpty()||!phrase.contains(" "+alias+" ")))continue;
+                if(picked!=null)return false;
+                picked=p;
+            }
+            if(picked==null||found.contains(picked))return false;
+            var count=java.util.regex.Pattern.compile("\\b(un|une|deux|trois|quatre|cinq|[0-9]{1,2})\\b").matcher(words);
+            int qty=count.find()?switch(count.group(1)){case "un","une"->1;case "deux"->2;case "trois"->3;case "quatre"->4;case "cinq"->5;default->Integer.parseInt(count.group(1));}:1;
+            if(qty<1)return false;
+            found.add(picked);states.add(state);counts.add(qty);
+            recap.append(shortName(picked)).append(" · ").append(buy?"Achat × "+qty:displayState(state)).append("\n");
+        }
+        showSheet("Ma dictée",(dialog,body)->{
+            Nao.talk(body,Nao.PEN,"Voilà ce que j’ai compris",recap.toString().trim(),null);
+            TextView note=host.label("",14,MUTED,false);
+            host.add(body,note,4);
+            TextView apply=host.action("Confirmer les "+found.size()+" produits",GREEN,CARD,()->{});
+            TextView edit=host.action("Revoir un par un",LAVENDER,PURPLE,()->{dialog.dismiss();reviewVoice(parts,0,false,null);});
+            host.add(body,apply,6);host.add(body,edit,4);
+            class Batch implements Runnable{
+                int index;
+                public void run(){
+                    if(!dialog.isShowing()||host.isFinishing())return;
+                    if(index==found.size()){dialog.dismiss();host.showNotice("Dictée enregistrée · "+index+" produits");return;}
+                    if(host.working()){body.postDelayed(this,180);return;}
+                    int i=index;Product p=found.get(i);
+                    note.setText(i+" enregistrés · "+shortName(p));
+                    Runnable next=()->{index++;body.post(this);};
+                    if(states.get(i).equals("buy"))host.recordPurchase(p,counts.get(i),next,msg->{note.setText(msg);apply.setText("Reprendre · "+shortName(p));apply.setEnabled(true);});
+                    else observe(p,states.get(i),draft(p),msg->{note.setText(msg);apply.setEnabled(true);},result->next.run());
+                }
+            }
+            Batch job=new Batch();
+            apply.setOnClickListener(v->{apply.setEnabled(false);edit.setVisibility(View.GONE);job.run();});
+        });
+        return true;
+    }
+    private void reviewVoice(List<String> parts,int index,boolean purchased,Product picked){
+        if(index>=parts.size()||host.isFinishing()||host.isDestroyed())return;
+        String transcript=parts.get(index);
+        String text=heard(transcript);
+        boolean buy=text.matches(".*\\b(achete|rachete|pris|achetees|achetes)\\b.*")||
+            purchased&&!text.matches(".*\\b(reste|plus|manque|vide|fini)\\b.*");
+        Runnable next=()->host.getWindow().getDecorView().post(()->reviewVoice(parts,index+1,buy,null));
+        String phrase=" "+text+" ";
+        List<Product> hits=host.catalogue.values().stream().filter(p->{
+            String name=heard(shortName(p)),alias=heard(prefs().getString("stock_alias_"+p.key(),""));
+            return !name.isEmpty()&&phrase.contains(" "+name+" ")||!alias.isEmpty()&&phrase.contains(" "+alias+" ")
+                ||text.contains("sac poubelle")&&Set.of("binBags","smallBinBags","largeBinBags").contains(p.key());
+        }).sorted(Comparator.comparingInt((Product p)->shortName(p).length()).reversed()).collect(Collectors.toList());
+        if(picked==null&&hits.size()!=1){
+            showSheet("Quel produit ? · "+(index+1)+"/"+parts.size(),(d,body)->{
+                host.add(body,host.label(transcript,17,INK,true),4);
+                for(Product option:hits)host.add(body,productRow(option,HouseMap.address(house.code(option)),()->{
+                    d.dismiss();reviewVoice(parts,index,purchased,option);
+                }),4);
+                if(hits.isEmpty())for(Product option:host.catalogue.values())
+                    host.add(body,host.action(shortName(option),CARD,PURPLE,()->{d.dismiss();reviewVoice(parts,index,purchased,option);}),2);
+                host.add(body,host.action("Passer",LAVENDER,PURPLE,()->{d.dismiss();next.run();}),4);
+            });return;
+        }
+        Product selected=picked==null?hits.get(0):picked;
+        Draft draft=draft(selected);
+        var reserve=java.util.regex.Pattern.compile("(aucun|zero|un|une|deux|trois|[0-9]{1,2}) (?:pack|paquet|recharge|d avance|en reserve)s?").matcher(text);
+        if(reserve.find()&&!buy){
             draft.spares = switch (reserve.group(1)) {
                 case "aucun", "zero" -> 0;
                 case "un", "une" -> 1;
@@ -973,14 +1025,39 @@ final class StockExperience {
             draft.sparesChanged = true;
             draft.sparesUnknown = false;
         }
-        showSheet(selected.label(), (dialog, body) -> {
-            host.add(body, host.label("Dictée · " + transcript, 14, MUTED, false), 3);
-            host.add(body, host.label(draft.sparesChanged ? "Réserve proposée · " + draft.spares + " paquet(s)"
-                : "Réserve à confirmer", 15, INK, true), 6);
-            TextView error = host.label("", 13, ROSE, true);
-            host.add(body, quantities(selected, draft), 5);
-            host.add(body, choices(selected, draft, error, dialog::dismiss), 6);
-            host.add(body, error, 4);
+        showSheet(shortName(selected)+" · "+(index+1)+"/"+parts.size(),(dialog,body)->{
+            host.add(body,host.label("« "+transcript+" »",16,INK,true),5);
+            if(buy){
+                var count=java.util.regex.Pattern.compile("\\b(un|une|deux|trois|quatre|cinq|[0-9]{1,2})\\b").matcher(text);
+                int initial=count.find()?switch(count.group(1)){
+                    case "un","une"->1;case "deux"->2;case "trois"->3;case "quatre"->4;case "cinq"->5;
+                    default->Math.max(1,Integer.parseInt(count.group(1)));}:1;
+                int[] qty={initial};
+                LinearLayout step=host.row();
+                TextView amount=host.label(""+initial,23,INK,true);amount.setGravity(Gravity.CENTER);
+                step.addView(host.action("−",LAVENDER,PURPLE,()->amount.setText(""+(qty[0]=Math.max(1,qty[0]-1)))),host.weight());
+                step.addView(amount,host.weight());
+                step.addView(host.action("+",LAVENDER,PURPLE,()->amount.setText(""+(qty[0]=Math.min(99,qty[0]+1)))),host.weight());
+                host.add(body,step,6);
+                host.add(body,host.action("Confirmer l’achat",PURPLE,CARD,()->{
+                    if(!host.working())host.recordPurchase(selected,qty[0],()->{dialog.dismiss();next.run();});
+                }),6);
+            }else{
+                String parsed=voiceState(text);
+                String suggested=parsed.isEmpty()?"À préciser":displayState(parsed);
+                host.add(body,host.label("Nao propose · "+suggested,16,GREEN,true),4);
+            }
+            TextView error=host.label("",13,ROSE,true);
+            LinearLayout correction=host.column();
+            host.add(correction,quantities(selected,draft),5);
+            host.add(correction,choices(selected,draft,error,()->{dialog.dismiss();next.run();}),6);
+            host.add(correction,error,4);
+            if(buy){
+                correction.setVisibility(View.GONE);
+                host.add(body,host.action("Indiquer un niveau de stock",CARD,PURPLE,()->correction.setVisibility(View.VISIBLE)),3);
+            }
+            host.add(body,correction,4);
+            if(parts.size()>1)host.add(body,host.action("Passer",CARD,PURPLE,()->{dialog.dismiss();next.run();}),4);
         });
     }
 
@@ -1018,6 +1095,17 @@ final class StockExperience {
     }
 
     private void open(Product p, Runnable onReturn) {
+        if(p.key().equals("handSoap")&&host.catalogue.containsKey("dishSoap")){
+            open(host.catalogue.get("dishSoap"),onReturn);return;
+        }
+        if(house.archived(p)&&!listed(p)){
+            String[] ids=p.key().equals("menstrual")?new String[]{"pads","liners","tampons"}:new String[]{"largeBinBags","smallBinBags"};
+            List<Product> options=Arrays.stream(ids).map(host.catalogue::get).filter(java.util.Objects::nonNull).collect(Collectors.toList());
+            if(!options.isEmpty()){
+                new FoyerStyle.Menu(host).setTitle("Quelle référence ?").setItems(options.stream().map(Product::label).toArray(String[]::new),
+                    (d,i)->open(options.get(i),onReturn)).show();return;
+            }
+        }
         if (host.snapshot == null) return;
         boolean[] saved = {false};
         Runnable closeAfterSave = () -> {
@@ -1032,6 +1120,7 @@ final class StockExperience {
             host.add(facts, host.label(HouseMap.address(house.code(p)), 13, PURPLE, true), 0);
             host.add(facts, host.label(displayState(state(p)), 16, ink(state(p)), true), 0);
             host.add(facts, host.label(checked(p), 13, MUTED, false), 3);
+            if(house.reserve(p)>=0)host.add(facts,host.label("Réserve · "+HouseMap.address(house.reserve(p)),13,MUTED,false),2);
             String savedCount = quantity(p);
             if (!savedCount.isEmpty()) host.add(facts, host.label(savedCount, 13, MUTED, false), 3);
             if (listed(p)) host.add(facts, host.label(listState(p), 13, GREEN, true), 3);
@@ -1049,10 +1138,12 @@ final class StockExperience {
             host.add(body, quantities(p, draft), 5);
             host.add(footer, error, 1);
             host.add(controls, identity, 0);
+            host.add(controls,host.label("Produit ouvert · touche un état pour enregistrer",13,INK,true),4);
             host.add(controls, choices(p, draft, error, closeAfterSave), 6);
 
             if (detail(p).optInt("spares") > 0) {
                 host.add(body, host.action("J’ouvre la recharge", PALE_GREEN, GREEN, () -> {
+                    if(draft.edited()){error.setText("Enregistre d’abord ton comptage avec un état.");return;}
                     Rect from = homePosition(p.key());
                     host.changeStock(object("type", "open-spare", "product", p.key(), "expected", revision(p)), result -> {
                         closeAfterSave.run();
@@ -1097,12 +1188,27 @@ final class StockExperience {
                 }), 6);
             }
             LinearLayout extras = host.column();
+        LinearLayout recent=host.column();
+        JSONArray log=history();
+        for(int i=0;i<log.length();i++){
+            JSONObject row=log.optJSONObject(i);
+            if(row==null)continue;
+            String message=row.optString("message");
+            if(!p.key().equals(row.optString("product"))&&!message.startsWith(p.label()+" ·")&&!message.startsWith(shortName(p)+" ·"))continue;
+            String day=android.text.format.DateFormat.format("dd/MM · HH:mm",row.optLong("at")).toString();
+            host.add(recent,host.label(day+"\n"+message,14,INK,false),5);
+        }
+        if(recent.getChildCount()>0){
+            recent.setVisibility(View.GONE);
+            host.add(body,host.action("Historique de ce produit  ⌄",Color.TRANSPARENT,PURPLE,()->{
+                OutingMotion.layout(body);recent.setVisibility(recent.isShown()?View.GONE:View.VISIBLE);
+            }),4);
+            host.add(body,recent,2);
+        }
             host.add(extras,host.action("Rangement et réserve",CARD,PURPLE,()->location(p,()->{
                 if(hasSheet())sheet.dismiss();
                 host.draw();
             })),4);
-            if (favouriteSlot(p.key()) < 0)
-                host.add(extras, host.action("Ajouter aux favoris", CARD, PURPLE, () -> configure(p)), 4);
             host.add(extras, host.action("Simuler ce réachat", CARD, PURPLE,
                 () -> host.startActivity(BudgetActivity.consumable(host, p.key(), p.label()))), 4);
             extras.setVisibility(View.GONE);
@@ -1148,17 +1254,21 @@ final class StockExperience {
 
     private LinearLayout quantities(Product p, Draft draft) {
         LinearLayout section = host.column();
-        String initial = quantity(p);
-        TextView toggle = host.action(draft.edited() ? "Comptage en cours  ▾"
-            : initial.isEmpty() ? "Réserve et quantité  ▾" : "Modifier la quantité  ▾", CARD, PURPLE, () -> {});
-        host.add(section, toggle, 0);
+        TextView reserveTitle=host.label("",14,INK,true);
+        reserveTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        host.add(section,reserveTitle,0);
+        LinearLayout reserve=host.row();
+        host.add(section,reserve,3);
+        TextView[] numbers=new TextView[5];
+        TextView toggle=host.action("Détail du paquet ouvert  ⌄", CARD, PURPLE, () -> {});
+        host.add(section, toggle, 2);
         LinearLayout fields = host.column();
         LinearLayout pack = host.row();
         section.addView(fields);
-        fields.setVisibility(draft.edited() ? View.VISIBLE : View.GONE);
+        fields.setVisibility(draft.packChanged || (draft.edited()&&!revision(p).equals(draft.revision)) ? View.VISIBLE : View.GONE);
         toggle.setOnClickListener(v -> {
             boolean opening = fields.getVisibility() != View.VISIBLE;
-            toggle.setText(opening ? "Masquer les quantités  ⌃" : draft.edited() ? "Comptage en cours  ⌄" : "Quantités et réserve  ⌄");
+            toggle.setText(opening ? "Masquer le détail  ⌃" : "Détail du paquet ouvert  ⌄");
             OutingMotion.layout(section);
             fields.setVisibility(opening ? View.VISIBLE : View.GONE);
             if (opening) fields.post(() -> {
@@ -1172,7 +1282,7 @@ final class StockExperience {
             case "tablets"->"Pastilles";
             case "coffee"->"Doses";
             case "tea"->"Sachets";
-            case "binBags","freezerBags"->"Sacs";
+            case "binBags","largeBinBags","smallBinBags","vacuumBags","freezerBags"->"Sacs";
             case "canned"->"Boîtes";
             case "toothpaste"->"Tubes";
             case "showerGel","shampoo","detergent","dishSoap"->"Flacons";
@@ -1180,7 +1290,7 @@ final class StockExperience {
         };
         TextView remaining = host.label("Unités restantes", 13, INK, true);
         TextView total = host.label("Unités dans le pack", 13, MUTED, false);
-        TextView spares = host.label("Paquets d’avance", 13, INK, true);
+
         TextView draftLabel = host.label("", 12, PURPLE, true);
         TextView adoptPack = host.action("Relever ce pack", LAVENDER, PURPLE, () -> {});
         TextView hint = host.label("", 13, MUTED, false);
@@ -1217,20 +1327,31 @@ final class StockExperience {
         };
         Runnable render = () -> {
             boolean showPack = !draft.clearPack && (draft.packChanged || detail(p).has("pack"));
-            String count = showPack ? draft.remaining + " sur " + draft.total : "";
+            boolean counted=Set.of("toiletPaper","paperTowels","tablets","coffee","tea","binBags","largeBinBags","smallBinBags","vacuumBags","freezerBags","pads","tampons","liners","sponges","canned").contains(p.key());
+            toggle.setVisibility(!auditOpen||counted||showPack||fields.isShown()?View.VISIBLE:View.GONE);
             adoptPack.setVisibility(showPack ? View.GONE : View.VISIBLE);
             adoptPack.setText("Relever " + draft.remaining + " sur " + draft.total);
-            if (draft.sparesChanged)
-                count += (count.isEmpty() ? "" : " · ") + (draft.sparesUnknown ? "réserve inconnue" : draft.spares + " d’avance");
-            if (draft.edited()) toggle.setText("Comptage en cours" + (count.isEmpty() ? "" : " · " + count) + "  ▾");
+            reserveTitle.setText("En réserve · " + (draft.sparesUnknown ? "inconnu" :
+                draft.spares==0 ? "aucun d’avance" : draft.spares+" d’avance") + (draft.sparesChanged?"  ✓":""));
+            for(int i=0;i<numbers.length;i++){
+                TextView choice=numbers[i];
+                boolean selected=draft.sparesUnknown?i==0:i==Math.min(draft.spares+1,4);
+                if(i==4)choice.setText(selected?String.valueOf(draft.spares):"3+");
+                choice.setSelected(selected);
+                choice.setTextColor(selected?Color.WHITE:PURPLE);
+                choice.setBackground(host.round(selected?PURPLE:LAVENDER,14));
+                choice.setContentDescription(i==0?"Réserve inconnue":i==4?
+                    (selected?draft.spares+" d’avance, modifier":"Trois ou plus, choisir le nombre"):(i-1)+" d’avance");
+            }
+            toggle.setText(fields.getVisibility()==View.VISIBLE?"Masquer le détail  ⌃":
+                showPack?"Paquet ouvert · "+draft.remaining+" sur "+draft.total+"  ⌄":"Détail du paquet ouvert  ⌄");
             draftLabel.setText(draft.edited() ? "Brouillon · choisis un état pour l’enregistrer"
                 : "Choisis les quantités à observer");
             updateQuantity(remaining,unit+" · reste "+draft.remaining);
             updateQuantity(total,unit+" par paquet · "+draft.total);
-            updateQuantity(spares, draft.sparesUnknown ? "Paquets d’avance · inconnus" : "Paquets d’avance · " + draft.spares);
             hint.setText(showPack ? draft.remaining == 0 ? draft.sparesUnknown ? "Une recharge au placard ?"
-                : draft.spares > 0 ? "Une réserve peut être ouverte" : "État suggéré · Épuisé"
-                : draft.remaining <= 1 ? "État suggéré · Un peu" : "État suggéré · Assez" : "");
+                : draft.spares > 0 ? "Une réserve peut être ouverte" : "État suggéré · Vide"
+                : draft.remaining <= 1 ? "État suggéré · Presque fini" : "État suggéré · Assez" : "");
             hint.setVisibility(showPack ? View.VISIBLE : View.GONE);
             packState.run();
         };
@@ -1261,41 +1382,28 @@ final class StockExperience {
             caption.run();
         });
         host.add(fields, adoptPack, 4);
-        LinearLayout precise=host.column();
-        while(fields.getChildCount()>0){
-            View child=fields.getChildAt(0);fields.removeViewAt(0);precise.addView(child);
-        }
-        precise.setVisibility(draft.packChanged||detail(p).has("pack")?View.VISIBLE:View.GONE);
-        host.add(fields,host.label("Une recharge d’avance ?",15,PURPLE,true),6);
-        LinearLayout reserve=host.row();
-        for(int i=0;i<3;i++){
-            int n=i;
-            TextView choice=host.action(i==0?"Aucune":i==1?"Une":"Plusieurs",LAVENDER,PURPLE,()->{
-                if(n<2){draft.spares=n;draft.sparesChanged=true;draft.sparesUnknown=false;caption.run();}
-                else precise.setVisibility(View.VISIBLE);
+        java.util.function.IntConsumer chooseSpare=n->{
+            draft.sparesUnknown=n<0;
+            draft.spares=Math.max(0,n);
+            draft.sparesChanged=true;
+            caption.run();
+            reserve.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        };
+        for(int i=0;i<numbers.length;i++){
+            int n=i-1;
+            TextView choice=host.action(n<0?"?":String.valueOf(n),LAVENDER,PURPLE,()->{
+                if(n<3){chooseSpare.accept(n);return;}
+                android.widget.NumberPicker picker=new android.widget.NumberPicker(host);
+                picker.setMinValue(3);picker.setMaxValue(99);picker.setWrapSelectorWheel(false);
+                picker.setValue(Math.max(3,Math.min(99,draft.spares)));
+                new AlertDialog.Builder(host).setTitle("Combien d’avance ?").setView(picker)
+                    .setPositiveButton("Choisir",(dialog,which)->{picker.clearFocus();chooseSpare.accept(picker.getValue());})
+                    .setNegativeButton("Retour",null).show();
             });
-            choice.setTextSize(14);
-            reserve.addView(choice,host.weightWithEnd(i<2?4:0));
+            choice.setPadding(0,0,0,0);choice.setMinimumHeight(host.dp(48));
+            numbers[i]=choice;
+            reserve.addView(choice,host.weightWithEnd(i<4?5:0));
         }
-        fields.addView(reserve);
-        fields.addView(spares);
-        host.add(fields,host.action("Comptage détaillé  ⌄",CARD,PURPLE,()->{
-            precise.setVisibility(precise.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
-        }),4);
-        fields.addView(precise);
-        host.add(precise,host.label("Réserve · paquets fermés",15,PURPLE,true),8);
-        precise.addView(stepper(host.label("Ajuster la réserve",14,INK,true), "paquets d’avance", delta -> {
-            draft.spares = Math.max(0, Math.min(99, draft.spares + delta));
-            draft.sparesChanged = true;
-            draft.sparesUnknown = false;
-            caption.run();
-        }));
-        if (host.snapshot.optBoolean("supportsStockNeeds")) host.add(fields, host.action("Réserve · Je ne sais pas", CARD, MUTED, () -> {
-            draft.spares = 0;
-            draft.sparesChanged = true;
-            draft.sparesUnknown = true;
-            caption.run();
-        }), 2);
         host.add(fields, hint, 3);
         if (detail(p).has("pack")) host.add(fields, host.action("Ne plus relever ce pack", CARD, MUTED, () -> {
             draft.packChanged = false;
@@ -1371,6 +1479,7 @@ final class StockExperience {
     }
 
     void quick(Product p) {
+        if(house.archived(p)){open(p);return;}
         Rect from = homePosition(p.key());
         observe(p, "soon", new Draft(), host::showNotice, result -> {
             host.draw();
@@ -1402,7 +1511,7 @@ final class StockExperience {
         int slot = favouriteSlot(product.key());
         if (slot >= 0) {
             boolean quick = favourite(host, slot).quick();
-            new AlertDialog.Builder(host).setTitle(shortName(product))
+            new FoyerStyle.Menu(host).setTitle(shortName(product))
                     .setItems(new String[]{quick ? "Ouvrir les trois états" : "Appui direct · signaler Un peu",
                             "Changer le produit de cet emplacement"}, (dialog, option) -> {
                         if (option == 0) saveFavourite(slot, product, !quick);
@@ -1412,22 +1521,19 @@ final class StockExperience {
         }
         String[] slots = new String[DEFAULTS.length];
         for (int i = 0; i < slots.length; i++) slots[i] = "Remplacer " + favourite(host, i).label();
-        new AlertDialog.Builder(host).setTitle("Épingler " + shortName(product))
+        new FoyerStyle.Menu(host).setTitle("Épingler " + shortName(product))
                 .setItems(slots, (dialog, index) -> saveFavourite(index, product, false)).show();
     }
 
     private void productOptions(Product product) {
-        new AlertDialog.Builder(host).setTitle(shortName(product))
-                .setItems(new String[]{"Voir l’état et la réserve", favouriteSlot(product.key()) < 0 ? "Ajouter aux favoris" : "Régler le favori"},
-                        (dialog, option) -> { if (option == 0) open(product); else configure(product); })
-                .show();
+        location(product,host::draw);
     }
 
     private void chooseReplacement(int slot) {
         List<Product> results = new ArrayList<>(host.catalogue.values());
         results.removeIf(p -> favouriteSlot(p.key()) >= 0);
         String[] labels = results.stream().map(Product::label).toArray(String[]::new);
-        new AlertDialog.Builder(host).setTitle("Choisir un nouveau favori")
+        new FoyerStyle.Menu(host).setTitle("Choisir un nouveau favori")
                 .setItems(labels, (dialog, index) -> saveFavourite(slot, results.get(index), false)).show();
     }
 
@@ -1442,6 +1548,9 @@ final class StockExperience {
         boolean resume = inProgress(audit);
         prefs().edit().putString("stock_audit", audit.toString())
                 .putString("stock_audit_label", resume ? resumeLabel(audit) : "")
+            .putInt("tour_total",resume?audit.optJSONArray("keys").length():0)
+            .putInt("tour_done",resume?section(audit,"done").length():0)
+            .putString("tour_next",resume&&!audit.optBoolean("summary")?nextStopLabel(audit):"")
                 .apply();
         scheduleWidget();
     }
@@ -1465,7 +1574,11 @@ final class StockExperience {
         List<Integer> codes = new ArrayList<>();
         options.add("Non précisé");
         codes.add(-1);
-        for (int a=0;a<HouseMap.ROOMS.length;a++) for(int b=0;b<HouseMap.SHELVES[a].length;b++) {
+        for(int a=0;a<HouseMap.DETAILS.length;a++)for(int b=0;b<HouseMap.DETAILS[a].length;b++){
+            int code=HouseMap.spot(a,b);
+            codes.add(code);options.add(HouseMap.address(code));
+        }
+        for (int a=0;a<HouseMap.SHELVES.length;a++) for(int b=0;b<HouseMap.SHELVES[a].length;b++) {
             codes.add(10*a+b);
             options.add(HouseMap.address(10*a+b));
         }
@@ -1474,7 +1587,7 @@ final class StockExperience {
         for(int i=0;i<3;i++) {
             int field=i;
             TextView select=host.action(HouseMap.address(values[i])+"  ⌄",LAVENDER,PURPLE,()->{});
-            select.setOnClickListener(v->new AlertDialog.Builder(host).setTitle(names[field])
+            select.setOnClickListener(v->new FoyerStyle.Menu(host).setTitle(names[field])
                 .setItems(options.subList(field==0?1:0,options.size()).toArray(new String[0]),(d,n)->{
                     values[field]=codes.get(n+(field==0?1:0));
                     select.setText(HouseMap.address(values[field])+"  ⌄");
@@ -1482,58 +1595,163 @@ final class StockExperience {
             host.add(form,host.label(names[i],14,INK,true),9);
             host.add(form,select,3);
         }
+        int[] periods={0,3,7,14,30,60,90};
+        String[] periodLabels={"Auto · environ "+HouseMap.cadence(p.key())+" j","3 jours","1 semaine","2 semaines","1 mois","2 mois","3 mois"};
+        int[] rhythm={Math.max(0,java.util.Arrays.binarySearch(periods,prefs().getInt("stock_cadence_"+p.key(),0)))};
+        TextView pace=host.action(periodLabels[rhythm[0]]+"  ⌄",LAVENDER,PURPLE,()->{});
+        pace.setOnClickListener(v->new FoyerStyle.Menu(host).setTitle("Rythme habituel")
+            .setItems(periodLabels,(d,i)->{rhythm[0]=i;pace.setText(periodLabels[i]+"  ⌄");}).show());
+        host.add(form,host.label("Priorités sur ce téléphone",14,INK,true),9);
+        host.add(form,pace,3);
+        host.add(form,host.label("Plus tôt si le produit manque, plus tard si tu as de la réserve.",13,MUTED,false),3);
         android.widget.CheckBox ignore=new android.widget.CheckBox(host);
         ignore.setChecked(house.excluded(p));
         ignore.setText("Retirer des prochains tours");
         ignore.setMinimumHeight(host.dp(48));
         host.add(form,ignore,8);
-        host.add(form,host.label(host.snapshot.has("stockPlaces") ? "Emplacements partagés avec le foyer" :
+        host.add(form,host.label(host.snapshot.optBoolean("supportsRoomDetails") ? "Emplacements partagés avec le foyer" :
             "Emplacements sur ce téléphone",13,MUTED,false),3);
         ScrollView scroll=new ScrollView(host);
         scroll.addView(form);
         new AlertDialog.Builder(host).setTitle(p.label()).setView(scroll).setNegativeButton("Retour",null)
-            .setPositiveButton("Enregistrer",(d,i)->house.save(p,values[0],values[1],values[2],ignore.isChecked(),changed)).show();
+            .setPositiveButton("Enregistrer",(d,i)->house.save(p,values[0],values[1],values[2],ignore.isChecked(),()->{
+                prefs().edit().putInt("stock_cadence_"+p.key(),periods[rhythm[0]]).apply();
+                changed.run();
+            })).show();
     }
 
-    private List<Product> products(String room, boolean express) {
+    private int cadence(Product p){
+        int custom=prefs().getInt("stock_cadence_"+p.key(),0);
+        int base=custom>0?custom:HouseMap.cadence(p.key());
+        int learned=detail(p).optInt("usualDays",0);
+        int days=custom==0&&learned>0?Math.max(base/2,Math.min(base*2,(base+learned)/2)):base;
+        if(STATE_LOW.contains(state(p))||"check".equals(need(p)))return Math.min(days,2);
+        if(detail(p).optInt("spares",0)>1)days+=days/2;
+        return days;
+    }
+    private boolean due(Product p){
+        if(postponed(p)||listed(p)||house.excluded(p)||!house.routine(p))return false;
+        long age=daysSince(p);
+        if(age<0)return true;
+        return age>=cadence(p);
+    }
+    private double urgency(Product p){
+        long age=daysSince(p);
+        double weight=age<0?1+9.0/cadence(p):(age+1.0)/cadence(p);
+        return (STATE_LOW.contains(state(p))?100:0)+("check".equals(need(p))?20:0)+weight;
+    }
+    private String reason(Product p){
+        if(listed(p))return listState(p);
+        if(STATE_LOW.contains(state(p)))return "Dernier relevé bas · "+checked(p);
+        if(daysSince(p)<0)return "Premier repère · tous les "+cadence(p)+" j environ";
+        return checked(p)+" · rythme indicatif "+cadence(p)+" j";
+    }
+
+    void rememberRoute(){
+        if(host.snapshot==null||host.catalogue.isEmpty())return;
+        Route route=route(freePlaces(),0,Collections.emptySet());
+        var edit=prefs().edit();
+        for(Product p:host.catalogue.values()){
+            int place=house.reserve(p);
+            edit.putString("stock_where_"+p.key(),HouseMap.name(place>=0?place:house.code(p)));
+        }
+        if(route.rows().isEmpty())edit.remove("stock_suggested").remove("stock_suggested_id");
+        else{
+            Product first=route.rows().get(0);
+            int place=route.stops().optInt(first.key());
+            int n=route.rows().size();
+            Set<String> furniture=new java.util.LinkedHashSet<>();
+            for(Product p:route.rows())furniture.add(HouseMap.furniture(route.stops().optInt(p.key())));
+            edit.putString("stock_suggested",HouseMap.title(HouseMap.ROOMS[HouseMap.zone(place)])+" · "+n+" · "+String.join(", ",furniture))
+                .putString("stock_suggested_id",first.key());
+        }
+        edit.apply();
+    }
+    private record Route(List<Product> rows,JSONObject stops){}
+    private Route route(Set<Integer> selected,int mode,Set<String> omit){
+        List<Product> rows=new ArrayList<>();
         List<String> order=house.order();
-        Comparator<Product> route=Comparator.<Product>comparingInt(p->order.indexOf(house.room(p)))
-            .thenComparingInt(house::code).thenComparingInt(this::priority).thenComparing(Product::label);
-        List<Product> rows=host.catalogue.values().stream().filter(p->!house.excluded(p))
-            .filter(p->room.equals(HouseMap.ALL)||room.equals(house.room(p)))
-            .filter(p->!express||priority(p)<5||"unknown".equals(state(p))||!suggestion(p).isEmpty())
-            .sorted(express ? Comparator.comparingInt(this::priority).thenComparing(route) : route)
-            .limit(express?6:Long.MAX_VALUE).collect(Collectors.toList());
-        if(express) rows.sort(route);
-        return rows;
+        JSONObject stops=new JSONObject();
+        for(Product p:host.catalogue.values()){
+            if(house.excluded(p)||!house.routine(p)||omit.contains(p.key()))continue;
+            if(mode==0&&!due(p))continue;
+            if(mode==2&&house.reserve(p)<0&&!STATE_LOW.contains(state(p))&&detail(p).isNull("spares")&&HouseMap.cadence(p.key())>7)continue;
+            int stop=-1;
+            if(mode>=2&&selected.contains(house.reserve(p)))stop=house.reserve(p);
+            if(stop<0)for(int n:house.places(p))if(n>=0&&selected.contains(n)){stop=n;break;}
+            if(stop<0)continue;
+            edit(stops,p.key(),stop);rows.add(p);
+        }
+        Comparator<Product> byNeed=Comparator.comparingDouble(this::urgency).reversed().thenComparing(Product::label);
+        if(mode==0){
+            rows.sort(byNeed);
+            if(!rows.isEmpty()){
+                int first=HouseMap.zone(stops.optInt(rows.get(0).key()));
+                int adjacent=switch(first){case 0->3;case 3->0;case 1->4;case 4->1;default->-1;};
+                List<Product> picks=new ArrayList<>();
+                for(int target:new int[]{first,adjacent}){
+                    if(target<0||!picks.isEmpty()&&picks.size()>=4)break;
+                    for(Product p:rows)if(picks.size()<6&&HouseMap.zone(stops.optInt(p.key()))==target)picks.add(p);
+                }
+                rows=picks;
+            }
+        }
+        rows.sort(Comparator.<Product>comparingInt(p->order.indexOf(HouseMap.ROOMS[HouseMap.zone(stops.optInt(p.key()))]))
+            .thenComparingInt(p->stops.optInt(p.key())).thenComparing(byNeed));
+        return new Route(rows,stops);
     }
-
-    private String roomAt(JSONArray keys, int index) {
-        return house.room(host.catalogue.get(keys.optString(index)));
+    private Set<Integer> places(String room){
+        Set<Integer> result=new java.util.TreeSet<>();
+        for(Product p:host.catalogue.values())if(house.routine(p)&&!house.excluded(p))
+            for(int n:house.places(p))if(n>=0&&(room.equals(HouseMap.ALL)||room.equals(HouseMap.ROOMS[HouseMap.zone(n)])))result.add(n);
+        return result;
     }
-
+    private Set<Integer> freePlaces(){
+        Set<Integer> free=places(HouseMap.ALL);
+        JSONArray active=host.snapshot==null?null:host.snapshot.optJSONArray("activeRooms");
+        for(int i=0;active!=null&&i<active.length();i++)free.removeAll(places(active.optString(i)));
+        return free;
+    }
+    private List<Product> products(String room,boolean express){
+        return route(places(room),express?0:1,Collections.emptySet()).rows();
+    }
+    private int stop(JSONObject session,Product p){
+        JSONObject stops=session.optJSONObject("stops");
+        int n=stops==null?-1:stops.optInt(p.key(),-1);
+        return HouseMap.valid(n)?n:house.code(p);
+    }
+    private String roomAt(JSONObject session,int index){
+        String key=session.optJSONArray("keys").optString(index);
+        Product p=host.catalogue.get(key);
+        return p==null?"Autres":HouseMap.ROOMS[HouseMap.zone(stop(session,p))];
+    }
     private int[] score(JSONObject session,String room) {
         JSONArray keys=session.optJSONArray("keys");
         JSONObject done=session.optJSONObject("done");
         int count=0,total=0;
-        for(int i=0;keys!=null&&i<keys.length();i++) if(room.equals(roomAt(keys,i))) {
+        for(int i=0;keys!=null&&i<keys.length();i++) if(room.equals(roomAt(session,i))) {
             total++;
             if(done!=null&&done.has(keys.optString(i)))count++;
         }
         return new int[]{count,total};
     }
 
+    private String nextStopLabel(JSONObject session){
+        Product p=host.catalogue.get(session.optJSONArray("keys").optString(session.optInt("index")));
+        return p==null?"":HouseMap.name(stop(session,p));
+    }
     private String resumeLabel(JSONObject session) {
         JSONArray keys=session.optJSONArray("keys");
         if(keys==null||keys.length()==0)return "";
         if(session.optBoolean("summary"))return "Bilan · à terminer";
-        String room=roomAt(keys,session.optInt("index"));
+        String room=roomAt(session,session.optInt("index"));
         int[] counts=score(session,room);
         return room+" · "+counts[0]+"/"+counts[1];
     }
 
-    private void planOrder() {
+    private void planOrder(Runnable back) {
         List<String> names=house.order();
+        names.removeIf(room->places(room).isEmpty());
         showSheet("Ordre du tour",(dialog,body)->{
             Runnable[] redraw=new Runnable[1];
             redraw[0]=()->{
@@ -1571,96 +1789,227 @@ final class StockExperience {
                     host.add(body,line,4);
                 }
                 host.add(body,host.action("Garder cet ordre",PURPLE,CARD,()->{
-                    house.order(names);dialog.dismiss();launchAudit();
+                    house.order(names);dialog.dismiss();back.run();
                 }),10);
             };
             redraw[0].run();
         });
     }
 
-    void launchAudit() {
+    void launchAudit(){
         if(host.snapshot==null)return;
-        showSheet("Tu es où ?",(dialog,body)->{
-            host.add(body,host.label("Nao · "+Nao.say("tour"),15,INK,false),3);
+        new TourPlan().show();
+    }
+    private final class TourPlan {
+        final Set<Integer> all=places(HouseMap.ALL);
+        final Set<Integer> selected=freePlaces();
+        final Set<String> omit=new HashSet<>();
+        final String[] modes={"Petit tour","Grand tour","Réserves"};
+        final TextView[] tabs=new TextView[2];
+        TextView reserveFilter;
+        int previousMode;
+        int mode;
+        boolean manual;
+        LinearLayout list;
+        TextView start,preview;
+        Dialog dialog;
+        void show(){
+            showSheet("Le tour avec Nao",false,(d,controls,scroll,body,footer)->{
+                dialog=d;list=body;
+                LinearLayout bar=host.row();
+                for(int i=0;i<2;i++){
+                    int m=i;
+                    TextView tab=host.action(modes[i],LAVENDER,PURPLE,()->{mode=m;manual=false;omit.clear();refresh();});
+                    tab.setTextSize(14);tab.setPadding(0,0,0,0);tabs[i]=tab;
+                    bar.addView(tab,host.weightWithEnd(i<2?4:0));
+                }
+                controls.addView(bar);
+            reserveFilter=host.action("Vérifier les réserves",Color.TRANSPARENT,PURPLE,()->{
+                if(mode==2)mode=previousMode;else{previousMode=mode;mode=2;}
+                manual=false;omit.clear();refresh();
+            });
+            host.add(controls,reserveFilter,0);
+                preview=host.action("",Color.TRANSPARENT,PURPLE,this::chooseProducts);
+                start=host.action("",PURPLE,CARD,()->{
+                    Route r=route(selected,mode==2&&manual?3:mode,omit);
+                    if(r.rows().isEmpty())return;
+                    d.dismiss();beginSelection(modes[mode],mode==0,r);
+                });
+                host.add(footer,preview,0);host.add(footer,start,0);refresh();
+            });
+        }
+        void refresh(){
+            list.removeAllViews();
+            reserveFilter.setText(mode==2?"✓ Réserves uniquement · retirer le filtre":"Vérifier les réserves");
+            for(int i=0;i<2;i++){
+                tabs[i].setSelected(i==(mode==2?previousMode:mode));
+                tabs[i].setTextColor(i==(mode==2?previousMode:mode)?CARD:PURPLE);
+                tabs[i].setBackground(host.round(i==(mode==2?previousMode:mode)?PURPLE:LAVENDER,15));
+            }
+            Route current=route(selected,mode==2&&manual?3:mode,omit);
+            int size=current.rows().size();
+            int rooms=(int)current.rows().stream().map(p->HouseMap.zone(current.stops().optInt(p.key()))).distinct().count();
+            String phrase=mode==2?"On compte les recharges encore fermées.":
+                mode==1?"On fait le tour meuble par meuble. Choisis où commencer.":
+                size==0?"Rien de pressé. Choisis Grand tour pour tout voir.":
+                "Direction "+HouseMap.title(HouseMap.ROOMS[HouseMap.zone(current.stops().optInt(current.rows().get(0).key()))])+" · "+size+" à vérifier.";
+            Nao.talk(list,mode==2?Nao.LOOK:mode==1?Nao.MAP:Nao.COMPASS,"Notre maison",phrase,null);
             JSONObject previous=audit();
-            if(inProgress(previous))host.add(body,host.action("Continuer · "+resumeLabel(previous),PURPLE,CARD,()->{
+            if(inProgress(previous))host.add(list,host.action("Reprendre · "+resumeLabel(previous),PALE_GREEN,GREEN,()->{
                 dialog.dismiss();resumeAudit();
             }),4);
-            var active=host.snapshot.optJSONArray("activeRooms");
-            List<String> names=house.order();
-            Set<String> lit=new HashSet<>();
-            for(String room:names)if(prefs().getInt("stock_wins_"+room,0)>0)lit.add(room);
-            TourHouse album=new TourHouse(host,names,lit,"");
-            body.addView(album,new LinearLayout.LayoutParams(-1,host.dp(99)));
-            if(!lit.isEmpty()){
-                String next=lit.size()<2?"Encore une pièce pour les fleurs":lit.size()<4?"Drapeau à 4 pièces":lit.size()<6?"Guirlande à 6 pièces":"Maison fleurie et illuminée";
-                album.setOnClickListener(v->{
-                    ClayMotion.burst(album,true);
-                    new AlertDialog.Builder(host).setTitle("Notre maison · "+lit.size()+" pièces")
-                        .setMessage(String.join(" · ",lit)+"\n\n"+next+"\nLes décors sont conservés sur ce téléphone.")
-                        .setPositiveButton("Fermer",null).show();
+            LinearLayout top=host.row();
+            top.addView(host.label("Je suis dans…",17,INK,true),host.weight());
+            top.addView(host.action(selected.isEmpty()?"Tout cocher":"Tout décocher",Color.TRANSPARENT,PURPLE,()->{
+                if(selected.isEmpty())selected.addAll(all);else selected.clear();omit.clear();refresh();
+            }));
+            list.addView(top);
+            JSONArray active=host.snapshot.optJSONArray("activeRooms");
+            if(active!=null&&active.length()>0){
+                Set<Integer> free=freePlaces();
+                if(free.isEmpty())host.add(list,host.label("Le reste du foyer vérifie déjà ces pièces.",14,MUTED,false),5);
+                else if(!free.equals(selected))host.add(list,host.action("Prendre les pièces libres",PALE_GREEN,GREEN,()->{
+                    selected.clear();selected.addAll(free);manual=false;omit.clear();refresh();
+                }),5);
+                else host.add(list,host.label("J’ai laissé de côté les pièces déjà en cours.",14,GREEN,false),5);
+            }
+            for(String room:house.order()){
+                Set<Integer> codes=places(room);
+                if(codes.isEmpty())continue;
+                int count=(int)codes.stream().filter(selected::contains).count();
+                int n=(int)current.rows().stream().filter(p->codes.contains(current.stops().optInt(p.key()))).count();
+                boolean full=codes.size()==count;
+                boolean visited=prefs().getInt("stock_wins_"+room,0)>0;
+                boolean busy=false;
+                for(int k=0;active!=null&&k<active.length();k++)if(room.equals(active.optString(k)))busy=true;
+                LinearLayout tile=host.row();tile.setGravity(Gravity.CENTER_VERTICAL);
+                tile.setBackground(host.round(count==0?CARD:PALE_GREEN,18));
+                TextView check=host.action(full?"✓":count>0?"−":"○",Color.TRANSPARENT,count>0?GREEN:MUTED,()->{
+                    if(full)selected.removeAll(codes);else selected.addAll(codes);
+                    refresh();
                 });
-                album.setContentDescription("Voir les décors de la maison · "+next);
+                check.setTextSize(21);check.setSelected(full);
+                check.setContentDescription((full?"Retirer ":"Inclure ")+HouseMap.title(room));
+                tile.addView(check,new LinearLayout.LayoutParams(host.dp(48),host.dp(60)));
+                LinearLayout info=host.column();
+                info.addView(host.label(HouseMap.title(room)+(visited?"  ✓":""),16,INK,true));
+                String sub=busy?"Déjà sur l’autre téléphone":count==0?"Non sélectionnée":n==0?"Aucune carte retenue":n+(n==1?" produit":" produits");
+                info.addView(host.label(sub+(count>0&&!full?" · sélection partielle":""),13,busy?AMBER:MUTED,false));
+                tile.addView(info,host.weight());
+                CupboardScene art=new CupboardScene(host,room,codes.iterator().next(),false);
+                tile.addView(art,new LinearLayout.LayoutParams(host.dp(90),host.dp(63)));
+                tile.addView(host.label("›  ",22,GREEN,true));
+                tile.setOnClickListener(v->roomSheet(room,codes));
+                host.add(list,tile,6);
             }
-            int total=products(HouseMap.ALL,false).size();
-            int fast=products(HouseMap.ALL,true).size();
-            if(fast>0)host.add(body,host.action("Tour rapide · "+fast+" produits",PALE_GREEN,GREEN,()->{
-                dialog.dismiss();beginAudit(HouseMap.ALL,true);
+            if(mode==0)host.add(list,host.label("Jusqu’à six produits à revoir, dans une ou deux zones proches.",13,MUTED,false),9);
+            sharedTourOption(list,dialog);
+            host.add(list,host.action("Ordre des pièces",Color.TRANSPARENT,PURPLE,()->{dialog.dismiss();planOrder(this::show);}),6);
+            List<Product> hidden=host.catalogue.values().stream().filter(house::excluded).filter(house::routine).collect(Collectors.toList());
+            if(!hidden.isEmpty())host.add(list,host.action("Produits retirés · "+hidden.size(),CARD,PURPLE,()->
+                new FoyerStyle.Menu(host).setTitle("Modifier un produit").setItems(hidden.stream().map(Product::label).toArray(String[]::new),
+                    (d,i)->location(hidden.get(i),this::show)).show()),4);
+            preview.setText("Choisir les produits"+(omit.isEmpty()?"":" · "+omit.size()+" écartés")+"  ›");
+            preview.setEnabled(!selected.isEmpty());
+            start.setEnabled(size>0);start.setAlpha(size>0?1:.6f);
+            start.setText(size==0?selected.isEmpty()?"Cochez une pièce":"Aucun produit retenu":
+                "Partir · "+size+(size==1?" carte":" cartes")+" · "+rooms+(rooms==1?" zone":" zones"));
+        }
+        void roomSheet(String room,Set<Integer> codes){
+            showSheet(HouseMap.title(room),false,(d,controls,scroll,body,footer)->{
+                d.setOnCancelListener(x->show());
+                Set<Integer> chosen=new HashSet<>(codes);chosen.retainAll(selected);
+                int initial=chosen.isEmpty()?codes.iterator().next():chosen.iterator().next();
+                CupboardScene illustration=new CupboardScene(host,room,initial,true);
+                body.addView(illustration,-1,host.dp(155));
+                host.add(body,host.label("Touche un meuble pour voir son contenu. Coche les rangements à visiter.",14,MUTED,false),5);
+                LinearLayout rows=host.column();
+                java.util.Map<Integer,TextView> targets=new java.util.LinkedHashMap<>();
+                illustration.explore(target->{
+                    List<Integer> hits=codes.stream().filter(k->HouseMap.furniture(k).equals(HouseMap.furniture(target)))
+                        .collect(Collectors.toList());
+                    if(hits.isEmpty()){
+                        host.showNotice("Aucun produit suivi à cet endroit.");
+                        return;
+                    }
+                    if(hits.size()==1){targets.get(hits.get(0)).performClick();return;}
+                    illustration.point(hits.get(0));
+                    new FoyerStyle.Menu(host).setTitle(HouseMap.furniture(target))
+                        .setItems(hits.stream().map(HouseMap::name).toArray(String[]::new),
+                            (a,n)->targets.get(hits.get(n)).performClick())
+                        .setNegativeButton("Retour",null).show();
+                });
+                Runnable[] draw=new Runnable[1];
+                draw[0]=()->{
+                    rows.removeAllViews();
+                    for(int code:codes){
+                        LinearLayout row=host.row();
+                        boolean on=chosen.contains(code);
+                        TextView select=host.action(on?"✓":"○",on?PALE_GREEN:CARD,GREEN,()->{
+                            if(!chosen.add(code))chosen.remove(code);
+                            illustration.point(code);draw[0].run();
+                        });
+                        select.setContentDescription((on?"Retirer ":"Choisir ")+HouseMap.name(code));
+                        row.addView(select,new LinearLayout.LayoutParams(host.dp(48),host.dp(54)));
+                        List<Product> group=host.catalogue.values().stream().filter(house::routine).filter(p->!house.excluded(p))
+                            .filter(p->Arrays.stream(house.places(p)).anyMatch(k->k==code)).collect(Collectors.toList());
+                        TextView title=host.action(HouseMap.name(code)+" · "+group.size()+"  ›",on?PALE_GREEN:CARD,INK,()->{
+                            illustration.point(code);
+                            String[] labels=group.stream().map(p->shortName(p)+" · "+displayState(state(p))+
+                                (house.reserve(p)==code?" · réserve":"")).toArray(String[]::new);
+                            new FoyerStyle.Menu(host).setTitle(HouseMap.name(code)).setItems(labels,(a,n)->{
+                                d.dismiss();open(group.get(n),()->roomSheet(room,codes));
+                            }).setPositiveButton("Vérifier ici",(a,n)->{
+                                selected.clear();selected.add(code);mode=1;omit.clear();d.dismiss();show();
+                            }).setNegativeButton("Retour",null).show();
+                        });
+                        targets.put(code,title);row.addView(title,host.weight());host.add(rows,row,5);
+                    }
+                };
+                draw[0].run();body.addView(rows);
+            host.add(footer,host.action("Démarrer dans cette pièce",LAVENDER,PURPLE,()->{
+                Route r=route(chosen.isEmpty()?codes:chosen,mode==2?2:1,Collections.emptySet());
+                if(r.rows().isEmpty()){host.showNotice("Aucun produit ici.");return;}
+                d.dismiss();beginSelection(room,false,r);
             }),4);
-            List<Product> mission=products(HouseMap.ALL,false).stream()
-                .filter(p->"refill".equals(need(p))||"check".equals(need(p)))
-                .limit(6).collect(Collectors.toList());
-            if(!mission.isEmpty())host.add(body,host.action("Mission · "+mission.size()+
-                (mission.size()==1?" réserve à vérifier":" réserves à vérifier"),LAVENDER,PURPLE,()->{
-                dialog.dismiss();beginSelection("Réserves",true,mission);
-            }),4);
-            for(String room:names) {
-                int count=products(room,false).size();
-                if(count==0)continue;
-                int quick=products(room,true).size();
-                boolean occupied=false;
-                for(int j=0;active!=null&&j<active.length();j++)if(active.optString(j).equals(room))occupied=true;
-                LinearLayout tile=host.row();
-                tile.setBackground(host.round(CARD,17));tile.setPadding(host.dp(6),host.dp(7),host.dp(7),host.dp(7));
-                ClayScene icon=ClayScene.add(tile,HouseMap.icon(room),47);
-                icon.setClickable(false);icon.setLongClickable(false);icon.setFocusable(false);
-                LinearLayout copy=host.column();
-                copy.addView(host.label(room,17,INK,true));
-                int times=prefs().getInt("stock_wins_"+room,0);
-                String sub=occupied?"Tour en cours à deux":count+" produits"+(times>0?"  ·  Déjà visitée":"");
-                long avg=prefs().getLong("stock_duration_"+room,0);
-                if(!occupied&&times>=3&&avg>0)sub+=" · ≈ "+Math.max(1,Math.round(avg/60000f))+" min";
-                copy.addView(host.label(sub,13,occupied?AMBER:MUTED,false));
-                tile.addView(copy,host.weight());
-                Runnable start=()->{dialog.dismiss();beginAudit(room,false);};
-                tile.setOnClickListener(v->start.run());tile.setFocusable(true);
-                icon.setOnClickListener(v->start.run());
-                if(quick>0&&quick<count)tile.addView(host.action("Express · "+quick,LAVENDER,PURPLE,()->{
-                    dialog.dismiss();beginAudit(room,true);
-                }));
-                else tile.addView(host.action("Tout  ›",LAVENDER,PURPLE,start));
-                host.add(body,tile,6);
+                host.add(footer,host.action("Garder ces rangements",PURPLE,CARD,()->{
+                    selected.removeAll(codes);selected.addAll(chosen);d.dismiss();show();
+                }),4);
+            });
+        }
+        void chooseProducts(){
+            Route pool=route(selected,mode==2?3:1,Collections.emptySet());
+            if(pool.rows().isEmpty())return;
+            Set<String> picks=route(selected,mode==2&&manual?3:mode,omit).rows().stream().map(Product::key).collect(Collectors.toSet());
+            boolean[] flags=new boolean[pool.rows().size()];String[] choices=new String[flags.length];
+            for(int i=0;i<flags.length;i++){
+                Product p=pool.rows().get(i);flags[i]=picks.contains(p.key());
+                choices[i]=p.label()+"\n"+HouseMap.address(pool.stops().optInt(p.key()))+" · "+reason(p);
             }
-            host.add(body,host.action("Toute la maison · "+total,PURPLE,CARD,()->{
-                dialog.dismiss();beginAudit(HouseMap.ALL,false);
-            }),10);
-            host.add(body,host.action("Ordre des pièces",LAVENDER,PURPLE,this::planOrder),6);
-            List<Product> excluded=host.catalogue.values().stream().filter(house::excluded).collect(Collectors.toList());
-            if(!excluded.isEmpty())host.add(body,host.action("Produits retirés · "+excluded.size(),CARD,PURPLE,()->
-                new AlertDialog.Builder(host).setTitle("Modifier un produit").setItems(excluded.stream().map(Product::label).toArray(String[]::new),
-                    (d,i)->location(excluded.get(i),this::launchAudit)).show()),4);
-            sharedTourOption(body,dialog);
-        });
+            new AlertDialog.Builder(host).setTitle("Mes cartes").setMultiChoiceItems(choices,flags,(dlg,i,on)->flags[i]=on)
+                .setPositiveButton("Garder",(d,n)->{
+                    if(mode!=2)mode=1;manual=true;omit.clear();
+                    for(int i=0;i<flags.length;i++)if(!flags[i])omit.add(pool.rows().get(i).key());
+                    refresh();
+                }).setNegativeButton("Retour",null).show();
+        }
     }
 
     void beginAudit(String room) { beginAudit(room,true); }
 
     private void beginAudit(String room,boolean express) {
         if(!supported()){host.showNotice("Actualise la liste pour faire le tour.");return;}
-        beginSelection(room,express,products(room,express));
+        Set<Integer> area=places(room);
+        if(express){
+            area.retainAll(freePlaces());
+            if(area.isEmpty()){launchAudit();return;}
+        }
+        Route r=route(area,express?0:1,Collections.emptySet());
+        beginSelection(room,express,r);
     }
 
-    private void beginSelection(String room,boolean express,List<Product> rows){
+    private void beginSelection(String room,boolean express,Route selection){
+        List<Product> rows=selection.rows();
         if(!supported()){host.showNotice("Actualise la liste pour faire le tour.");return;}
         if(rows.isEmpty()){
             host.showNotice("Aucun produit prioritaire ici.");
@@ -1673,7 +2022,7 @@ final class StockExperience {
         Runnable start=()->{
             lastUndo=null;
             auditDirection=1;
-            persist(object("label",room,"keys",keys,"index",0,"done",new JSONObject(),"summary",false,
+            persist(object("label",room,"stops",selection.stops(),"keys",keys,"index",0,"done",new JSONObject(),"summary",false,
                 "initial",initial,"express",express,"started",System.currentTimeMillis(),"id",UUID.randomUUID().toString()));
             resumeAudit();
         };
@@ -1689,7 +2038,7 @@ final class StockExperience {
         cardStarted=android.os.SystemClock.elapsedRealtime();
         host.draw();
         JSONObject a=audit();
-        if(prefs().getInt("stock_deck_mode",0)!=0&&a.has("keys")&&!a.optBoolean("summary"))host.announceStockVisit(roomAt(a.optJSONArray("keys"),a.optInt("index")));
+        if(prefs().getInt("stock_deck_mode",0)!=0&&a.has("keys")&&!a.optBoolean("summary"))host.announceStockVisit(roomAt(a,a.optInt("index")));
     }
 
     private void tutorial(LinearLayout body) {
@@ -1698,7 +2047,7 @@ final class StockExperience {
         host.add(card,host.label("Carte d’essai · stock fictif",15,PURPLE,true),0);
         Nao.add(card,Nao.POINT,100);
         host.add(card,host.label("Glisse ici pour essayer",20,INK,true),5);
-        host.add(card,host.label("Les gestes ont changé. Gauche pour Assez, haut pour Un peu, droite pour Épuisé. Reviens au centre pour annuler.",15,MUTED,false),5);
+        host.add(card,host.label("Les gestes ont changé. Gauche pour Assez, haut pour Presque fini, droite pour Vide. Reviens au centre pour annuler.",15,MUTED,false),5);
         TextView stamp=host.label("",20,GREEN,true);stamp.setGravity(Gravity.CENTER);host.add(card,stamp,8);
         host.add(body,card,6);
         TextView[] buttons=new TextView[3];
@@ -1730,14 +2079,18 @@ final class StockExperience {
     private String lastName="";
     private TextView syncStatus;
     private Nao tourGuide;
+    private int priorStop=-1;
+    private String priorRoom="";
+    private boolean spareFound;
     private void roomAdvice(String room,int[] counts){
         int index=java.util.Arrays.asList(HouseMap.ROOMS).indexOf(room);
         String event=switch(index){case 0->"kitchen";case 1->"bath";case 2->"clean";case 3->"cupboard";default->"tour";};
         LinearLayout p=host.column();
         int pad=host.dp(14);p.setPadding(pad,pad,pad,pad);
-        Nao.talk(p,Nao.POINT,room,Nao.say(event),null);
+        String phrase=house.hint("tips",room,Nao.say(event));
+        Nao.talk(p,Nao.POINT,HouseMap.title(room),phrase,null);
         int left=Math.max(0,counts[1]-counts[0]);
-        host.add(p,host.label(left==0?"Pièce vérifiée !":left==1?"Encore un produit dans cette pièce.":left+" produits à vérifier dans cette pièce.",16,INK,true),5);
+        host.add(p,host.label(left==0?"Toutes les cartes de cette étape sont vérifiées !":left==1?"Encore un produit dans cette pièce.":left+" produits à vérifier dans cette pièce.",16,INK,true),5);
         new android.app.AlertDialog.Builder(host).setView(p).setPositiveButton("En route",null).show();
     }
 
@@ -1810,7 +2163,7 @@ final class StockExperience {
         section(session,"done").keys().forEachRemaining(checked::put);
         new AlertDialog.Builder(host).setTitle("Passer la main ?")
             .setMessage((remote==null?"":"Le parcours partagé précédent sera remplacé. ")+
-                "Sur l’autre téléphone, actualise Stock puis ouvre Par pièce. Le parcours est disponible 24 h. Les brouillons restent ici.")
+                "Sur l’autre téléphone, ouvre Stock, puis le tour avec Nao. Le parcours est disponible 24 h. Les brouillons restent ici.")
             .setNegativeButton("Annuler",null).setPositiveButton("Partager",(d,i)->{
                 dialog.dismiss();
                 host.changeStock(object("type","share-tour","keys",session.optJSONArray("keys"),"checked",checked,
@@ -1829,7 +2182,7 @@ final class StockExperience {
                 int[] count=score(session,room);
                 if(count[1]>0&&count[0]==count[1])lit.add(room);
             }
-            body.addView(new TourHouse(host,house.order(),lit,roomAt(keys,session.optInt("index"))),
+            body.addView(new TourHouse(host,house.order(),lit,roomAt(session,session.optInt("index"))),
                 new LinearLayout.LayoutParams(-1,host.dp(115)));
             for(String room:house.order()){
                 int[] count=score(session,room);
@@ -1837,20 +2190,20 @@ final class StockExperience {
                 host.add(body,host.action(room+" · "+count[0]+"/"+count[1]+(lit.contains(room)?"  ✓":"  ›"),
                     lit.contains(room)?PALE_GREEN:CARD,lit.contains(room)?GREEN:INK,()->{
                         dialog.dismiss();
-                        for(int i=0;i<keys.length();i++)if(roomAt(keys,i).equals(room)&&!done.has(keys.optString(i))){
+                        for(int i=0;i<keys.length();i++)if(roomAt(session,i).equals(room)&&!done.has(keys.optString(i))){
                             jumpTo(session,i);return;
                         }
                         auditContents(session);
                     }),4);
             }
             if(!session.optBoolean("summary")){
-                String current=roomAt(keys,session.optInt("index"));
+                String current=roomAt(session,session.optInt("index"));
                 List<String> hold=new ArrayList<>();
                 JSONArray reordered=new JSONArray();
                 int start=-1;
                 for(int n=0;n<keys.length();n++){
                     String k=keys.optString(n);
-                    if(!done.has(k)&&current.equals(roomAt(keys,n)))hold.add(k);
+                    if(!done.has(k)&&current.equals(roomAt(session,n)))hold.add(k);
                     else{
                         if(start<0&&!done.has(k)&&!section(session,"skipped").has(k))start=reordered.length();
                         reordered.put(k);
@@ -1886,6 +2239,7 @@ final class StockExperience {
     }
 
     private void moveInTour(JSONObject session,Product p){
+        section(session,"stops").remove(p.key());
         if(host.working())return;
         JSONArray keys=session.optJSONArray("keys");
         int index=session.optInt("index");
@@ -1923,7 +2277,7 @@ final class StockExperience {
         boolean summary=session.optBoolean("summary");
         int index=Math.max(0,Math.min(keys.length()-1,session.optInt("index")));
         JSONObject done=section(session,"done");
-        String room=roomAt(keys,index);
+        String room=roomAt(session,index);
         int[] counts=score(session,room);
         LinearLayout header=host.row();
         tourGuide=Nao.add(header,summary?(done.length()==keys.length()?Nao.WIN:Nao.PEN):
@@ -1933,7 +2287,7 @@ final class StockExperience {
             tourGuide.setContentDescription("Conseil de Nao pour cette pièce");
             tourGuide.setOnClickListener(v->roomAdvice(room,counts));
         }
-        TextView title=host.label(summary?"Notre bilan":room,20,INK,true);
+        TextView title=host.label(summary?"Notre bilan":HouseMap.title(room),20,INK,true);
         title.setAccessibilityHeading(true);
         header.addView(title,host.weight());
         header.addView(host.action(summary?"Fermer":"Pause",LAVENDER,PURPLE,()->{
@@ -1968,7 +2322,7 @@ final class StockExperience {
         String revisit=session.optString("revisit");
         if(!revisit.isEmpty()){
             List<Integer> revisitIndices=new ArrayList<>();
-            for(int j=0;j<keys.length();j++)if(revisit.equals(roomAt(keys,j))&&section(session,"skipped").has(keys.optString(j))
+            for(int j=0;j<keys.length();j++)if(revisit.equals(roomAt(session,j))&&section(session,"skipped").has(keys.optString(j))
                 &&!done.has(keys.optString(j)))revisitIndices.add(j);
             if(!revisitIndices.isEmpty())host.add(body,host.action(revisit+" · Revoir "+revisitIndices.size()+
                 (revisitIndices.size()==1?" produit passé":" produits passés"),LAVENDER,PURPLE,()->{
@@ -2019,31 +2373,61 @@ final class StockExperience {
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
         var config=host.getResources().getConfiguration();
         boolean shortScreen=config.screenHeightDp/Math.max(1f,config.fontScale)<690;
-        TextView address=host.action(house.shelf(p)+"  ⌄",LAVENDER,PURPLE,()->{
+        int here=stop(session,p);
+        String place=HouseMap.name(here);
+        LinearLayout guide=host.row();
+        CupboardScene scene=new CupboardScene(host,room,here,true);
+        header.removeView(tourGuide);
+        LinearLayout locationControls=host.column();
+        locationControls.setGravity(Gravity.CENTER_HORIZONTAL);
+        locationControls.addView(tourGuide,host.dp(54),host.dp(54));
+        int width=Math.min(shortScreen?160:201,Math.round(config.screenWidthDp*.48f));
+        guide.addView(scene,new LinearLayout.LayoutParams(host.dp(width),host.dp(Math.round(width*.62f))));
+        if(priorStop!=here&&priorStop>=0){
+            if(priorRoom.equals(room))scene.from(priorStop);
+            OutingMotion.enter(tourGuide,priorStop<here?-45:45,8);
+        }
+        priorRoom=room;priorStop=here;
+        TextView address=host.action(place+"  ⌄",LAVENDER,PURPLE,()->{
             if(!host.working())location(p,()->moveInTour(session,p));
         });
-        address.setContentDescription("Modifier le rangement · "+room+" · "+house.shelf(p));
-        host.add(body,address,7);
+        address.setContentDescription("Modifier le rangement · "+room+" · "+place);
+        locationControls.addView(address,new LinearLayout.LayoutParams(-1,-2));
+        guide.addView(locationControls,host.weight());
+        host.add(body,guide,0);
+        scene.setOnClickListener(v->{
+            scene.point(here);
+            tourGuide.react(Nao.POINT);
+            new AlertDialog.Builder(host).setTitle(HouseMap.title(room)).setMessage(directions(p,here))
+                .setPositiveButton("J’y suis",null).show();
+        });
         View visual=productArt(p);
-        hero.addView(visual,new LinearLayout.LayoutParams(-1,host.dp(shortScreen?98:Math.min(190,config.screenHeightDp/5))));
+        hero.addView(visual,new LinearLayout.LayoutParams(-1,host.dp(shortScreen?76:Math.min(138,config.screenHeightDp/6))));
         TextView productTitle=host.label(shortName(p),24,INK,true);
         productTitle.setGravity(Gravity.CENTER);
         productTitle.setAccessibilityHeading(true);
-        productTitle.setContentDescription(room+", "+house.shelf(p)+", "+p.label()+", "+counts[0]+" sur "+counts[1]+" vérifiés");
+        productTitle.setContentDescription(room+", "+place+", "+p.label()+", "+counts[0]+" sur "+counts[1]+" vérifiés");
         host.add(hero,productTitle,2);
         String saved=done.optString(p.key());
         String hint=listed(p)?listState(p):!saved.isEmpty()?"Dans ce tour · "+displayState(saved):
-            "unknown".equals(state(p))?"Il en reste combien ?":displayState(state(p))+" · "+checked(p);
+            "unknown".equals(state(p))?switch(p.key()){
+                case "toiletPaper","paperTowels"->"Combien de rouleaux restent-ils ?";
+                case "coffee"->"Des dosettes pour demain matin ?";
+                case "showerGel","shampoo","dishSoap","detergent"->"Le flacon est presque vide ?";
+                case "hairAccessories"->"Il reste des élastiques ou des chouchous ?";
+                case "toothpaste"->"Le tube arrive au bout ?";
+                default->"Il en reste assez ?";}:displayState(state(p))+" · "+checked(p);
         TextView caption=host.label(hint,14,listed(p)?GREEN:MUTED,false);
         caption.setGravity(Gravity.CENTER);
         host.add(hero,caption,4);
-        String count=quantity(p);
-        if(house.reserve(p)>=0)count+=(count.isEmpty()?"":" · ")+HouseMap.address(house.reserve(p));
+        String count="";
+        if(here!=house.code(p))count+=(count.isEmpty()?"":" · ")+"En usage → "+HouseMap.address(house.code(p));
+        if(house.reserve(p)>=0&&house.reserve(p)!=here)count+=(count.isEmpty()?"":" · ")+"Réserve → "+HouseMap.address(house.reserve(p));
         if(!count.isEmpty()){
             TextView detail=host.label(count,13,MUTED,false);detail.setGravity(Gravity.CENTER);
             host.add(hero,detail,3);
         }
-        if(house.second(p)>=0)host.add(hero,host.label("Aussi · "+HouseMap.address(house.second(p)),13,MUTED,false),3);
+        if(house.second(p)>=0&&house.second(p)!=here)host.add(hero,host.label("Aussi · "+HouseMap.address(house.second(p)),13,MUTED,false),3);
         FrameLayout stack=new FrameLayout(host);
         stack.setClipChildren(false);
         int nextIndex=nextIndex(session,index);
@@ -2063,7 +2447,7 @@ final class StockExperience {
         stamp.setBackground(host.round(0xF9FFFFFF,20));stamp.setPadding(host.dp(14),host.dp(8),host.dp(14),host.dp(8));
         stamp.setVisibility(View.INVISIBLE);
         stack.addView(stamp,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-        host.add(body,stack,8);
+        host.add(body,stack,3);
         if(auditOrigin!=null) {OutingMotion.from(hero,auditOrigin,true);auditOrigin=null;}
         else if(auditDirection!=0)OutingMotion.enter(hero,auditDirection*34,4);
         auditDirection=0;
@@ -2082,30 +2466,48 @@ final class StockExperience {
             draft.sparesUnknown = existing.optBoolean("sparesUnknown", draft.sparesUnknown);
             draft.revision = existing.optString("revision", draft.revision);
         }
+        TextView finish=host.action("Garder pour "+HouseMap.name(house.code(p))+"  ›",PALE_GREEN,GREEN,()->{
+            if(hero.isAttachedToWindow())finishAtUse(session,p);
+        });
+        boolean separate=here==house.reserve(p)&&!done.has(p.key());
+        finish.setVisibility(separate&&draft.sparesChanged?View.VISIBLE:View.GONE);
         draft.onChange = () -> {
+            finish.setVisibility(separate&&draft.sparesChanged?View.VISIBLE:View.GONE);
             edit(draftsByProduct, p.key(), object("remaining", draft.remaining, "total", draft.total, "spares", draft.spares,
                 "packChanged", draft.packChanged, "clearPack", draft.clearPack, "sparesChanged", draft.sparesChanged,
                 "sparesUnknown", draft.sparesUnknown, "revision", draft.revision));
             persist(session);
         };
         LinearLayout quantitiesPanel=quantities(p,draft);
-        host.add(body, quantitiesPanel, 4);
-        if (detail(p).optInt("spares") > 0) host.add(body, host.action("Ouvrir une recharge", CARD, GREEN, () -> {
+        if(separate)quantitiesPanel.addView(finish,2);
+        boolean refill=detail(p).optInt("spares")>0;
+        if(refill)host.add(body,host.action("Ouvrir une recharge · "+detail(p).optInt("spares")+" en réserve",STATE_LOW.contains(state(p))?GREEN:CARD,STATE_LOW.contains(state(p))?CARD:GREEN,()->{
             if(!hero.isAttachedToWindow()||!auditOpen)return;
+            if(draft.edited()){host.showNotice("Enregistre ton comptage avec un état avant d’ouvrir une recharge.");return;}
             host.queueTour(object("type", "open-spare", "product", p.key(), "expected", draft.revision), result -> {
                 JSONObject previous = draftsByProduct.optJSONObject(p.key());
                 draftsByProduct.remove(p.key());
-                saveAuditReply(session, p, "enough", index, previous, result);
+                saveAuditReply(session, p, "enough", index, previous, result, true);
             }, host::showNotice);
         }), 5);
+        if(!separate&&!draft.edited()){
+            quantitiesPanel.setVisibility(View.GONE);
+            TextView spare=host.action("Réserve · "+(draft.sparesUnknown?"à vérifier":draft.spares+" d’avance")+"  ⌄",Color.TRANSPARENT,PURPLE,()->{});
+            spare.setOnClickListener(v->{OutingMotion.layout(body);spare.setVisibility(View.GONE);quantitiesPanel.setVisibility(View.VISIBLE);});
+            hero.setOnClickListener(v->{if(spare.isShown())spare.performClick();});
+            hero.setContentDescription(shortName(p)+" · toucher pour compter la réserve");
+            host.add(body,spare,2);
+        }
+        host.add(body,quantitiesPanel,2);
         TextView error=host.label("",14,ROSE,true);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setVisibility(View.GONE);
         host.add(body,error,0);
         LinearLayout answers=host.row();
         answers.setBaselineAligned(false);
         TextView[] buttons=new TextView[3];
         boolean[] locked={false};
-        Consumer<String> failed=message->{locked[0]=false;error.setText(message);error.requestRectangleOnScreen(new Rect(0,0,error.getWidth(),host.dp(56)));};
+        Consumer<String> failed=message->{locked[0]=false;error.setVisibility(View.VISIBLE);error.setText(message);error.requestRectangleOnScreen(new Rect(0,0,error.getWidth(),host.dp(56)));};
         java.util.function.IntConsumer respond=i->{
             if(locked[0]||!hero.isAttachedToWindow()||!auditOpen)return;
             if(host.working()){failed.accept("Lecture en cours, réessaie dans un instant.");return;}
@@ -2113,7 +2515,7 @@ final class StockExperience {
             String answer=STATES[i];
             observe(p,answer,draft,failed,reply->{
                 JSONObject previous=draftsByProduct.optJSONObject(p.key());draftsByProduct.remove(p.key());
-                saveAuditReply(session,p,answer,index,previous,reply);
+                saveAuditReply(session,p,answer,index,previous,reply,false);
             });
         };
         for(int i=0;i<3;i++){
@@ -2125,25 +2527,11 @@ final class StockExperience {
             buttons[i]=button;
             answers.addView(button,host.weightWithEnd(i<2?5:0));
         }
-        if(p.label().toLowerCase(java.util.Locale.FRENCH).matches(".*(shampo|gel douche|liquide|vaisselle|spray|lessive|huile|lait|savon|flacon|après-shamp).*")){
-            LinearLayout fields=(LinearLayout)quantitiesPanel.getChildAt(1);
-            LinearLayout levels=host.row();
-            String[] options={"Plein","Moitié","Fond","Vide"};
-            int[] equivalents={0,0,1,2};
-            for(int i=0;i<4;i++){
-                int n=equivalents[i];
-                TextView choice=host.action(options[i],tint(STATES[n]),ink(STATES[n]),()->respond.accept(n));
-                choice.setContentDescription(options[i]+", répondre "+RESPONSES[n]);
-                choice.setTextSize(13);choice.setPadding(0,0,0,0);
-                levels.addView(choice,host.weightWithEnd(i<3?4:0));
-            }
-            fields.addView(levels,0);
-            fields.addView(host.label("Plein ou moitié = Assez · Fond = Un peu · Vide = Épuisé",13,MUTED,false),0);
-        }
-        if(gestures)TourGesture.attach(hero,stamp,buttons,respond);
+        if(gestures)TourGesture.attach(hero,stamp,buttons,respond,page);
+        host.add(page,host.label(here==house.reserve(p)?"Vérifie aussi le produit ouvert, ou passe à plus tard":"Ce qu’il reste dans le produit ouvert",13,INK,true),3);
         host.add(page,answers,4);
         LinearLayout nav=host.row();
-        TextView undo=host.action(lastUndo==null?"Cartes":"↶ Annuler",Color.TRANSPARENT,PURPLE,()->{
+        TextView undo=host.action(lastUndo==null?"Parcours":"↶ Annuler",Color.TRANSPARENT,PURPLE,()->{
             if(lastUndo==null)auditContents(session);
             else if(!host.working()){Runnable revert=lastUndo;lastUndo=null;revert.run();}
         });
@@ -2153,9 +2541,50 @@ final class StockExperience {
             if(!locked[0]&&hero.isAttachedToWindow())skip(session,p.key());
         }),host.weight());
         host.add(page,nav,2);
-        if(next!=null&&!house.room(next).equals(room))host.add(body,host.label("Ensuite · "+house.room(next),14,MUTED,true),6);
-        if(next!=null&&house.room(next).equals(room)&&!house.shelf(p).equals(house.shelf(next)))
-            host.add(body,host.label("Ensuite · "+house.shelf(next),14,MUTED,true),6);
+        if(next!=null&&here!=stop(session,next))host.add(body,host.label("Ensuite → "+HouseMap.address(stop(session,next)),14,MUTED,true),6);
+    }
+
+    // Keep an unopened count as a draft until the open product has actually been seen.
+    private void finishAtUse(JSONObject session,Product p){
+        if(host.working()||!auditOpen)return;
+        JSONArray keys=session.optJSONArray("keys");
+        int index=session.optInt("index");
+        JSONObject stops=section(session,"stops");
+        edit(stops,p.key(),house.code(p));
+        section(session,"skipped").remove(p.key());
+        List<String> remaining=new ArrayList<>();
+        JSONArray ordered=new JSONArray();
+        for(int i=0;i<keys.length();i++){
+            String id=keys.optString(i);
+            if(i==index)continue;
+            if(i<index)ordered.put(id);else remaining.add(id);
+        }
+        // Place this card next to others in the same cupboard, or after the selected stops.
+        int insert=remaining.size();
+        for(int i=0;i<remaining.size();i++){
+            Product next=host.catalogue.get(remaining.get(i));
+            if(next!=null&&stop(session,next)==house.code(p)){insert=i;break;}
+        }
+        remaining.add(insert,p.key());
+        for(String id:remaining)ordered.put(id);
+        edit(session,"keys",ordered);
+        int next=index;
+        while(next<ordered.length()&&!ordered.optString(next).equals(p.key())&&
+            (section(session,"done").has(ordered.optString(next))||section(session,"skipped").has(ordered.optString(next))))next++;
+        jumpTo(session,next);
+        host.showNotice("Réserve en brouillon · à confirmer avec le produit ouvert");
+    }
+
+    private String directions(Product p,int here){
+        List<String> info=new ArrayList<>();
+        info.add("Ici · "+HouseMap.name(here));
+        if(here!=house.code(p))info.add("Produit · "+HouseMap.address(house.code(p)));
+        if(house.reserve(p)>=0&&house.reserve(p)!=here)info.add("Réserve · "+HouseMap.address(house.reserve(p)));
+        for(int n:new int[]{house.second(p),house.extra(p)})if(n>=0&&n!=here)info.add("Aussi · "+HouseMap.address(n));
+        String note=house.hint("notes",p.key(),"");
+        if(!note.isEmpty())info.add(note);
+        info.add(reason(p));
+        return String.join("\n",info);
     }
 
     private JSONObject section(JSONObject session, String key) {
@@ -2167,7 +2596,7 @@ final class StockExperience {
         return values;
     }
 
-    private void saveAuditReply(JSONObject session, Product p, String state, int index, JSONObject priorDraft, JSONObject reply) {
+    private void saveAuditReply(JSONObject session, Product p, String state, int index, JSONObject priorDraft, JSONObject reply, boolean opened) {
         JSONObject done = section(session, "done");
         JSONObject observations = section(session, "observations");
         JSONObject skipped = section(session, "skipped");
@@ -2177,10 +2606,17 @@ final class StockExperience {
         skipped.remove(p.key());
         section(session,"received").remove(p.key());
         edit(done, p.key(), state);
-        edit(observations,p.key(),object("quantity",reply.has("queued")?"":quantity(p)));
+        boolean changed=priorDraft!=null&&priorDraft.optBoolean("sparesChanged");
+        int spareCount=changed?(priorDraft.optBoolean("sparesUnknown")?-1:priorDraft.optInt("spares")):detail(p).optInt("spares",-1);
+        if(opened&&reply.has("queued"))spareCount=Math.max(0,spareCount-1);
+        String report=spareCount<0?"":spareCount+" d’avance";
+        if(priorDraft!=null&&priorDraft.optBoolean("packChanged"))
+            report=priorDraft.optInt("remaining")+" sur "+priorDraft.optInt("total")+(report.isEmpty()?"":" · "+report);
+        edit(observations,p.key(),object("quantity",reply.has("queued")?report:quantity(p),"spares",spareCount));
         verifiedMotion = !state.equals(old);
-        auditResponse = "✓ " + displayState(state);
-        auditResponseInk = ink(state);
+        auditResponse = "✓ " + (opened?"Recharge ouverte · rachat évité":displayState(state)) + (spareCount>0?" · "+spareCount+" d’avance":"");
+        auditResponseInk = spareCount>0?GREEN:ink(state);
+        spareFound=spareCount>0;
         Runnable restore=()->{
             JSONObject active = audit();
             if (!session.optString("id").equals(active.optString("id"))) return;
@@ -2228,17 +2664,24 @@ final class StockExperience {
             Product product = host.catalogue.get(products.optString(i));
             if (product == null) continue;
             indices.add(i);
-            names.add(house.room(product)+" · "+product.label() + " · " + (section(session,"received").has(product.key())?"Reçu du foyer":done.has(product.key()) ? "Vérifié"
+            names.add(HouseMap.address(stop(session,product))+" · "+product.label() + " · " + (section(session,"received").has(product.key())?"Reçu du foyer":done.has(product.key()) ? "Vérifié"
                 : value(session.optJSONObject("drafts"), product.key()).length() > 0 ? "Comptage en cours" : "À vérifier"));
         }
-        new AlertDialog.Builder(host).setTitle("Cartes du tour")
-            .setItems(names.toArray(String[]::new), (dialog, position) -> {
-                auditDirection = Integer.compare(indices.get(position), session.optInt("index"));
-                edit(session, "index", indices.get(position));
-                edit(session, "summary", false);
-                persist(session);
-                host.draw();
-            }).setNegativeButton("Retour", null).show();
+        showSheet("Voir le parcours",(dialog,body)->{
+            String prior="";
+            for(int j=0;j<indices.size();j++){
+                int pos=indices.get(j);
+                Product p=host.catalogue.get(products.optString(pos));
+                String place=HouseMap.address(stop(session,p));
+                if(!place.equals(prior))host.add(body,host.label(place,15,GREEN,true),10);
+                prior=place;
+                String status=section(session,"received").has(p.key())?"Reçu du foyer":done.has(p.key())?"✓ Vérifié":
+                    section(session,"skipped").has(p.key())?"Mis de côté":"À vérifier";
+                host.add(body,productRow(p,status,()->{
+                    dialog.dismiss();jumpTo(session,pos);
+                }),5);
+            }
+        });
     }
 
     private int nextIndex(JSONObject session,int from) {
@@ -2274,13 +2717,26 @@ final class StockExperience {
         }
     }
 
+    private Set<Integer> finishedStops(JSONObject session){
+        JSONArray keys=session.optJSONArray("keys");
+        JSONObject done=section(session,"done");
+        Set<Integer> complete=new java.util.LinkedHashSet<>(),open=new HashSet<>();
+        for(int i=0;i<keys.length();i++){
+            Product p=host.catalogue.get(keys.optString(i));
+            if(p==null)continue;
+            (done.has(p.key())?complete:open).add(stop(session,p));
+        }
+        complete.removeAll(open);
+        return complete;
+    }
+
     private void advance(JSONObject session, int direction) {
         if(host.working())return;
         JSONArray keys=session.optJSONArray("keys");
         int old=session.optInt("index");
         collectUpdates(session,old);
         int index=nextIndex(session,old);
-        String room=roomAt(keys,old);
+        String room=roomAt(session,old);
         int[] counts=score(session,room);
         long now=android.os.SystemClock.elapsedRealtime();
         JSONObject durations=section(session,"durations");
@@ -2299,27 +2755,30 @@ final class StockExperience {
             editor.apply();
         }
         OutingMotion.Snapshot departing=OutingMotion.Snapshot.take(auditCard);
+        Product previousProduct=host.catalogue.get(keys.optString(old));
+        boolean cupboardDone=previousProduct!=null&&finishedStops(session).contains(stop(session,previousProduct));
         String confirmation=auditResponse;
         auditResponse="";
         auditDirection=direction;
         auditCompleteMotion=index>=keys.length();
-        edit(session,"revisit",auditCompleteMotion||!room.equals(roomAt(keys,index))?room:null);
+        edit(session,"revisit",auditCompleteMotion||!room.equals(roomAt(session,index))?room:null);
         edit(session,"summary",auditCompleteMotion);
         edit(session,"index",auditCompleteMotion?old:index);
         persist(session);
         host.draw();
         if(auditCompleteMotion)host.announceStockVisit(null);
-        else if(!room.equals(roomAt(keys,index)))host.announceStockVisit(roomAt(keys,index));
+        else if(!room.equals(roomAt(session,index)))host.announceStockVisit(roomAt(session,index));
         if(departing!=null)departing.depart(host.motionViewport(),auditResponseInk==ROSE?58:auditResponseInk==AMBER?0:-58,
             auditResponseInk==AMBER?-49:5,confirmation,auditResponseInk);
         Nao guide=tourGuide;
         if(guide!=null){
-            int response=earned?Nao.WIN:auditResponseInk==ROSE?Nao.SHOP:auditResponseInk==AMBER?Nao.PEN:
+            int response=spareFound?Nao.LOVE:earned?Nao.WIN:cupboardDone?Nao.LOVE:auditResponseInk==ROSE?Nao.SHOP:auditResponseInk==AMBER?Nao.PEN:
                 auditResponseInk==MUTED?Nao.THINK:Nao.LOVE;
             guide.post(()->{if(guide.isAttachedToWindow())guide.react(response);});
         }
+        spareFound=false;
+        if(cupboardDone&&guide!=null)ClayMotion.burst(guide,earned);
         if(earned&&syncStatus!=null){
-            ClayMotion.burst(syncStatus,true);
             host.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
     }
@@ -2340,7 +2799,7 @@ final class StockExperience {
                 String where=HouseMap.address(house.reserve(p)>=0?house.reserve(p):house.code(p));
                 String expected=revision(p);
                 host.add(body,productRow(p,where+" · Combien d’avance ?",()->
-                    new AlertDialog.Builder(host).setTitle(p.label()+" · en réserve")
+                    new FoyerStyle.Menu(host).setTitle(p.label()+" · en réserve")
                         .setItems(new String[]{"Aucune réserve","1 paquet","2 paquets","Autre quantité…"},(d,i)->{
                             if(i==3){open(p);return;}
                             if(host.working())return;
@@ -2407,6 +2866,19 @@ final class StockExperience {
         body.addView(new TourHouse(host,house.order(),lit,""),new LinearLayout.LayoutParams(-1,host.dp(115)));
         if(done.length()==all.length())host.add(body,host.label("Nao · "+Nao.say("done"),15,INK,true),5);
         if(!lit.isEmpty()) host.add(body,host.label("★  "+String.join(" · ",lit),15,GREEN,true),4);
+        Set<Integer> complete=finishedStops(session);
+        if(!complete.isEmpty()){
+            TextView stamps=host.label(complete.size()+(complete.size()==1?" rangement vérifié":" rangements vérifiés")+" dans ce parcours",15,GREEN,true);
+            host.add(body,stamps,6);
+            if(auditCompleteMotion)OutingMotion.arrive(stamps);
+        }
+        List<Product> refill=low.stream().filter(p->STATE_LOW.contains(done.optString(p.key()))&&
+            value(session.optJSONObject("observations"),p.key()).optInt("spares",-1)>0).collect(Collectors.toList());
+        if(!refill.isEmpty()){
+            Product first=refill.get(0);
+            int shelf=house.reserve(first)>=0?house.reserve(first):house.code(first);
+            Nao.talk(body,Nao.LOOK,"Avant les courses",shortName(first)+" · tu as indiqué une réserve. Regarde ici avant de racheter → "+HouseMap.address(shelf),null);
+        }
         tourPurchases(body,session,done);
         LinearLayout header = host.row();
         Nao cabinet=Nao.add(header,Nao.PEN,58);
@@ -2418,9 +2890,9 @@ final class StockExperience {
         if(session.optBoolean("shared"))host.add(body,host.label("★ Tour en relais · vérifications réunies",15,GREEN,true),4);
         int received=section(session,"received").length();
         if(received>0)host.add(body,host.action("Déjà vérifiés par le foyer · "+received+"  ›",PALE_GREEN,GREEN,()->auditContents(session)),4);
-        if (empty + soon > 0) host.add(body, host.label(empty + " épuisés · " + soon + " à surveiller", 13, MUTED, false), 3);
+        if (empty + soon > 0) host.add(body, host.label("Produits ouverts · "+empty + " vides · " + soon + " presque finis", 13, MUTED, false), 3);
         low.sort(Comparator.comparingInt(this::priority));
-        summaryGroup(body, session, done, low.stream().filter(p -> done.optString(p.key()).equals("empty")).collect(Collectors.toList()), "Épuisés", ROSE, 0);
+        summaryGroup(body, session, done, low.stream().filter(p -> done.optString(p.key()).equals("empty")).collect(Collectors.toList()), "Produits ouverts vides", ROSE, 0);
         summaryGroup(body, session, done, low.stream().filter(p -> done.optString(p.key()).equals("soon")).collect(Collectors.toList()), "À surveiller", PURPLE, 35);
         summaryGroup(body, session, done, low.stream().filter(p -> !STATE_LOW.contains(done.optString(p.key()))).collect(Collectors.toList()), "Quantités relevées", MUTED, 70);
         if (low.isEmpty() && done.length() > 0) host.add(body, host.label("Rien à signaler parmi les produits vérifiés.", 15, MUTED, false), 8);
@@ -2446,11 +2918,13 @@ final class StockExperience {
         TextView heading = host.label(name, 14, tone, true);
         heading.setAccessibilityHeading(true);
         group.addView(heading);
+        var queued=new StockOutbox(host.access).items();
         for (Product p : products) {
             String count = value(session.optJSONObject("observations"), p.key()).optString("quantity");
             String stock = done.optString(p.key());
             String caption = displayState(stock) + (count.isEmpty() ? "" : " · " + count);
-            if (listed(p)) caption += " · déjà sur la liste";
+            if(queued.stream().anyMatch(item->p.key().equals(item.command().optString("product"))))caption+=" · en attente de partage";
+            else if (listed(p)) caption += " · déjà sur la liste";
             else if(detail(p).optInt("spares")>0)caption+=" · recharge disponible";
             else if(detail(p).isNull("spares"))caption+=" · réserve à vérifier";
             else if (!suggestion(p).isEmpty()) caption += STATE_LOW.contains(stock) ? " · réachat à envisager" : " · vérifier pour le prochain achat";

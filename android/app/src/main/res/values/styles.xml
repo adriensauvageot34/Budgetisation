@@ -5,6 +5,17 @@
         <item name="android:windowBackground">#FAF8F1</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:forceDarkAllowed">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:alertDialogTheme">@style/FoyerAlert</item>
+    </style>
+    <style name="FoyerAlert" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/foyer_sheet</item>
+        <item name="android:colorAccent">#006861</item>
+        <item name="android:buttonBarButtonStyle">@style/FoyerDialogButton</item>
+    </style>
+    <style name="FoyerDialogButton" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#006861</item>
+        <item name="android:minHeight">48dp</item>
     </style>
 </resources>

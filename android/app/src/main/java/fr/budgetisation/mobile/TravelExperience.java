@@ -25,9 +25,9 @@ import static fr.budgetisation.mobile.BudgetWidget.euros;
 
 final class TravelExperience {
 
-    private static final int INK = 0xFF142F39, PURPLE = 0xFF006861, MUTED = 0xFF48616A, PAPER = 0xFFFFFCF8;
-    private static final int BORDER = 0xFFE9D9F0, SAND = 0xFFF9EADB, LAVENDER = 0xFFE1F4EF, GREEN = 0xFF255F4F;
-    private static final int ROSE = 0xFF85324D;
+    private static final int INK=Nao.INK,PURPLE=Nao.SEA,MUTED=FoyerStyle.MUTED,PAPER=FoyerStyle.PAPER;
+    private static final int BORDER=FoyerStyle.BORDER,SAND=Nao.SAND,LAVENDER=Nao.MIST,GREEN=FoyerStyle.GREEN;
+    private static final int ROSE=FoyerStyle.RISK;
     private static final String MASK = "•••• €";
     private final BudgetActivity ui;
     private JSONObject model;
@@ -95,6 +95,9 @@ final class TravelExperience {
             default -> R.drawable.budget_travel;
         };
     }
+    static boolean collected(JSONObject item){
+        return achieved(item)&&(!"flight".equals(artKey(item))||"purchased".equals(item.optString("state")));
+    }
     private static boolean achieved(JSONObject item) {
         if (item == null) return false;
         String status = item.optString("state");
@@ -146,7 +149,16 @@ final class TravelExperience {
         pageDirection = 0;
         visualChanged = privacyChanged = projectChanged = false;
     }
-    private boolean hidden() { return prefs(ui, model).getBoolean("hidden", false); }
+    private boolean hidden() { return false; }
+    static String tip(JSONObject item) {
+        if(item==null)return "On garde le cap sur octobre 2027 !";
+        String label=item.optString("label");
+        if(achieved(item))return label+" · "+state(item)+". Un cap de plus !";
+        if(item.isNull("target"))return "Chaque mois compte. On protège le prochain versement ?";
+        if(item.optLong("needed")>0&&!item.isNull("conditional")&&item.optLong("afterScenario")==0)
+            return label+" à portée si le budget tient.";
+        return "Encore "+euros(item,"remaining")+" pour "+label+".";
+    }
 
     static void setHidden(Context context, JSONObject summary, boolean hidden) {
         prefs(context, summary).edit().putBoolean("hidden", hidden).apply();
@@ -194,22 +206,15 @@ final class TravelExperience {
         Imported balance = imported(data);
         Imported earlier = previousImport;
         previousImport = null;
-        boolean showImported = balance.total != null;
+        boolean showImported=balance.total!=null&&Daily.privateNumber(ui,"asia_savings_cents")==0;
         LinearLayout surface = ui.card(PAPER, SAND, BORDER, 22);
-        TextView heading = ui.text("Chapitre 1 · Asie", 20, INK, true);
-        heading.setAccessibilityHeading(true);
-        LinearLayout title = ui.row();
-        title.addView(heading, ui.weighted());
-        {
-            TextView privacy = button(hidden() ? "Afficher" : "Masquer", () -> {
-                setHidden(ui, model, !hidden());
-                privacyChanged = true;
-                ui.redrawTravel();
-            });
-            privacy.setContentDescription(hidden() ? "Afficher les montants" : "Masquer les montants");
-            title.addView(privacy);
-        }
-        ui.add(surface, title, 0);
+        ui.heading(surface,Daily.countdown(ui),INK);
+        VoyageBalance.update(ui,model);
+        ui.add(surface,ui.money(Daily.savings(ui,data),34,16,INK,true),5);
+        ui.add(surface,ui.text(Daily.provenance(ui)+(Daily.privateNumber(ui,"asia_savings_cents")>0?" · hors billets et équipement":""),14,MUTED,false),3);
+        int pace=Daily.privateNumber(ui,"asia_monthly_cents");
+        if(pace>0)ui.add(surface,ui.text("Rythme prévu · "+money(pace)+" par mois",15,GREEN,true),5);
+        VoyageBalance.show(ui,surface,model);
         JSONArray list = rows(data, "milestones");
         JSONArray projects = rows(data, "projects");
         JSONObject pinned = find(projects, prefs(ui, model).getString("project", ""));
@@ -221,7 +226,7 @@ final class TravelExperience {
             stage(surface, preview, pages);
             String event=hidden()?"travel":Adventure.goalEvent(preview);
             if(!hidden()&&("close".equals(event)||"funded".equals(event))&&Adventure.stale(model))event="stale";
-            String caption=Nao.say(event);
+            String caption="stale".equals(event)?Nao.say(event):tip(preview);
             ui.add(surface,ui.text("Nao   ·   "+caption,15,INK,true),5);
             if(!hidden())souvenirs(surface,list);
         } else Nao.talk(surface,Nao.MAP,"Carnet d’Asie",Nao.say("travel"),null);
@@ -230,11 +235,9 @@ final class TravelExperience {
         if (preview != null) {
             ui.add(surface, ui.text(current ? "Prochaine étape" : "Étape consultée", 12, PURPLE, true), 8);
             milestone(surface, preview, true, true);
-            if(!hidden()&&preview.isNull("target")&&!achieved(preview)&&!preview.isNull("targetRevision")){
-                JSONObject selected=preview;
-                String label=selected.optString("label").toLowerCase(java.util.Locale.FRANCE);
-                ui.add(surface,button(label.contains("billet")?"Estimer le billet":"Estimer cette étape",
-                    ()->ui.estimateTravel(selected)),6);
+            if(!preview.isNull("targetRevision")&&!ui.paymentScope().isEmpty()){
+                JSONObject step=preview;
+                ui.add(surface,ui.homeLink("Dates et versements",R.drawable.budget_calendar,()->new ProjectPlan(ui,step).show()),4);
             }
             String pinnedId = prefs(ui, model).getString("cap", "");
             if (current && !pinnedId.isEmpty() && pinnedId.equals(preview.optString("id"))) {
@@ -258,7 +261,7 @@ final class TravelExperience {
             highlight.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout success = ui.row();
             ImageView purse = ui.clay(art(artKey(milestone)));
-            success.addView(purse, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(32)));
+            success.addView(purse, new LinearLayout.LayoutParams(ui.dp(50), ui.dp(48)));
             success.addView(highlight, ui.weighted());
             ui.add(surface, success, 8);
             highlight.post(() -> { if (!highlight.isShown()) return; OutingMotion.arrive(purse); OutingMotion.pulse(success, GREEN);
@@ -268,42 +271,51 @@ final class TravelExperience {
             crossedLevel = null;
         }
         ui.add(parent, surface, 10);
-        surface = ui.card(PAPER, SAND, BORDER, 20);
-        ui.heading(surface, "Épargne du voyage", INK);
-        if (showImported || !data.isNull("assignedSavings")) {
-            TextView balanceLabel = ui.money(showImported ? money(balance.total) : money(data, "assignedSavings"), 22, 14, INK, true);
-            ui.add(surface, balanceLabel, 9);
-            animateImport(balanceLabel, balance, earlier);
-            if (privacyChanged) OutingMotion.enter(balanceLabel, 0, 3);
-            ui.add(surface, ui.text(showImported ? "Solde des livrets au " + BudgetWidget.shortDate(balance.date)
-                : "Affecté aux cagnottes · solde des livrets à confirmer", 13, MUTED, false), 0);
-        }
-        ui.line(surface, "Versement prévu ce mois-ci", money(data, "reserved"), PURPLE);
-        if (data.optLong("reserved") > 0)
-            ui.add(surface, ui.text("Le montant est réservé dans le budget. Le versement sur le livret reste à vérifier.", 12, MUTED, false), 3);
+        surface = ui.card(PAPER, SAND, BORDER, 18);
+        ui.heading(surface, "Billets et équipement", INK);
+        if(!data.isNull("assignedSavings"))ui.line(surface,"Dans les cagnottes",money(data,"assignedSavings"),INK);
+        if(data.optLong("reserved")>0)ui.line(surface,"Prévu ce mois-ci",money(data,"reserved"),PURPLE);
+        ui.add(surface,ui.text("Les sommes prévues restent à confirmer. Elles ne s’ajoutent pas au solde.",13,MUTED,false),3);
         if (!data.optBoolean("hasUnpriced")) ui.line(surface, "Reste à financer", money(data, "remaining"), INK);
         if (data.optBoolean("hasUnpriced")) {
             int unpriced = data.optInt("unpriced", 1);
-            ui.add(surface, ui.homeLink(unpriced == 1 ? "1 étape à chiffrer  ›" : unpriced + " étapes à chiffrer  ›",
-                0, () -> ui.openSavings(null, true)), 5);
+            ui.add(surface,ui.text(unpriced==1?"1 étape reste à chiffrer":unpriced+" étapes restent à chiffrer",14,MUTED,false),4);
         }
-        if (!showImported && !data.isNull("bankThrough")) ui.add(surface, ui.text("Banque au " + BudgetWidget.shortDate(data.optString("bankThrough")), 12, MUTED, false), 6);
-        if (balance.week != null && balance.week != 0) {
-            ui.add(surface, ui.text("7 derniers jours du relevé · " + money(Math.abs(balance.week))
-                + (balance.week > 0 ? " mis de côté, net" : " retirés, net"), 13, GREEN, true), 6);
+        if(showImported){
+            LinearLayout records=ui.column();
+            ui.add(records,ui.text("Relevés du "+BudgetWidget.shortDate(balance.date)+" · "+money(balance.total),14,INK,true),4);
+            if(balance.week!=null)ui.line(records,"Variation sur sept jours",money(balance.week),INK);
+            if(balance.mixedDates)ui.add(records,ui.text("Les dates des relevés diffèrent.",13,MUTED,false),6);
+            records.setVisibility(View.GONE);
+            ui.add(surface,button("Consulter les relevés  ⌄",()->records.setVisibility(records.isShown()?View.GONE:View.VISIBLE)),4);
+            ui.add(surface,records,0);
         }
-        if (balance.mixedDates) ui.add(surface, ui.text("Les livrets ont des relevés de dates différentes.", 13, MUTED, false), 6);
         ui.add(parent, surface, 10);
         privacyChanged = false;
 
         LinearLayout couple = ui.card(PAPER, SAND, BORDER, 18);
         if (projects.length() > 0) {
             ui.heading(couple, "Nos autres projets", PURPLE);
-            if (pinned != null) milestone(couple, pinned, true, false);
+            if (pinned != null && projects.length()>1) milestone(couple, pinned, true, false);
             ui.add(couple, button((projects.length() == 1 ? "Voir la cagnotte" : "Voir nos " + projects.length() + " cagnottes") + "  ›", () -> ui.openSavings(null, false)), 7);
             ui.add(parent, couple, 10);
         }
         if (data.has("scenario")) ui.add(parent, button("Tester l’effet d’un achat sur les projets", () -> simulateProjects(data)), 8);
+        if(next!=null&&next.optLong("target")>0&&next.optLong("remaining")>0){
+            LinearLayout impact=ui.column(),choices=ui.row();
+            TextView response=ui.text("Choisis ce que tu pourrais mettre de côté pour "+next.optString("label")+".",15,INK,false);
+            ui.add(impact,response,2);
+            long goal=next.optLong("target"),already=next.optLong("acquired");
+            for(int amount:new int[]{5,10,20,50}){
+                choices.addView(button(amount+" €",()->{
+                    long gain=Math.min(amount*100L,next.optLong("remaining"));
+                    response.setText("Si vous versez "+money(gain)+" cette semaine à "+next.optString("label")+" · "+
+                        Math.round(100d*already/goal)+" % → "+Math.min(100,Math.round(100d*(already+gain)/goal))+" %. Aucun versement effectué.");
+                    OutingMotion.pulse(response,GREEN);
+                }),ui.weighted());
+            }
+            ui.add(impact,choices,4);ui.fold(parent,"Et si on économisait cette semaine ?",impact,false);
+        }
         JSONArray postcards = new JSONArray();
         for (int i = 0; i < list.length(); i++) {
             JSONObject item = list.optJSONObject(i);
@@ -318,7 +330,9 @@ final class TravelExperience {
 
     }
 
-    private void simulateProjects(JSONObject journey) {
+    private void simulateProjects(JSONObject journey){simulateProjects(journey,"");}
+    void simulateProjects(JSONObject journey,String amountText) {
+        if(journey==null)return;
         JSONArray choices = new JSONArray();
         for (String section : new String[]{"milestones", "projects"}) {
             JSONArray items = rows(journey, section);
@@ -330,64 +344,130 @@ final class TravelExperience {
         LinearLayout form = ui.column();
         form.setPadding(ui.dp(20), 0, ui.dp(20), 0);
         android.widget.EditText price = new android.widget.EditText(ui);
+        FoyerStyle.input(price);
         price.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        price.setHint("Montant du nouvel achat");
-        price.setSingleLine(true);
-        form.addView(price);
-        android.widget.Spinner priority = new android.widget.Spinner(ui);
-        java.util.List<String> labels = new java.util.ArrayList<>();
-        labels.add("Scénarios alternatifs");
-        for (int i = 0; i < choices.length(); i++) labels.add("Priorité · " + choices.optJSONObject(i).optString("label"));
-        priority.setAdapter(new android.widget.ArrayAdapter<>(ui, android.R.layout.simple_spinner_dropdown_item, labels));
-        priority.setContentDescription("Priorité de financement");
-        ui.add(form, priority, 8);
-        TextView status = ui.text("", 14, ROSE, true);
-        ui.add(form, status, 5);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Financement des projets").setView(form)
-            .setNegativeButton("Retour", null).setPositiveButton("Calculer", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        Nao.talk(form,Nao.THINK,"Nos projets","Quel achat veux-tu comparer ?",null);
+        price.setHint("0 €");price.setTextSize(32);price.setTextColor(INK);
+        price.setSingleLine(true);price.setText(amountText);price.setSelection(price.length());
+        form.addView(price);ui.amountChips(form,price);
+        JSONObject[] chosen={null};
+        if(choices.length()>0){
+            LinearLayout options=ui.column();
+            options.setVisibility(View.GONE);
+            TextView order=button("Comparer chaque projet  ⌄",()->options.setVisibility(options.isShown()?View.GONE:View.VISIBLE));
+            ui.add(form,order,8);ui.add(form,options,3);
+            for(int i=-1;i<choices.length();i++){
+                JSONObject goal=i<0?null:choices.optJSONObject(i);
+                String title=goal==null?"Comparer chaque projet":"Priorité · "+goal.optString("label");
+                ui.add(options,ui.illustratedButton(title,goal==null?R.drawable.budget_travel:art(artKey(goal)),()->{
+                    chosen[0]=goal;order.setText(title+"  ⌄");options.setVisibility(View.GONE);ClayMotion.pop(order,0);
+                }),4);
+            }
+        }
+        TextView status=ui.text("",14,ROSE,true);ui.add(form,status,5);
+        android.widget.ScrollView sheet=new android.widget.ScrollView(ui);sheet.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(ui).setView(sheet)
+            .setNegativeButton("Retour", null).setPositiveButton("Voir l’impact", null).create();
+        View.OnClickListener calculate=new View.OnClickListener(){
+            @Override public void onClick(View v){
             String amount = price.getText().toString().trim();
             if (amount.isEmpty()) amount = "0";
             if (!amount.matches("[0-9]{1,9}([,.][0-9]{1,2})?")) { price.setError("Vérifie le montant."); return; }
-            JSONObject picked = choices.optJSONObject(priority.getSelectedItemPosition() - 1);
+            JSONObject picked=chosen[0];
             JSONObject command = ShoppingApi.object("journeyScenario", ShoppingApi.object("additional", amount,
                 "priority", picked == null ? null : picked.optString("id")));
-            status.setText("Calcul…");
+            status.setText("Calcul…");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            price.setEnabled(false);price.clearFocus();
+            String proposed=amount;
             ui.previewJourney(command, answer -> {
                 if (!dialog.isShowing()) return;
-                dialog.dismiss();
-                showScenario(answer);
-            }, status::setText);
-        }));
-        dialog.show();
+                price.setEnabled(true);status.setText("");
+                showScenario(answer,journey,proposed,dialog,sheet,v1->{
+                    sheet.removeAllViews();sheet.addView(form);sheet.scrollTo(0,0);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Retour");
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("Voir l’impact");
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(this);
+                });
+            },message->{price.setEnabled(true);status.setText(message);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);});
+        }};
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(calculate));
+        dialog.show();ClayMotion.cascade(form);
     }
-
-    private void showScenario(JSONObject answer) {
+    private void showScenario(JSONObject answer,JSONObject journey,String price,AlertDialog result,android.widget.ScrollView scroll,View.OnClickListener revise) {
         JSONObject scenario = answer.optJSONObject("scenario");
         if (scenario == null) return;
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(10));
+        Nao.talk(content,Nao.MAP,"Et nos projets ?","Les sommes déjà mises de côté restent intactes.",null);
         ui.add(content, ui.text("priority".equals(scenario.optString("mode"))
             ? "Marge répartie dans l’ordre choisi" : "Scénarios alternatifs · même marge pour chaque essai", 14, MUTED, true), 4);
         if (scenario.isNull("available")) ui.add(content, ui.text("Base incomplète · financement possible à confirmer.", 14, ROSE, true), 6);
         else ui.line(content, "Marge après le nouvel achat", money(scenario, "available"), INK);
+        if(!scenario.isNull("protectAll")){
+            long max=scenario.optLong("protectAll");
+            long priceCents=scenario.optLong("additional");
+            ui.add(content,ui.text(priceCents<=max?"Les objectifs chiffrés restent couverts.":"Pour tout couvrir, limite cet achat à "+money(max)+".",16,priceCents<=max?GREEN:ROSE,true),6);
+            ui.add(content,ui.text("On conserve de quoi couvrir tous les restes à financer en plus des sommes réservées.",13,MUTED,false),3);
+            if(priceCents>max)ui.add(content,ui.illustratedButton("Garder tous les objectifs · "+money(max),R.drawable.budget_travel,()->{
+                result.dismiss();simulateProjects(journey,java.math.BigDecimal.valueOf(max,2).toPlainString());
+            }),4);
+        }else ui.add(content,ui.text("Chiffre les étapes et vérifie le budget pour connaître la limite qui protège tous les projets.",14,MUTED,false),6);
+        if(scenario.optLong("additional")>0){
+            LinearLayout alternatives=ui.column();ui.add(content,alternatives,2);
+            ui.previewJourney(ShoppingApi.object("amount",price,"occurrences",1),answer2->{
+                if(result.isShowing())ui.addOffsets(alternatives,answer2.optJSONArray("offsets"));
+            },message->{if(result.isShowing())ui.add(alternatives,ui.text(message,13,MUTED,false),2);});
+        }
         for (String section : new String[]{"milestones", "projects"}) {
             JSONArray items = rows(answer, section);
             for (int i = 0; i < items.length(); i++) {
                 JSONObject project = items.optJSONObject(i);
                 if (project == null || achieved(project)) continue;
-                ui.add(content, ui.text(project.optString("label"), 16, PURPLE, true), 10);
-                ui.line(content, "Acquis", money(project, "acquired"), INK);
-                ui.line(content, "Réservé", money(project, "reserved"), INK);
-                ui.line(content, "Possible si le mois tient", money(project, "conditional"), INK);
-                ui.line(content, "Resterait à trouver", money(project, "afterScenario"), INK);
-                if (project.optLong("scenarioLoss") > 0) ui.line(content, "Effet de l’achat sur ce cap", "−" + money(project, "scenarioLoss"), ROSE);
+            LinearLayout tile=ui.column();
+                LinearLayout head=ui.row();
+                head.addView(ui.clay(art(artKey(project))),new LinearLayout.LayoutParams(ui.dp(54),ui.dp(54)));
+                head.addView(ui.text(project.optString("label"),17,INK,true),ui.weighted());
+                ui.add(tile,head,0);
+                long target=project.optLong("target"),loss=project.optLong("scenarioLoss");
+                if(target>0&&!project.isNull("afterScenario")&&!project.isNull("scenarioLoss")){
+                    long after=target-project.optLong("afterScenario");
+                    float a=Math.min(1f,(after+loss)/(float)target),b=Math.min(1f,after/(float)target);
+                    ui.line(tile,"Avant",Math.round(100*a)+" %",MUTED);
+                    ClayMeter.add(tile,a,a,MUTED);
+                    ui.line(tile,"Après",Math.round(100*b)+" %",loss>0?ROSE:GREEN);
+                    ClayMeter.add(tile,a,b,loss>0?ROSE:GREEN);
+                    ui.add(tile,ui.text(loss>0?money(loss)+" de moins à affecter":"Financement inchangé",15,loss>0?ROSE:GREEN,true),6);
+                if(loss>0){
+                    ImageView coin=ui.clay(R.drawable.budget_purse);
+                    head.addView(coin,ui.dp(38),ui.dp(38));
+                    OutingMotion.enter(coin,-64,12);
+                    String delay=project.isNull("delayWeeks")?"Versements insuffisants pour dater le décalage":
+                        project.optInt("delayWeeks")==0?"Même mois de financement":
+                        "Environ "+project.optInt("delayWeeks")+" semaines de plus · "+YearMonth.parse(project.optString("fundedAfter")).format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.FRANCE));
+                    TextView due=ui.text(delay,14,PURPLE,true);
+                    ui.add(tile,due,4);OutingMotion.enter(due,0,9);
+                }
+                    ui.line(tile,"Reste à trouver",money(project,"afterScenario"),INK);
+                }else ui.add(tile,ui.text(target>0?"Prévision à compléter":"Objectif à chiffrer",14,MUTED,false),5);
+                LinearLayout math=ui.column();
+                ui.line(math,"Acquis",money(project,"acquired"),INK);
+                ui.line(math,"Prévu",money(project,"reserved"),INK);
+                ui.line(math,"Si le budget tient",money(project,"conditional"),INK);
+                math.setVisibility(View.GONE);ui.add(tile,math,4);
+                tile.setOnClickListener(v->math.setVisibility(math.isShown()?View.GONE:View.VISIBLE));
+                ui.add(tile,ui.text("Détail du calcul  ⌄",13,PURPLE,true),4);
+            if(!project.isNull("targetRevision"))ui.add(tile,ui.homeLink("Décaler ou répartir",R.drawable.budget_calendar,()->{
+                result.dismiss();new ProjectPlan(ui,project).show();
+            }),3);
+            ui.add(content,tile,12);
             }
         }
         if (!scenario.isNull("freeAfterProjects")) ui.line(content, "Encore libre pour un autre projet", money(scenario, "freeAfterProjects"), INK);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(ui);
-        scroll.addView(content);
-        new AlertDialog.Builder(ui).setTitle("Financement simulé").setView(scroll).setPositiveButton("Fermer", null).show();
+        scroll.removeAllViews();scroll.addView(content);scroll.scrollTo(0,0);
+        result.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Terminer");
+        TextView edit=result.getButton(AlertDialog.BUTTON_POSITIVE);
+        edit.setEnabled(true);edit.setText("Modifier l’essai");
+        edit.setOnClickListener(revise);
         ClayMotion.cascade(content);
     }
 
@@ -416,7 +496,7 @@ final class TravelExperience {
         LinearLayout row=ui.row();
         for(int i=0;i<list.length();i++){
             JSONObject item=list.optJSONObject(i);
-            if(item==null||!achieved(item))continue;
+            if(item==null||!collected(item))continue;
             boolean purchased="purchased".equals(item.optString("state"));
             ImageView image=ui.clay(art(artKey(item)));
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -445,6 +525,9 @@ final class TravelExperience {
         illustration.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         backdrop.setScaleX(1.09f); backdrop.setScaleY(1.09f);
         BayScene sky = new BayScene(ui);
+        int packed=0;
+        for(int i=0;i<pages.length();i++)if(collected(pages.optJSONObject(i)))packed++;
+        sky.milestones(packed);
         illustration.addView(sky, new FrameLayout.LayoutParams(-1, -1));
         if (pageDirection != 0 || visualChanged) sky.takeOff();
         String mood=hidden()?"travel":Adventure.goalEvent(item);
@@ -453,13 +536,28 @@ final class TravelExperience {
         FrameLayout.LayoutParams center = new FrameLayout.LayoutParams(ui.dp(118), ui.dp(119), Gravity.BOTTOM|Gravity.START);
         center.setMargins(ui.dp(27),0,0,ui.dp(6));
         illustration.addView(bag, center);
+        sky.luggage(packed,pages.length());
+        int count=0;
+        for(int i=0;i<pages.length();i++){
+            JSONObject reward=pages.optJSONObject(i);
+            if(!collected(reward))continue;
+            String symbol=artKey(reward);
+            if(!java.util.Arrays.asList("passport","backpack","flight").contains(symbol))continue;
+            ImageView icon=ui.clay(art(symbol));
+            icon.setContentDescription(reward.optString("label")+" · "+state(reward));
+            FrameLayout.LayoutParams slot=new FrameLayout.LayoutParams(ui.dp(39),ui.dp(39),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            slot.bottomMargin=ui.dp(10+count*29);slot.setMarginStart(ui.dp(8));
+            illustration.addView(icon,slot);
+            if(crossed!=null&&crossed.optString("id").equals(reward.optString("id")))OutingMotion.enter(icon,42,-20);
+            if(++count==3)break;
+        }
         Runnable launchPlane = () -> {
             sky.takeOff();
             bag.react(Nao.FLY);
             ClayMotion.burst(bag, false);
         };
         View detailLayer = null;
-        if (item != null && (!hidden() || achieved(item))) {
+        if (item != null && !collected(item) && !"flight".equals(artKey(item))) {
             ImageView detail = ui.clay(art(artKey(item)));
             FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ui.dp(62), ui.dp(60), Gravity.BOTTOM | Gravity.END);
             at.setMargins(0, 0, ui.dp(14), ui.dp(9));
@@ -483,7 +581,7 @@ final class TravelExperience {
                 liquid.level(start, currentLevel, true, start != currentLevel);
             }
         }
-        parent.addView(illustration, new LinearLayout.LayoutParams(-1, ui.dp(144)));
+        parent.addView(illustration, new LinearLayout.LayoutParams(-1, ui.dp(175)));
         if (pageDirection != 0) {
             OutingMotion.enter(bag, pageDirection * 26, 0);
             if (detailLayer != null) {
@@ -603,8 +701,11 @@ final class TravelExperience {
         TextView hint = ui.text("›", 22, PURPLE, true);
         hint.setPadding(ui.dp(7), 0, ui.dp(3), 0);
         row.addView(hint);
-        row.setContentDescription(item.optString("label") + " · " + phase + " · Voir la cagnotte");
-        row.setOnClickListener(v -> ui.openSavings(item.optString("id"), travel));
+        boolean edit=header&&travel&&!"purchased".equals(item.optString("state"))&&!item.isNull("targetRevision");
+        String action=item.isNull("target")?"Chiffrer":"Modifier le montant";
+        if(edit){hint.setText(action+" ›");hint.setTextSize(14);hint.setMaxWidth(ui.dp(110));}
+        row.setContentDescription(item.optString("label")+" · "+phase+" · "+(edit?action:"Voir la cagnotte"));
+        row.setOnClickListener(v->{if(edit)ui.estimateTravel(item);else ui.openSavings(item.optString("id"), travel);});
         OutingMotion.press(row);
         ui.add(view, row, 8);
         if (amounts) {

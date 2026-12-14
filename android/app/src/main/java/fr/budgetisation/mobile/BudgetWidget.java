@@ -81,27 +81,24 @@ public final class BudgetWidget extends AppWidgetProvider {
         JSONObject next = null, review = null;
         String coverage = null;
         if (home != null) {
-            var upcoming = home.optJSONArray("upcoming");
-            if (upcoming != null) {
-                next = upcoming.optJSONObject(0);
-                JSONObject focus = home.optJSONObject("focus");
-                if (focus != null && !focus.optString("status").equals("pending")
-                    && focus.optString("date").compareTo(summary.optString("today")) <= 0) next = focus;
-            }
-            var pending = home.optJSONArray("toDeclare");
-            if (pending != null) for (int i = 0; i < pending.length(); i++) {
-                JSONObject candidate = pending.optJSONObject(i);
-                if (candidate != null && !BudgetActivity.hiddenReminder(context, candidate)) { review = candidate; break; }
-            }
-            if (review == null && next != null && next.optBoolean("payable")
-                && next.optString("date").compareTo(summary.optString("today")) <= 0) review = next;
+            next=Daily.event(context,home,summary.optString("today"));
+            if(Daily.actionable(next,summary.optString("today")))review=next;
             JSONObject freshness = home.optJSONObject("freshness");
             if (freshness != null && !freshness.isNull("bankThrough")) coverage = freshness.optString("bankThrough");
         }
         JSONObject plan = summary.optJSONObject("monthPlan");
         boolean alternative = plan != null && !plan.isNull("forecast")
             && (summary.isNull("margin") || plan.optLong("forecast") != summary.optLong("margin"));
-        SharedPreferences.Editor edit = settings.edit().putString("amount", euros(summary, "margin"))
+        SharedPreferences.Editor edit=settings.edit().putString("amount",euros(summary,"margin"))
+            .putString("nextEnd",next==null?null:next.optString("endDate",next.optString("date")))
+            .putBoolean("activity",next!=null&&!"charge".equals(next.optString("kind")))
+            .putBoolean("activityReview",next!=null&&"pending".equals(next.optString("status")))
+            .putString("activityPaid",next==null||next.isNull("paid")?null:euros(next,"paid"))
+            .putString("reminderKey",next==null?null:BudgetActivity.reminderKey(next))
+            .putBoolean("activityRisk",next!=null&&next.optBoolean("atRisk"))
+            .putString("incomplete",summary.optJSONArray("partialReasons")==null?"":summary.optJSONArray("partialReasons").optString(0,""))
+            .putString("activityBudget",next==null||next.isNull("amount")?null:euros(next,next.isNull("initialBudget")?"amount":"initialBudget"))
+            .putBoolean("hasEstimate",Daily.forecast(summary))
             .putString("forecast", alternative ? euros(plan, "forecast") : null)
             .putBoolean("forecastDeficit", alternative && plan.optLong("forecast") < 0)
             .putBoolean("deficit", !summary.isNull("margin") && summary.optLong("margin") < 0)
@@ -194,7 +191,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         ComponentName provider = new ComponentName(context, BudgetWidget.class);
         SharedPreferences settings = settings(context);
-        boolean visible = settings.getBoolean("visible", false);
+        boolean visible = true;
         long age = System.currentTimeMillis() - settings.getLong("updated", 0);
         boolean fresh = age >= 0 && age < MAX_AGE;
         for (int id : manager.getAppWidgetIds(provider)) {
@@ -231,7 +228,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         String month = settings.getString("month", "");
         boolean cached = BudgetApi.sessionKnown(context) && updated > 0 && (month.isEmpty() || month.equals(java.time.YearMonth.now().toString()));
         boolean discreet = DiscreetMode.enabled(context);
-        visible = visible && !discreet;
+        visible = !discreet;
         boolean pending = cached && hasPending(context);
         boolean refresh = cached && settings.getBoolean("refreshAfterPayment", false);
         if (refresh) fresh = false;
@@ -254,13 +251,12 @@ public final class BudgetWidget extends AppWidgetProvider {
             else if (title.isEmpty()) title = "Sortie prévue";
         }
         view.setViewVisibility(R.id.budget_widget_art, large ? View.VISIBLE : View.GONE);
-        view.setTextViewText(R.id.budget_widget_title, cached ? "Après enveloppes" : "Budget du mois");
+        view.setTextViewText(R.id.budget_widget_title, cached ? (settings.getBoolean("hasEstimate",false)?"Fin de mois estimée":"Après enveloppes") : "Budget du mois");
         String source = discreet ? "Montants masqués" : bank == null ? "Banque · date inconnue" : "Banque au " + shortDate(bank);
         boolean partial = settings.getBoolean("partial", false);
-        String estimate = !cached ? "À actualiser" : !fresh ? lastRead(updated) + (partial ? " · Partiel" : "")
-            : partial ? "Prévision partielle" : "Prévision";
-        String compactStatus = !cached ? "À actualiser" : !fresh ? (partial ? "Ancien · Partiel" : "À actualiser")
-            : partial ? "Partiel" : "";
+        String cause=settings.getString("incomplete","");
+        String estimate=!cached?"À actualiser":!fresh?lastRead(updated):partial?(cause.isEmpty()?"Relevés à compléter":cause):"";
+        String compactStatus=estimate;
         if (pending && !discreet) {
             estimate = "Paiements à vérifier";
             compactStatus = "À vérifier";
@@ -270,10 +266,10 @@ public final class BudgetWidget extends AppWidgetProvider {
         if (discreet && cached) stamp = "Mode discret";
         view.setTextViewText(R.id.budget_widget_stamp, stamp);
         String amount = !cached ? "À actualiser" : !visible ? "•••• €" : pending ? "À vérifier" :
-            refresh ? "Actualiser" : settings.getString("amount", "À confirmer");
+            refresh ? "Actualiser" : settings.getString("forecast",settings.getString("amount", "À confirmer"));
         view.setTextViewText(R.id.budget_widget_amount, amount);
         view.setContentDescription(R.id.budget_widget_amount, cached && !visible ? "Montant masqué" : amount);
-        view.setTextColor(R.id.budget_widget_amount, visible && cached && (pending || settings.getBoolean("shortfall", false)) ? 0xFF85324D : 0xFF38234D);
+        view.setTextColor(R.id.budget_widget_amount, visible && cached && (pending || (settings.contains("forecast")?settings.getBoolean("forecastDeficit",false):settings.getBoolean("shortfall", false))) ? 0xFF85324D : 0xFF38234D);
         view.setTextViewText(R.id.budget_widget_detail, title);
         view.setTextViewText(R.id.budget_widget_date, day.isEmpty() ? "" : shortDate(day)
             + (!large || time == null ? "" : " · " + time.replace(":", " h ")));
@@ -289,7 +285,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         view.setTextViewText(R.id.budget_widget_review, reviewKey == null ? "Noter" : reviewEvent ? verb : verb + " · " + target);
         view.setContentDescription(R.id.budget_widget_review, reviewKey == null ? "Noter une dépense" : verb + " · " + target);
         view.setTextViewText(R.id.budget_widget_partial, !cached || discreet ? "Ouvrir Budget" :
-            ("prudent".equals(settings.getString("basis", "")) ? "Plan prudent" : "Plan du mois") + " · " + estimate);
+            (settings.getBoolean("hasEstimate",false)?"Fin de mois estimée":"Après enveloppes")+(estimate.isEmpty()?"":" · "+estimate));
         view.setViewVisibility(R.id.budget_widget_event, large && cached && !discreet ? View.VISIBLE : View.GONE);
         view.setViewVisibility(R.id.budget_widget_partial, large && cached && !discreet ? View.VISIBLE : View.GONE);
         view.setContentDescription(R.id.budget_widget_stamp, cached && !discreet ? source + " · " + estimate : stamp);
@@ -312,7 +308,7 @@ public final class BudgetWidget extends AppWidgetProvider {
         return view;
     }
 
-    private static String lastRead(long updated) {
+    static String lastRead(long updated) {
         java.time.ZonedDateTime read = java.time.Instant.ofEpochMilli(updated).atZone(java.time.ZoneId.systemDefault());
         LocalDate today = LocalDate.now();
         if (read.toLocalDate().equals(today)) return "Dernière lecture à " + read.format(DateTimeFormatter.ofPattern("HH:mm"));

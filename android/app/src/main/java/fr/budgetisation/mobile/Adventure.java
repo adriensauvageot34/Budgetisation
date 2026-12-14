@@ -50,7 +50,7 @@ final class Adventure {
     static int mood(String event){
         return switch(event){
             case "stale","partial"->LOOK;case "over","risk"->FIRM;case "week","price","paid"->PEN;
-            case "reset"->FACE;case "trial"->THINK;case "bought"->WIN;case "funded"->TICKET;
+            case "reset"->FACE;case "sound"->LOVE;case "trial"->THINK;case "bought"->WIN;case "funded"->TICKET;
             case "close"->PACK;case "travel"->MAP;default->COMPASS;
         };
     }
@@ -108,7 +108,7 @@ final class Adventure {
         owner.setAdapter(new ArrayAdapter<>(ui,android.R.layout.simple_spinner_dropdown_item,people));
         owner.setSelection(Math.min(2,Math.max(0,store.getInt(key+"_who",0))));
         form.addView(owner,-1,dp(ui,48));form.addView(text);
-        action(form,"Choisir une idée",()->new AlertDialog.Builder(ui).setItems(GOALS,(d,i)->{
+        action(form,"Choisir une idée",()->new FoyerStyle.Menu(ui).setItems(GOALS,(d,i)->{
             text.setText(i==GOALS.length-1?"":GOALS[i]);text.requestFocus();
         }).show());
         AlertDialog d=new AlertDialog.Builder(ui).setTitle(monthly?"Notre mois":"Notre semaine").setView(form)
@@ -153,7 +153,7 @@ final class Adventure {
             JSONArray parents=NaoBook.refs(NaoBook.heads(store,key));
             if(monthly)add(p,original,16,true);
             int state=store.getInt(key+"_state",0);
-            action(p,RESULTS[state]+"  ·  Faire le point",()->new AlertDialog.Builder(ui)
+            action(p,RESULTS[state]+"  ·  Faire le point",()->new FoyerStyle.Menu(ui)
                 .setTitle("Où en êtes-vous ?").setItems(RESULTS,(a,i)->{
                     if(state!=i)NaoBook.write(store,key,original,owner,i,parents);
                     d.dismiss();
@@ -191,12 +191,11 @@ final class Adventure {
         List<JSONObject> unread=new ArrayList<>();
         for(JSONObject card:cards)if(!device.equals(card.optString("device"))&&!store.contains("book_seen_"+card.optString("id")))unread.add(card);
         String stage=store.getBoolean("book_diff_"+key,false)?"versions":!set?"pledge":!mine?"sign":!both?"relay":!reviewed?"together":"complete";
-        add(p,"Passeport de la semaine",21,true);
+        add(p,"Notre semaine",21,true);
         add(p,today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             .format(java.time.format.DateTimeFormatter.ofPattern("'Du' d MMMM",Locale.FRENCH))+" au "+
             today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
             .format(java.time.format.DateTimeFormatter.ofPattern("d MMMM",Locale.FRENCH)),14,false);
-        NaoPassport.mount(p,set,both,reviewed,!unread.isEmpty());
         add(p,(set?"✓ ":"○ ")+"Promesse    "+(both?"✓ ":"○ ")+"Signé à deux    "+(reviewed?"✓ ":"○ ")+"Bilan",14,true);
         add(p,"Nao  ·  "+("versions".equals(stage)?"Deux promesses sont arrivées. Choisissez ensemble celle à garder.":say(unread.isEmpty()?stage:"mail")),15,false);
         if(!store.contains(key))ui.add(p,ui.button("Choisir notre promesse",SEA,Color.WHITE,
@@ -243,7 +242,7 @@ final class Adventure {
         String[] drafts={"Merci d’avoir tenu le cap avec moi cette semaine.","Ce soir, dix minutes pour rêver à l’Asie ?",
             "Je prends le prochain tour des placards. À toi de choisir le menu !","Une journée compliquée ne change pas notre destination. On reprend ensemble ?",
             "Défi du week-end, une sortie mémorable avec ce qu’on a déjà."};
-        action(form,"Piocher une idée",()->new AlertDialog.Builder(ui).setItems(drafts,(d,i)->text.setText(drafts[i])).show());
+        action(form,"Piocher une idée",()->new FoyerStyle.Menu(ui).setItems(drafts,(d,i)->text.setText(drafts[i])).show());
         add(form,"La carte partira au prochain partage du carnet.",13,false);
         AlertDialog d=new AlertDialog.Builder(ui).setView(form).setPositiveButton("Confier à Nao",null)
            .setNegativeButton("Retour",(a,i)->journal()).create();
@@ -275,7 +274,7 @@ final class Adventure {
             names[i]=o.optString("text")+(review?"":"\n"+new String[]{"À deux","Adrien","Manon"}[o.optInt("who")]+" · "+RESULTS[o.optInt("state")]);
         }
         ui.add(p,ui.button((review?"Bilan":"Engagement")+" · choisir entre les versions",SAND,INK,()->
-            new AlertDialog.Builder(ui).setTitle("Quelle version garder ?").setItems(names,(a,i)->{
+            new FoyerStyle.Menu(ui).setTitle("Quelle version garder ?").setItems(names,(a,i)->{
                 JSONObject o=choices.get(i);
                 NaoBook.write(store,key,o.optString("text"),o.optInt("who"),o.optInt("state"),NaoBook.refs(choices));
                 FoyerWidget.render(ui);d.dismiss();changed();
@@ -346,9 +345,9 @@ final class Adventure {
     }
     private void memories(LinearLayout p,AlertDialog d){
         if(!DiscreetMode.enabled(ui)){
-            if(!model.isNull("margin"))add(p,"Fin de mois prévue · "+BudgetWidget.euros(model,"margin")+
+            if(Daily.end(model)!=null)add(p,"Fin de mois · "+BudgetWidget.euros(Daily.end(model))+" · "+Daily.basis(model)+
                 (model.optBoolean("partial")||stale(model)?" · à confirmer":""),14,true);
-            if(!store.getBoolean("hidden",false)){
+            {
                 JSONArray steps=TravelExperience.rows(TravelExperience.journey(model),"milestones");
                 for(int i=0;i<steps.length();i++){
                     JSONObject item=steps.optJSONObject(i);if(item==null)continue;
@@ -359,7 +358,7 @@ final class Adventure {
         }
         add(p,"Le voyage",18,true);
         JSONObject cap=TravelExperience.cap(ui,model);
-        if(cap!=null&&!store.getBoolean("hidden",false))add(p,cap.optString("label")+" · "+TravelExperience.state(cap),15,false);
+        if(cap!=null)add(p,cap.optString("label")+" · "+TravelExperience.state(cap),15,false);
         action(p,"Voir les étapes de l’aventure",()->{d.dismiss();ui.openTravel();});
         Set<String> history=new TreeSet<>(Collections.reverseOrder());
         for(String key:store.getAll().keySet()){
@@ -382,12 +381,11 @@ final class Adventure {
                 Set<String> signed=new HashSet<>();
                 if(week&&!heads.isEmpty())for(JSONObject o:NaoBook.records(store,NaoBook.seal(store,heads.get(0))))signed.add(o.optString("device"));
                 boolean duo=signed.size()>1;
-                String badge=duo&&!note.isEmpty()?"Passeport complet":duo?"Signé à deux":note.isEmpty()?"Engagement":"Bilan";
+                String badge=duo&&!note.isEmpty()?"Bilan à deux":duo?"Signé à deux":note.isEmpty()?"Engagement":"Bilan";
                 String body=(goal.isEmpty()?"":goal+"\n"+RESULTS[store.getInt(base+"_state",0)])+
                     (note.isEmpty()?"":"\n\n"+note);
                 action(p,title+"  ·  "+badge,()->{
                     LinearLayout page=col(ui);int pad=dp(ui,15);page.setPadding(pad,pad,pad,pad);
-                    if(week)NaoPassport.mount(page,!goal.isEmpty(),duo,!note.isEmpty(),false);
                     add(page,title,17,true);add(page,body.trim(),16,false);
                     ScrollView wrap=new ScrollView(ui);wrap.addView(page);
                     new AlertDialog.Builder(ui).setView(wrap).setPositiveButton("Fermer",null).show();
@@ -415,26 +413,27 @@ final class Adventure {
         if(pose==WIN||pose==LOVE)p.post(()->{if(ClayMotion.active(p))ClayMotion.burst(p,true);});
     }
     void decision(LinearLayout p,long amount,boolean risk,boolean partial,Runnable less,java.util.function.Consumer<Boolean> done){
-        String event=risk?"over":partial||stale(model)?"partial":"trial";
-        JSONObject cap=TravelExperience.cap(ui,model);
-        String target=cap==null?"Votre choix":cap.optString("label");
-        String link="";
-        if(cap!=null&&!store.getBoolean("hidden",false)&&!DiscreetMode.enabled(ui)&&!stale(model)&&
-            !cap.isNull("remaining")&&cap.optLong("remaining")>0){
-            link="\n"+BudgetWidget.euros(amount)+" envisagés · "+BudgetWidget.euros(cap,"remaining")+" à financer pour cette étape.";
-        }
-        String text=say(event)+link;
-        LinearLayout prompt=talk(p,mood(event),"Je décide  ›  "+target,text,null);
+        String event=risk?"over":partial||stale(model)?"partial":"sound";
+        String text=say(event);
+        LinearLayout prompt=talk(p,mood(event),"Que fait-on ?  ›",text,null);
         prompt.setOnClickListener(v->{
             if(!prompt.isAttachedToWindow())return;
-            new AlertDialog.Builder(ui).setTitle("Qu’est-ce qu’on décide ?").setItems(OPTIONS,(d,i)->{
+            LinearLayout items=col(ui);
+            AlertDialog menu=new AlertDialog.Builder(ui).setView(items).create();
+            int[] art={R.drawable.budget_shopping,R.drawable.budget_purse,R.drawable.budget_calendar,R.drawable.budget_travel};
+            for(int n=0;n<OPTIONS.length;n++){
+                int i=n;
+                ui.add(items,ui.illustratedButton(OPTIONS[i],art[i],()->{
+                menu.dismiss();
                 if(!prompt.isAttachedToWindow()||!prompt.isEnabled())return;
                 prompt.setEnabled(false);record(EVENTS[i]);
                 feedback(EXPRESSIONS[i],OPTIONS[i],say(EVENTS[i])+"\n\nDécision dans le carnet. Aucun paiement ni versement.",
                     i==1?less:i==0?()->{prompt.setAlpha(.75f);prompt.setContentDescription("Décision conservée");}:()->done.accept(i==2));
-            }).setNegativeButton("Retour",null).show();
+                }),5);
+            }
+            menu.show();ClayMotion.cascade(items);
         });
-        prompt.setContentDescription(text+" Choisir pour cet achat. Projet en vue · "+target);
+        prompt.setContentDescription(text+" Choisir pour cet achat.");
         OutingMotion.press(prompt);
     }
 }

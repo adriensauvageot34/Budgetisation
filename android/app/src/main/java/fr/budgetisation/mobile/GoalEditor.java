@@ -25,8 +25,8 @@ import static fr.budgetisation.mobile.ShoppingApi.object;
 
 /** Le serveur fournit les montants de l’aperçu et vérifie leur révision à la confirmation. */
 final class GoalEditor {
-    private static final int PAPER = 0xFFFFFDFB, INK = 0xFF2C2138, PURPLE = 0xFF5D3B83;
-    private static final int SOFT = 0xFFF0E7F7, MUTED = 0xFF665770, ROSE = 0xFF85324D;
+    private static final int PAPER=FoyerStyle.PAPER,INK=Nao.INK,PURPLE=Nao.SEA;
+    private static final int SOFT=Nao.MIST,MUTED=FoyerStyle.MUTED,ROSE=FoyerStyle.RISK;
     private final BudgetActivity ui;
     private final ExecutorService worker;
     private final JSONObject goal;
@@ -58,7 +58,7 @@ final class GoalEditor {
         heading.addView(label, ui.weighted());
         ui.add(paper, heading, 2);
         ui.add(paper, ui.text("Quel montant viser pour cette cagnotte ?", 15, MUTED, false), 8);
-        amount = new EditText(ui);
+        amount = new EditText(ui);FoyerStyle.input(amount);
         amount.setHint("Montant en euros");
         amount.setContentDescription("Objectif en euros");
         amount.setSingleLine(true);

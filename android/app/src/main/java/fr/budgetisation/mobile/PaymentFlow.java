@@ -52,8 +52,8 @@ final class PaymentFlow {
     static final String[] ORIGINS = {"bar", "outing", "tobacco", "bakery", "work", "uber", "pleasure"};
     private static final String[] METHODS = {"CARD", "CASH", "SWILE", "EDENRED"};
     private static final String[] METHOD_LABELS = {"Carte", "Espèces", "Swile", "Edenred"};
-    private static final int PAPER = 0xFFFFFDFB, INK = 0xFF2C2138, PURPLE = 0xFF5D3B83, SOFT = 0xFFF0E7F7;
-    private static final int BORDER = 0xFFE7DCEF, MUTED = 0xFF655671, GREEN = 0xFF24634F, ROSE = 0xFF85324D;
+    private static final int PAPER=FoyerStyle.PAPER,INK=Nao.INK,PURPLE=Nao.SEA,SOFT=Nao.MIST;
+    private static final int BORDER=FoyerStyle.BORDER,MUTED=FoyerStyle.MUTED,GREEN=FoyerStyle.GREEN,ROSE=FoyerStyle.RISK;
     static final int CAMERA = 8081, PICKER = 8082;
     private final BudgetActivity ui;
     private Dialog sheet;
@@ -81,7 +81,7 @@ final class PaymentFlow {
 
     private EditText field(LinearLayout layout, String name, String initial, boolean numeric) {
         EditText field = new EditText(ui);
-        field.setTextSize(16);
+        field.setTextSize(16);FoyerStyle.input(field);
         field.setTextColor(INK);
         field.setSingleLine(true);
         field.setHint(name);
@@ -101,18 +101,18 @@ final class PaymentFlow {
         if (sheet != null) sheet.dismiss();
         sheet = new Dialog(ui);
         sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout wrap = ui.card(PAPER, 0xFFF9F2FC, BORDER, 24);
+        LinearLayout wrap = ui.card(PAPER, PAPER, BORDER, 24);
         wrap.setFocusableInTouchMode(true);
-        TextView handle = ui.text("━", 24, 0xFF755E88, true);
+        TextView handle = ui.text("━", 24, MUTED, true);
         handle.setGravity(Gravity.CENTER);
         handle.setMinimumHeight(ui.dp(42));
         ui.add(wrap, handle, 0);
         LinearLayout heading = ui.row();
         heading.addView(ui.text(title, 23, INK, true), ui.weighted());
-        ClayScene.add(heading, ClayScene.Kind.WALLET, 57);
+        Nao.add(heading,Nao.PEN,57);
         ui.add(wrap, heading, 1);
         int height = ui.getResources().getDisplayMetrics().heightPixels;
-        int limit = Math.min(height - ui.dp(85), ui.dp(590));
+        int limit = Math.min(height - ui.dp(100), Math.round(height*.81f));
         ScrollView scroll = new ScrollView(ui) {
             @Override protected void onMeasure(int width, int heightSpec) {
                 int height = Math.min(limit, View.MeasureSpec.getSize(heightSpec));
@@ -156,6 +156,8 @@ final class PaymentFlow {
     void chooseSpontaneous() { chooseSpontaneous(0, null); }
 
     void chooseSpontaneous(long preset, String hint) {
+        int known=java.util.Arrays.asList(NAMES).indexOf(hint);
+        if(preset>0&&known>=0){edit(null,known,null,null,BudgetActivity.SHORTCUT_ART[known],null,preset);return;}
         LinearLayout body = openSheet("Noter une dépense");
         Dialog picker = sheet;
         if (preset > 0) {
@@ -175,7 +177,8 @@ final class PaymentFlow {
             }
         }
         label(body, "Nouvelle dépense");
-        int suggested = java.util.Arrays.asList(NAMES).indexOf(hint);
+        int latest=ui.getPreferences(0).getInt("latest_origin_"+ui.paymentScope(),-1);
+        int suggested=known>=0?known:preset==0&&latest>=0&&latest<NAMES.length?latest:-1;
         int columns = ui.getResources().getConfiguration().screenWidthDp < 345 ||
             ui.getResources().getConfiguration().fontScale > 1.2f ? 1 : 2;
         LinearLayout line = null;
@@ -195,17 +198,16 @@ final class PaymentFlow {
             choice.setPadding(ui.dp(9), ui.dp(6), ui.dp(9), ui.dp(6));
             choice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             if (index == suggested) {
-                choice.setBackground(ui.ripple(ui.surface(SOFT, 0xFFE7D8FA, PURPLE, 14)));
-                choice.setContentDescription(NAMES[index] + ", catégorie de la simulation");
+                choice.setBackground(ui.ripple(ui.surface(SOFT, SOFT, PURPLE, 14)));
+                choice.setContentDescription(NAMES[index] + (known>=0?", catégorie de la simulation":", dernière catégorie utilisée"));
             }
             LinearLayout.LayoutParams slot = ui.weighted();
             if (columns == 2 && n % 2 == 0 && n < NAMES.length - 1) slot.setMarginEnd(ui.dp(7));
             line.addView(choice, slot);
         }
         View handle = body.getChildAt(0);
-        handle.setContentDescription("Fermer la liste");
-        handle.setOnClickListener(v -> picker.dismiss());
-        sheetFooter.addView(button("Annuler", picker::dismiss), new LinearLayout.LayoutParams(-1, -2));
+        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sheetFooter.addView(button("Retour", picker::dismiss), new LinearLayout.LayoutParams(-1, -2));
         sheetFooter.setVisibility(View.VISIBLE);
     }
 
@@ -222,7 +224,14 @@ final class PaymentFlow {
         ui.readPayment(month, id, result -> {
             JSONObject detail = result.optJSONObject("card");
             if (detail == null) return;
-            if (pay && detail.optLong("paid") == 0) edit(detail, -1, null, origin, illustration); else showCard(detail);
+            try{
+                if(detail.isNull("date"))detail.put("date",row.optString("date"));
+                if(detail.isNull("endDate"))detail.put("endDate",row.optString("endDate",row.optString("date")));
+                JSONArray parts=row.optJSONArray("breakdown");
+                if(parts!=null&&parts.length()==1)detail.put("suggestedPost",parts.optJSONObject(0).optString("post",null));
+            }catch(org.json.JSONException ignored){}
+            if(pay&&("planned".equals(detail.optString("status"))||"partial".equals(detail.optString("status"))))
+                edit(detail,-1,null,origin,illustration);else showCard(detail);
         }, message -> {
             if (!pay) { ui.paymentNotice(message); return; }
             JSONArray lines = new JSONArray();
@@ -327,7 +336,7 @@ final class PaymentFlow {
         long planned = card == null ? 0 : card.optLong("planned");
         long expected = selectedLine != null ? selectedLine.optLong("amount")
             : card == null ? 0 : correction == null ? card.optLong("remaining") : correction.optLong("amount");
-        LinearLayout view = openSheet("J’ai payé · " + title);
+        LinearLayout view = openSheet(correction==null?title:"Corriger · "+title);
         Dialog formSheet = sheet;
         LinearLayout formSurface = sheetSurface;
         if (illustration != 0) {
@@ -338,11 +347,11 @@ final class PaymentFlow {
             OutingMotion.from(art, source, true);
         }
         formSheet.setCanceledOnTouchOutside(false);
-        if (card != null) label(view, correction != null ? "Déclaration à corriger"
-            : card.optLong("paid") > 0 ? "Reste à payer · " + euros(expected) : "Prévu · " + euros(planned));
+        if(card!=null)label(view,correction!=null?"Déclaration à corriger":card.optLong("paid")>0?
+            "Déjà noté "+euros(card,"paid")+" · reste prévu "+euros(expected):"Prévu · "+euros(planned));
         long initialAmount = preset > 0 ? preset : expected;
-        EditText amount = field(view, "Montant payé (€)", initialAmount > 0 ? decimal(initialAmount) : null, true);
-        amount.setTextSize(initialAmount > 0 ? 28 : 20);
+        EditText amount=field(view,"Combien as-tu payé ? (€)",initialAmount>0?decimal(initialAmount):null,true);
+        amount.setTextSize(initialAmount>0?30:21);
         amount.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         amount.setTextColor(PURPLE);
         amount.setMinimumHeight(ui.dp(54));
@@ -353,6 +362,7 @@ final class PaymentFlow {
             entry.clearFocus();
             return true;
         });
+        if(card==null&&preset==0&&correction==null)ui.amountChips(view,amount);
         if (preset > 0) label(view, "Montant repris de la simulation · modifiable avant validation.");
         TextView status = ui.text("", 13, ROSE, true);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -371,7 +381,7 @@ final class PaymentFlow {
             row.timing[0] = opt(item, "date");
             row.timing[1] = opt(item, "time");
         }
-        if (lines.isEmpty()) addRow(extras, lines, title, expected, null, null, changed);
+        if (lines.isEmpty()) addRow(extras, lines, title, expected, null, card==null?null:opt(card,"suggestedPost"), changed);
         List<String> originalLines = lineValues(lines);
         LinearLayout quickLines = ui.column();
         boolean summarizedLines = initial.length() > 1 && keepParts;
@@ -386,28 +396,53 @@ final class PaymentFlow {
                 focusAmount(added.amount);
             }
         }), ui.weighted());
-        addLines.addView(button("Ajouter une ligne", () -> {
-            String[] labels = {"Verre", "Dessert", "Uber", "Repas", "Autre"};
-            String[] posts = {"household-restaurants", "household-restaurants", "vehicle", "household-restaurants", null};
-            new AlertDialog.Builder(ui).setTitle("Ajouter à la sortie").setItems(labels, (dialog, index) -> {
-                if (lines.size() >= 12) return;
-                OutingMotion.layout(extras);
-                Row added = addRow(extras, lines, labels[index], 0, null, posts[index], changed);
-                ClayMotion.pop(added.view, 0);
-                focusAmount(added.amount);
-            }).show();
-        }), ui.weighted());
+        addLines.addView(button("Ajouter une ligne",()->{
+            String[] labels={"Boisson","Restaurant","Uber","Entrée","Dessert","Autre"};
+            String[] posts={"household-restaurants","household-restaurants","vehicle","activities","household-restaurants",null};
+            int[] art={R.drawable.budget_bar,R.drawable.budget_restaurant,R.drawable.budget_car,R.drawable.budget_outing,R.drawable.budget_work_meal,R.drawable.budget_shopping};
+            LinearLayout tiles=ui.column();
+            android.widget.ScrollView scroll=new android.widget.ScrollView(ui);scroll.addView(tiles);
+            AlertDialog menu=new AlertDialog.Builder(ui).setView(scroll).create();
+            for(int j=0;j<labels.length;j++){
+                int pos=j;
+                ui.add(tiles,ui.illustratedButton(labels[pos],art[pos],()->{
+                    menu.dismiss();if(lines.size()>=12)return;
+                    OutingMotion.layout(extras);
+                    Row added=addRow(extras,lines,labels[pos],0,null,posts[pos],changed);
+                    ClayMotion.pop(added.view,0);focusAmount(added.amount);
+                }),5);
+            }
+            menu.show();ClayMotion.cascade(tiles);
+        }),ui.weighted());
         ui.add(details, addLines, 5);
-        String[] day = {correction == null ? today : correction.optString("date", today)};
+        String eventDay=card==null?today:card.optString("date",today);
+        if(eventDay.length()!=10||eventDay.compareTo(today)>0||!eventDay.startsWith(month))eventDay=today;
+        String[] day={correction!=null?correction.optString("date",today):card!=null&&(card.optString("endDate").compareTo(today)>=0||card.optBoolean("hasAgenda")&&card.optString("agendaEndsAt").compareTo(today)>=0)?today:eventDay};
         String[] time = {correction == null ? null : opt(correction, "time")};
         String[] payer = {correction == null ? null : opt(correction, "payerId")};
+        String scope="quick_pay_"+ui.paymentScope();
+        var habits=ui.getPreferences(0);
+        int remembered=habits.getInt(scope,0);
+        int[] tender={correction!=null?-1:remembered>=0&&remembered<METHODS.length?remembered:0};
+        String person=correction==null?"Payeur":correction.optString("payer","Payeur");
+        if(correction==null){
+            String last=habits.getString(scope+"_payer","");
+            JSONArray people=ui.paymentPeople();
+            for(int i=0;i<people.length();i++){
+                JSONObject user=people.optJSONObject(i);
+                String owner=Daily.owner(ui);
+                if(user!=null&&(!owner.isEmpty()?owner.equalsIgnoreCase(user.optString("label")):!last.isEmpty()&&last.equals(user.optString("id")))){
+                    payer[0]=user.optString("id");person=user.optString("label");break;
+                }
+            }
+        }
+        LinearLayout context=ui.row(),breakdown=ui.column();
         boolean[] partial = {selectedLine != null || correction != null && !correction.optBoolean("complete")};
         JSONObject correctedLine = correction != null && initial.length() == 1 && initial.optJSONObject(0).optBoolean("settlesOriginal")
             ? initial.optJSONObject(0) : null;
         String[] photo = {null};
-        TextView date = button("Date du paiement · " + BudgetWidget.shortDate(day[0]), () -> {});
-        date.setOnClickListener(v -> pickDay(day, date, "Date du paiement · "));
-        ui.add(metadata, date, 0);
+        TextView date=button(today.equals(day[0])?"Aujourd’hui":BudgetWidget.shortDate(day[0]),()->{});
+        date.setOnClickListener(v->pickDay(day,date,""));
         TextView hour = button(time[0] == null ? "Ajouter l’heure" : time[0], () -> {});
         hour.setOnClickListener(v -> new TimePickerDialog(ui, (picker, h, m) -> {
             time[0] = String.format(Locale.ROOT, "%02d:%02d", h, m);
@@ -417,9 +452,29 @@ final class PaymentFlow {
         ui.add(metadata, hour, 4);
         TextView lineDate = button("Date ou heure différente sur une ligne", () -> pickLineTime(lines, day[0], status));
         ui.add(metadata, lineDate, 4);
-        TextView who = button(payer[0] == null ? "Payé par…" : correction.optString("payer", "Payeur"), () -> {});
-        who.setOnClickListener(v -> pickPerson(payer, who));
-        ui.add(metadata, who, 4);
+        TextView who=button(person,()->{});
+        who.setOnClickListener(v->pickPerson(payer,who));
+        TextView how=button(tender[0]<0?"Répartir":METHOD_LABELS[tender[0]],()->{});
+        for(TextView chip:new TextView[]{date,who,how}){
+            if(ui.getResources().getConfiguration().fontScale>1.18f)context.setOrientation(LinearLayout.VERTICAL);
+            chip.setTextSize(14);chip.setPadding(ui.dp(3),0,ui.dp(3),0);
+            chip.setMinimumHeight(ui.dp(48));chip.setSingleLine(false);
+            LinearLayout.LayoutParams lp=context.getOrientation()==LinearLayout.VERTICAL?new LinearLayout.LayoutParams(-1,-2):ui.weighted();lp.setMarginEnd(ui.dp(3));context.addView(chip,lp);
+        }
+        how.setOnClickListener(v->{
+            LinearLayout choices=ui.column();choices.setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(14));
+            AlertDialog menu=new AlertDialog.Builder(ui).setView(choices).create();
+            int[] art={R.drawable.budget_shopping,R.drawable.budget_purse,R.drawable.budget_work_meal,R.drawable.budget_restaurant,R.drawable.budget_groceries};
+            for(int i=0;i<art.length;i++){
+                int k=i==METHODS.length?-1:i;
+                ui.add(choices,ui.illustratedButton(k<0?"Plusieurs moyens de paiement":k==0?"Carte bancaire":METHOD_LABELS[k],art[i],()->{
+                    tender[0]=k;how.setText(k<0?"Répartir":METHOD_LABELS[k]);
+                    breakdown.setVisibility(k<0?View.VISIBLE:View.GONE);menu.dismiss();ClayMotion.pop(how,0);
+                }),4);
+            }
+            menu.show();ClayMotion.cascade(choices);
+        });
+        breakdown.setVisibility(tender[0]<0?View.VISIBLE:View.GONE);
         EditText merchant = field(metadata, "Enseigne sur le relevé", correction == null ? null : opt(correction, "merchant"), false);
         EditText[] splits = new EditText[METHODS.length];
         JSONArray oldMethods = rows(correction, "methods");
@@ -427,7 +482,7 @@ final class PaymentFlow {
             long old = 0;
             for (int j = 0; j < oldMethods.length(); j++) if (METHODS[i].equals(oldMethods.optJSONObject(j).optString("method")))
                 old = oldMethods.optJSONObject(j).optLong("amount");
-            splits[i] = field(metadata, METHOD_LABELS[i] + " (€)", old > 0 ? decimal(old) : null, true);
+            splits[i] = field(breakdown, METHOD_LABELS[i] + " (€)", old > 0 ? decimal(old) : null, true);
         }
         EditText basket = field(receiptFields, "Total du ticket si panier mixte (€)", correction != null && !correction.isNull("ticketTotal")
             ? decimal(correction.optLong("ticketTotal")) : null, true);
@@ -477,7 +532,7 @@ final class PaymentFlow {
                             lines.get(0).amount.setText(decimal(number));
                             return;
                         }
-                        new AlertDialog.Builder(ui).setTitle("Total lu · " + euros(number))
+                        new FoyerStyle.Menu(ui).setTitle("Total lu · " + euros(number))
                             .setItems(new String[]{"Reprendre comme montant payé", "Garder " + euros(current) + " comme part payée"}, (dialog, index) -> {
                                 keepShare.run();
                                 if (index == 0) {
@@ -497,10 +552,34 @@ final class PaymentFlow {
                 OutingMotion.pulse(basket, PURPLE);
             });
         })), 5);
-        if (card != null && correction == null && selectedLine == null) {
-            TextView deposit = button("Déclarer un acompte", () -> {});
-            deposit.setOnClickListener(v -> {
-                partial[0] = !partial[0];
+        String[] purchasePart={null,null};
+        if(card!=null&&correction==null&&selectedLine==null){
+            TextView part=ui.illustratedButton("Une dépense de la sortie",R.drawable.budget_outing,()->{});
+            TextView deposit=button("Déclarer un acompte",()->{});
+            part.setOnClickListener(v->{
+                String[] kinds={"Boisson","Repas au restaurant","Uber","Entrée","Autre dépense"};
+                String[] posts={"household-restaurants","household-restaurants","vehicle","activities",null};
+                int[] icons={R.drawable.budget_bar,R.drawable.budget_restaurant,R.drawable.budget_car,R.drawable.budget_activity,R.drawable.budget_purse};
+                LinearLayout options=ui.column();
+                ScrollView scroll=new ScrollView(ui);scroll.addView(options);
+                AlertDialog pick=new AlertDialog.Builder(ui).setView(scroll).create();
+                for(int n=0;n<kinds.length;n++){
+                    int i=n;
+                    ui.add(options,ui.illustratedButton(kinds[i],icons[i],()->{
+                        pick.dismiss();partial[0]=true;
+                        purchasePart[0]=kinds[i];purchasePart[1]=posts[i];part.setText(kinds[i]+" · modifier  ›");
+                        deposit.setText("Revenir au paiement complet");amount.setHint("Montant payé (€)");
+                        if(cents(value(amount))==expected)amount.setText("");
+                        details.setVisibility(View.GONE);changed.run();focusAmount(amount);
+                    }),4);
+                }
+                pick.show();ClayMotion.cascade(options);
+            });
+            ui.add(view,part,5);
+            deposit.setOnClickListener(v->{
+                partial[0]=!partial[0];
+                purchasePart[0]=purchasePart[1]=null;
+                part.setText("Une dépense de la sortie");
                 deposit.setText(partial[0] ? "Revenir au paiement complet" : "Déclarer un acompte");
                 amount.setHint(partial[0] ? "Montant de l’acompte (€)" : "Montant payé (€)");
                 amount.setText(partial[0] ? "" : expected > 0 ? decimal(expected) : "");
@@ -512,7 +591,7 @@ final class PaymentFlow {
             if (card.has("unpaidLines") && initial.length() > 1) ui.add(view, button("Déclarer une seule ligne", () -> {
                 String[] choices = new String[initial.length()];
                 for (int i = 0; i < choices.length; i++) choices[i] = initial.optJSONObject(i).optString("label");
-                new AlertDialog.Builder(ui).setTitle("Quelle ligne as-tu payée ?").setItems(choices, (dialog, index) ->
+                new FoyerStyle.Menu(ui).setTitle("Quelle ligne as-tu payée ?").setItems(choices, (dialog, index) ->
                     edit(card, -1, null, null, 0, initial.optJSONObject(index))).setNegativeButton("Retour", null).show();
             }), 4);
         }
@@ -525,12 +604,14 @@ final class PaymentFlow {
             if (show) animate(details, 14, false);
             changed.run();
         });
+        ui.add(view,context,6);
+        ui.add(view,breakdown,4);
         ui.add(view, expand, 6);
         View handle = view.getChildAt(0);
         handle.setContentDescription("Développer ou réduire les détails du paiement");
         handle.setOnClickListener(v -> expand.performClick());
         ui.add(view, details, 0);
-        addPaymentDisclosure(view, "Date, payeur et mode de paiement" + (card != null && correction == null ? " · acompte" : ""), metadata);
+        addPaymentDisclosure(view, "Heure et enseigne" + (card != null && correction == null ? " · acompte" : ""), metadata);
         addPaymentDisclosure(view, "Ticket ou panier mixte", receiptFields);
         TextView save = primary("Déclarer le paiement", () -> {});
         caption[0] = () -> {
@@ -552,6 +633,7 @@ final class PaymentFlow {
             addLines.setVisibility(partial[0] ? View.GONE : View.VISIBLE);
             amount.setVisibility(readingFromLines ? View.GONE : View.VISIBLE);
             String nextCaption = reading > 0 && !ambiguous ? "Déclarer " + euros(reading) : "Déclarer le paiement";
+            if(purchasePart[0]!=null&&reading>0)nextCaption=(reading>=expected?"Solder · ":"Ajouter · ")+euros(reading);
             if (!partial[0] && card != null && correction == null && reading > 0 && !ambiguous && expected != reading)
                 nextCaption += " · " + (reading > expected ? "+" : "") + euros(reading - expected);
             if (!nextCaption.contentEquals(save.getText())) {
@@ -569,7 +651,7 @@ final class PaymentFlow {
         java.util.function.Supplier<List<String>> values = () -> {
             List<String> draft = new ArrayList<>();
             java.util.Collections.addAll(draft, value(amount), value(merchant), value(basket), day[0], time[0], payer[0],
-                String.valueOf(partial[0]), photo[0]);
+                String.valueOf(partial[0]), purchasePart[0],photo[0],String.valueOf(tender[0]));
             for (EditText method : splits) draft.add(value(method));
             draft.addAll(lineValues(lines));
             return draft;
@@ -602,9 +684,9 @@ final class PaymentFlow {
                 focusAmount(amount);
                 return;
             }
-            for (EditText money : splits) {
+            if(tender[0]<0)for (EditText money : splits) {
                 if (!value(money).isEmpty() && !validNumber(money)) {
-                    metadata.setVisibility(View.VISIBLE);
+                    breakdown.setVisibility(View.VISIBLE);
                     money.setError("Montant invalide");
                     focusAmount(money);
                     return;
@@ -653,7 +735,10 @@ final class PaymentFlow {
                 status.setText("Ajoute au moins une ligne au paiement.");
                 return;
             }
-            if (items.length() == 0 || total == expected && headline > 0 && headline != expected) {
+            if(purchasePart[0]!=null){
+                total=headline;
+                items=new JSONArray().put(object("label",purchasePart[0],"amount",headline,"post",purchasePart[1]));
+            }else if (items.length() == 0 || total == expected && headline > 0 && headline != expected) {
                 items = new JSONArray();
                 Row baseline = lines.size() == 1 ? lines.get(0) : null;
                 boolean settlesLine = selectedLine != null || correctedLine != null;
@@ -665,7 +750,9 @@ final class PaymentFlow {
                 total = headline;
             }
             long methodTotal = 0;
-            for (int i = 0; i < METHODS.length; i++) {
+            if(tender[0]>=0){
+                methods.put(object("method",METHODS[tender[0]],"amount",total));methodTotal=total;
+            }else for (int i = 0; i < METHODS.length; i++) {
                 long part = cents(value(splits[i]));
                 if (part > 0) { methods.put(object("method", METHODS[i], "amount", part)); methodTotal += part; }
             }
@@ -676,7 +763,7 @@ final class PaymentFlow {
             }
             if (methodTotal > 0 && methodTotal < total) methods.put(object("method", "UNSPECIFIED", "amount", total - methodTotal));
             JSONObject action = object("id", UUID.randomUUID().toString(), "kind", "pay", "date", day[0], "time", time[0],
-                "payer", payer[0], "merchant", optional(merchant), "lines", items, "methods", methods, "complete", !partial[0],
+                "payer", payer[0], "merchant", optional(merchant), "lines", items, "methods", methods, "complete", !partial[0]||purchasePart[0]!=null&&headline>=expected,
                 "replaces", correction == null ? null : opt(correction, "id"),
                 "receipt", ticket <= 0 ? null : object("total", ticket, "photo", photo[0]));
             JSONObject command = object("card", cardId, "version", card == null ? null : opt(card, "version"),
@@ -687,6 +774,11 @@ final class PaymentFlow {
                 formSheet.dismiss();
                 if (current && statusView != null) showCard(statusView, action);
             })) {
+                if(correction==null){
+                    if(origin>=0)ui.getPreferences(0).edit().putInt("latest_origin_"+ui.paymentScope(),origin).apply();
+                    var editor=habits.edit().putString(scope+"_payer",payer[0]);
+                    if(tender[0]>=0)editor.putInt(scope,tender[0]);editor.apply();
+                }
                 if (preset > 0) ui.leaveRecordedTrial();
                 status.setText("Enregistré sur ce téléphone · synchronisation…");
                 OutingMotion.threshold(status);
@@ -898,6 +990,17 @@ final class PaymentFlow {
         TextView stamp = ui.text(tag, 20, status.equals("undone") ? MUTED : GREEN, true);
         ui.add(view, stamp, 7);
         if (change.equals("pay") && (status.equals("declared") || status.equals("partial"))) {
+            if(action.optJSONArray("lines")!=null){
+                JSONArray paidLines=action.optJSONArray("lines");long spend=0;
+                for(int i=0;i<paidLines.length();i++)spend+=paidLines.optJSONObject(i).optLong("amount");
+                var prefs=ui.getPreferences(0);
+                String historyKey="mean_payment_"+ui.paymentScope();
+                long typical=prefs.getLong(historyKey,0);
+                if(spend>0&&typical>0&&spend>=3*typical)
+                    Nao.talk(view,Nao.FIRM,"Une dépense inhabituelle","Ce paiement dépasse trois fois vos paiements récents en moyenne. Vérifie le total.",null);
+                if(spend>0&&action.optString("replaces").isEmpty()&&!prefs.getString(historyKey+"_id","").equals(action.optString("id")))
+                    prefs.edit().putString(historyKey+"_id",action.optString("id")).putLong(historyKey,typical==0?spend:(typical*4+spend)/5).apply();
+            }
             animate(stamp, -10, false);
             ClayMotion.burst(stamp, true);
             stamp.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
@@ -919,7 +1022,7 @@ final class PaymentFlow {
             JSONObject item = unpaid.optJSONObject(i);
             line(view, item.optString("label") + " · encore prévu", euros(item, "amount"));
             if (card.optLong("paid") > 0 && "partial".equals(status)) ui.add(view,
-                button("Décider · " + item.optString("label"), () -> new AlertDialog.Builder(ui)
+                button("Décider · " + item.optString("label"), () -> new FoyerStyle.Menu(ui)
                     .setTitle(item.optString("label")).setItems(new String[]{"Pris · Noter le paiement", "Pas pris · Retirer du prévu"}, (d, choice) -> {
                         if (choice == 0) edit(card, -1, null, null, 0, item);
                         else new AlertDialog.Builder(ui).setTitle("Retirer " + item.optString("label") + " du prévu ?")
@@ -947,6 +1050,7 @@ final class PaymentFlow {
         if (card.optLong("planned") > 0 && card.optLong("paid") > 0 && card.optLong("difference") != 0)
             line(view, "Écart par rapport au prévu", euros(card, "difference"));
         JSONArray payments = rows(card, "payments"), reviews = rows(card, "reviews"), refunds = rows(card, "refunds");
+        LinearLayout historyPanel=ui.column();
         for (int i = 0; i < payments.length(); i++) {
             JSONObject payment = payments.optJSONObject(i);
             LinearLayout panel = ui.card(PAPER, SOFT, BORDER, 13);
@@ -1026,8 +1130,9 @@ final class PaymentFlow {
                 ui.add(actions, button("Ajouter un remboursement", () -> refund(card, payment)), 0);
                 addPaymentDisclosure(panel, "Remboursement", actions);
             }
-            ui.add(view, panel, 8);
+            ui.add(historyPanel, panel, 8);
         }
+        ui.fold(view,"Paiements · "+payments.length(),historyPanel,change.equals("pay"));
         if (status.equals("partial") || status.equals("planned"))
             ui.add(view, primary("J’ai payé", () -> edit(card, -1, null)), 8);
         JSONObject linked = card.optJSONObject("linkedCard");
@@ -1077,7 +1182,7 @@ final class PaymentFlow {
             JSONObject row = choices.optJSONObject(i);
             labels[i] = row.optString("title") + " · " + BudgetWidget.shortDate(row.optString("date"));
         }
-        AlertDialog.Builder chooser = new AlertDialog.Builder(ui).setTitle("À quel moment rattacher ce paiement ?")
+        AlertDialog.Builder chooser = new FoyerStyle.Menu(ui).setTitle("À quel moment rattacher ce paiement ?")
             .setItems(labels, (dialog, index) -> command(card, object("id", UUID.randomUUID().toString(), "kind", "link",
                 "target", choices.optJSONObject(index).optString("id"))))
             .setNegativeButton("Retour", null);
@@ -1095,7 +1200,7 @@ final class PaymentFlow {
                 + (row.isNull("account") ? "" : " · " + row.optString("account"))
                 + (row.optLong("difference") == 0 ? "" : " · écart " + euros(row, "difference"));
         }
-        new AlertDialog.Builder(ui).setTitle(review.optString("label", "Paiement") + " · " + euros(review, "declared")).setItems(labels, (dialog, index) ->
+        new FoyerStyle.Menu(ui).setTitle(review.optString("label", "Paiement") + " · " + euros(review, "declared")).setItems(labels, (dialog, index) ->
             command(card, object("id", UUID.randomUUID().toString(), "kind", "match", "target", review.optString("id"),
                 "observed", choices.optJSONObject(index).optString("id"))))
             .setNeutralButton("Aucun des deux", (dialog, index) -> ui.paymentNotice("Débit laissé à identifier."))
@@ -1168,7 +1273,7 @@ final class PaymentFlow {
     private void pickLineTime(List<Row> lines, String fallbackDay, TextView status) {
         if (lines.isEmpty()) return;
         String[] names = lines.stream().map(row -> value(row.label)).toArray(String[]::new);
-        new AlertDialog.Builder(ui).setTitle("Quelle ligne a été payée à un autre moment ?").setItems(names, (dialog, index) -> {
+        new FoyerStyle.Menu(ui).setTitle("Quelle ligne a été payée à un autre moment ?").setItems(names, (dialog, index) -> {
             Row row = lines.get(index);
             LocalDate start = LocalDate.parse(row.timing[0] == null ? fallbackDay : row.timing[0]);
             new DatePickerDialog(ui, (datePicker, y, m, d) -> {
@@ -1183,13 +1288,19 @@ final class PaymentFlow {
 
     private void pickPerson(String[] payer, TextView button) {
         JSONArray people = ui.paymentPeople();
-        String[] labels = new String[people.length()];
-        for (int i = 0; i < labels.length; i++) labels[i] = people.optJSONObject(i).optString("label");
-        new AlertDialog.Builder(ui).setTitle("Qui a payé ?").setItems(labels, (dialog, index) -> {
-            payer[0] = people.optJSONObject(index).optString("id");
-            button.setText(labels[index]);
-            ClayMotion.pop(button, 0);
-        }).setNeutralButton("Sans précision", (dialog, index) -> { payer[0] = null; button.setText("Payé par…"); }).show();
+        LinearLayout list=ui.column();
+        list.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(12));
+        AlertDialog menu=new AlertDialog.Builder(ui).setView(list).create();
+        Nao.talk(list,Nao.PEN,"Qui a payé ?","Le payeur reste modifiable pour chaque dépense.",null);
+        for(int i=0;i<people.length();i++){
+            JSONObject who=people.optJSONObject(i);
+            if(who==null)continue;
+            ui.add(list,ui.illustratedButton(who.optString("label"),R.drawable.budget_purse,()->{
+                payer[0]=who.optString("id");button.setText(who.optString("label"));menu.dismiss();ClayMotion.pop(button,0);
+            }),4);
+        }
+        ui.add(list,button("Sans précision",()->{payer[0]=null;button.setText("Payé par…");menu.dismiss();}),4);
+        menu.show();ClayMotion.cascade(list);
     }
 
     private static String opt(JSONObject value, String key) {
@@ -1200,7 +1311,7 @@ final class PaymentFlow {
 
     private void choosePhoto(Consumer<Bitmap> selected) {
         photoResult = selected;
-        new AlertDialog.Builder(ui).setTitle("Ticket du paiement").setItems(new String[]{"Prendre une photo", "Choisir une image"}, (dialog, index) -> {
+        new FoyerStyle.Menu(ui).setTitle("Ticket du paiement").setItems(new String[]{"Prendre une photo", "Choisir une image"}, (dialog, index) -> {
             try {
                 if (index == 0) {
                     camera = ReceiptPhotoProvider.newPhoto(ui);

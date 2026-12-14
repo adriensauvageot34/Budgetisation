@@ -137,7 +137,7 @@ final class NaoSync {
                 BluetoothDevice d=devices.get(i);
                 names[i]=(d.getName()==null?"Appareil":d.getName())+" · "+d.getAddress().substring(12);
             }
-            new AlertDialog.Builder(ui).setTitle("Téléphone de confiance").setItems(names,(d,i)->
+            new FoyerStyle.Menu(ui).setTitle("Téléphone de confiance").setItems(names,(d,i)->
                 new AlertDialog.Builder(ui).setTitle(names[i]).setMessage("Un téléphone invite, l’autre rejoint. Les échanges se feront ensuite dans les deux sens.")
                     .setPositiveButton("Inviter",(b,n)->configure(a,"host",devices.get(i).getAddress()))
                     .setNegativeButton("Rejoindre",(b,n)->configure(a,"join",devices.get(i).getAddress()))

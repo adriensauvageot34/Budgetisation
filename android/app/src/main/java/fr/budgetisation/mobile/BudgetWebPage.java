@@ -26,7 +26,7 @@ final class BudgetWebPage extends WebViewClient {
     private final TextView message;
     private final boolean agenda;
     private View loader;
-    private ClayScene companion;
+    private Nao companion;
     private boolean closed;
     private boolean failed;
 
@@ -41,7 +41,7 @@ final class BudgetWebPage extends WebViewClient {
         page.getSettings().setAllowFileAccess(false);
         page.getSettings().setAllowContentAccess(false);
         page.setWebViewClient(this);
-        message = activity.text("", 15, 0xFF665770, false);
+        message = activity.text("", 15, FoyerStyle.MUTED, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
 
@@ -53,35 +53,35 @@ final class BudgetWebPage extends WebViewClient {
         LinearLayout heading = activity.row();
         Dialog dialog = agenda ? new Dialog(activity) : new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
         if (!agenda) {
-            heading.setBackgroundColor(0xFFFAF6FC);
+            heading.setBackgroundColor(FoyerStyle.PAPER);
             heading.setPadding(activity.dp(8), activity.dp(5), activity.dp(8), activity.dp(5));
-            TextView close = activity.button("‹", Color.TRANSPARENT, 0xFF5D3B83, dialog::dismiss);
+            TextView close = activity.button("‹", Color.TRANSPARENT, Nao.SEA, dialog::dismiss);
             close.setTextSize(25);
             close.setContentDescription("Retour à l’application");
             heading.addView(close, new LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)));
         }
-        TextView label = activity.text(agenda ? title : "Site · " + title, agenda ? 21 : 16, 0xFF2C2138, true);
+        TextView label = activity.text(title, 20, Nao.INK, true);
         label.setAccessibilityHeading(true);
         heading.addView(label, activity.weighted());
-        companion = ClayScene.add(heading, agenda ? ClayScene.Kind.CALENDAR : ClayScene.Kind.WALLET, 52);
+        companion = Nao.add(heading,agenda?Nao.MAP:Nao.PEN,52);
         if (!agenda) {
-            TextView reload = activity.button("↻", Color.TRANSPARENT, 0xFF5D3B83, this::load);
+            TextView reload = activity.button("↻", Color.TRANSPARENT, Nao.SEA, this::load);
             reload.setTextSize(20);
             reload.setContentDescription("Actualiser");
             heading.addView(reload, new LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)));
         }
         activity.add(shell, heading, 0);
         activity.add(shell, message, 5);
-        loader = new ClayLoader(activity, 0xFF5D3B83);
+        loader = new ClayLoader(activity, Nao.SEA);
         shell.addView(loader, new LinearLayout.LayoutParams(-1, activity.dp(26)));
         shell.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout controls = activity.row();
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         dialog.setContentView(shell);
-        controls.addView(activity.button("Actualiser", 0xFFF0E6F8, 0xFF5D3B83, this::load), activity.weighted());
+        controls.addView(activity.button("Actualiser", Nao.MIST, Nao.SEA, this::load), activity.weighted());
         LinearLayout.LayoutParams space = activity.weighted();
         space.setMarginStart(activity.dp(8));
-        controls.addView(activity.button("Retour au budget", 0xFF5D3B83, Color.WHITE, dialog::dismiss), space);
+        controls.addView(activity.button("Retour au budget", Nao.SEA, Color.WHITE, dialog::dismiss), space);
         if (agenda) activity.add(shell, controls, 8);
         else dialog.setOnKeyListener((d, key, event) -> {
             if (key != android.view.KeyEvent.KEYCODE_BACK || !page.canGoBack()) return false;
@@ -108,7 +108,7 @@ final class BudgetWebPage extends WebViewClient {
         message.setText("Chargement…");
         message.setVisibility(View.VISIBLE);
         loader.setVisibility(View.VISIBLE);
-        companion.jump();
+        companion.react(Nao.PEN);
         page.loadUrl(address.toString());
     }
 
@@ -135,7 +135,7 @@ final class BudgetWebPage extends WebViewClient {
             loader.setVisibility(View.GONE);
             page.setVisibility(View.VISIBLE);
             OutingMotion.enter(page, 0, 9);
-            companion.jump();
+            companion.react(Nao.LOOK);
         }
     }
 

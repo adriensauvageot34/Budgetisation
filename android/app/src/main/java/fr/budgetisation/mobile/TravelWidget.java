@@ -50,7 +50,15 @@ public final class TravelWidget extends AppWidgetProvider {
                 if (cap == null || !item.optString("id").equals(cap.optString("id"))) { alternate = item; break; }
             }
         }
-        cache(context).edit().putString("label", cap == null ? "Découvrir les étapes" : cap.optString("label"))
+        VoyageBalance.update(context,summary);
+        var gear=TravelExperience.rows(journey,"milestones");
+        int packed=0;
+        for(int i=0;i<gear.length();i++)if(TravelExperience.collected(gear.optJSONObject(i)))packed++;
+        cache(context).edit().putString("total",Daily.savings(context,journey)).putInt("packed",packed)
+            .putString("source",Daily.provenance(context))
+            .putString("tip",TravelExperience.tip(cap))
+            .putInt("pose",cap==null?Nao.MAP:Adventure.mood(Adventure.goalEvent(cap)))
+            .putString("label", cap == null ? "Découvrir les étapes" : cap.optString("label"))
             .putString("key", cap == null ? "" : cap.optString("id"))
             .putString("phase", cap == null ? "" : TravelExperience.state(cap))
             .putString("art", cap == null ? "" : TravelExperience.artKey(cap))
@@ -111,8 +119,7 @@ public final class TravelWidget extends AppWidgetProvider {
         boolean known = BudgetApi.sessionKnown(context);
         boolean cached = known && current.getLong("readAt", 0) > 0;
         boolean discreet = DiscreetMode.enabled(context) || !known;
-        boolean hideAmounts = discreet || current.contains("scope")
-            && TravelExperience.scopedPrefs(context, current.getString("scope", "")).getBoolean("hidden", false);
+        boolean hideAmounts=discreet;
         RemoteViews view = new RemoteViews(context.getPackageName(), large ? R.layout.travel_widget : R.layout.travel_widget_compact);
         view.setTextViewText(R.id.travel_widget_cap, discreet ? "Projet Voyage" : current.getString("label", "Découvrir les étapes"));
         view.setImageViewResource(R.id.travel_widget_art, discreet ? R.drawable.budget_travel : TravelExperience.art(current.getString("art", "")));

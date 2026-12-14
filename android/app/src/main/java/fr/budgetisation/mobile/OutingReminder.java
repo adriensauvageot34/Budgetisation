@@ -34,6 +34,10 @@ public final class OutingReminder extends BroadcastReceiver {
     }
 
     static void update(Context context, JSONObject summary) {
+        if(Daily.privateNumber(context,"notify_hour")>0){
+            settings(context).edit().putBoolean("enabled",true).apply();
+            quietSettings(context).edit().putBoolean("travel",true).putBoolean("nao",true).apply();
+        }
         NaoReminder.schedule(context,summary);
         SharedPreferences store = settings(context);
         if (!store.getBoolean("enabled", false) || !allowed(context)) { clear(context, false); return; }
@@ -79,7 +83,8 @@ public final class OutingReminder extends BroadcastReceiver {
     static long outsideQuietHours(Context context, long instant) {
         var date = Instant.ofEpochMilli(instant).atZone(java.time.ZoneId.systemDefault());
         var preferences = quietSettings(context);
-        int start = preferences.getInt("quietStart", 22), end = preferences.getInt("quietEnd", 8);
+        int configured=Daily.privateNumber(context,"notify_hour");
+        int start=configured>0?22:preferences.getInt("quietStart",22),end=configured>0?configured:preferences.getInt("quietEnd",8);
         int hour = date.getHour();
         if (start == end) return instant;
         if (start < end && (hour < start || hour >= end)) return instant;
@@ -176,6 +181,8 @@ public final class OutingReminder extends BroadcastReceiver {
     }
 
     private static synchronized void show(Context context, String key, String card, String month, String title) {
+        long now=System.currentTimeMillis();
+        if(outsideQuietHours(context,now)!=now)return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Après une sortie", NotificationManager.IMPORTANCE_DEFAULT));
         Intent payment = BudgetActivity.paymentIntent(context, "card:" + card).putExtra("paymentMonth", month);

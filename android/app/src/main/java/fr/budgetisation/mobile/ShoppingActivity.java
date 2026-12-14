@@ -46,16 +46,10 @@ import java.util.function.Consumer;
 import static fr.budgetisation.mobile.ShoppingApi.object;
 
 public final class ShoppingActivity extends Activity {
-    static final int PAPER = Color.rgb(250, 248, 241);
-    static final int CARD = Color.WHITE;
-    static final int INK = Color.rgb(20, 47, 57);
-    static final int MUTED = Color.rgb(72, 97, 106);
-    static final int PURPLE = Color.rgb(0, 104, 97);
-    static final int LAVENDER = Color.rgb(225, 244, 239);
-    static final int GREEN = Color.rgb(30, 103, 74);
-    static final int PALE_GREEN = Color.rgb(228, 245, 234);
-    static final int ROSE = Color.rgb(135, 47, 77);
-    static final int PALE_ROSE = Color.rgb(250, 229, 237);
+    static final int PAPER=FoyerStyle.PAPER,CARD=FoyerStyle.CARD,INK=Nao.INK;
+    static final int MUTED=FoyerStyle.MUTED,PURPLE=Nao.SEA,LAVENDER=Nao.MIST;
+    static final int GREEN=FoyerStyle.GREEN,PALE_GREEN=FoyerStyle.SAFE;
+    static final int ROSE=FoyerStyle.RISK,PALE_ROSE=FoyerStyle.WARNING;
     private static final int IMPORT_ACCESS = 1, CONNECT_ACCOUNT = 8472;
     private static final String SUPERMARKET = "Supermarché";
 
@@ -116,11 +110,6 @@ public final class ShoppingActivity extends Activity {
         storeFilter = access.preferences.getString("courses_store", null);
         restoreCachedStock();
         readIntent(getIntent());
-        if (state == null && Intent.ACTION_MAIN.equals(getIntent().getAction())) {
-            int entry = getSharedPreferences("mobile_home", MODE_PRIVATE).getInt("entry", BudgetApi.sessionKnown(this)?1:0);
-            if (entry == 1) startActivity(BudgetActivity.intent(this, false));
-            if (entry == 2) startActivity(BudgetActivity.travelIntent(this));
-        }
         draw();
         if (access.configured() && (snapshot == null || !showWidgetProduct())) refresh();
     }
@@ -150,14 +139,58 @@ public final class ShoppingActivity extends Activity {
         if (hasResumed && !stock.hasSheet()) draw();
         if (hasResumed && access.configured() && !busy && !stock.hasSheet()) refresh();
         hasResumed = true;
+        together.removeCallbacks(readTogether);
+        together.postDelayed(readTogether,9000);
     }
 
+    // Reconcile between cards only. A network response must not replace a draft or an outgoing answer.
+    private final android.os.Handler together=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean readingTogether;
+    private final Runnable readTogether=new Runnable(){
+        @Override public void run(){
+            if(isDestroyed()||isFinishing())return;
+            together.postDelayed(this,15000);
+            if(!stock.auditVisible()||!stockView||stock.hasSheet()||readingTogether||busy||sending!=null||
+                snapshot==null||!access.configured()||!stockOutbox.items().isEmpty())return;
+            JSONObject before=snapshot;
+            String scope=access.preferences.getString("stock_scope","");
+            if(scope.isEmpty())return;
+            readingTogether=true;
+            worker.execute(()->{
+                try{
+                    ShoppingApi client=api();
+                    JSONObject latest=client.snapshot();
+                    if(!client.stillCurrent(access))return;
+                    runOnUiThread(()->{
+                        if(isDestroyed()||isFinishing()||!stock.auditVisible()||stock.hasSheet()||snapshot!=before||busy||
+                            sending!=null||!stockOutbox.items().isEmpty()||!scope.equals(access.preferences.getString("stock_scope","")))return;
+                        replaceSnapshot(latest);
+                    });
+                }catch(Exception unavailable){
+                    // Continue with the local session while offline.
+                }finally{runOnUiThread(()->readingTogether=false);}
+            });
+        }
+    };
+    @Override protected void onPause(){
+        together.removeCallbacks(readTogether);
+        super.onPause();
+    }
     @Override protected void onDestroy() {
         worker.shutdownNow();
         super.onDestroy();
     }
 
+    private boolean homeScreen;
+    void enterStock(){
+        homeScreen=false;stockView=true;storeMode=false;scroll=null;
+        getIntent().setAction(null);
+        draw();
+        if(snapshot==null&&access.configured()&&!busy)refresh();
+    }
     private void readIntent(Intent intent) {
+        homeScreen=Intent.ACTION_MAIN.equals(intent.getAction())&&intent.getStringExtra("view")==null;
+        if(homeScreen)stock.closeSheet();
         if ("fr.budgetisation.mobile.RECONNECT_STOCK".equals(intent.getAction())) {
             intent.setAction(null);
             if (access.configured()) chooseStockAccess(true);
@@ -214,6 +247,11 @@ public final class ShoppingActivity extends Activity {
         previousPage = page;
 
         LinearLayout header = row();
+        if (!storeMode) {
+            TextView back=action("‹",Color.TRANSPARENT,PURPLE,this::onBackPressed);
+            back.setContentDescription(stockView?"Retour à notre foyer":"Retour au stock");
+            back.setTextSize(26);header.addView(back,dp(48),dp(48));
+        }
         if (storeMode) {
             TextView back = action("‹", LAVENDER, PURPLE, () -> setStoreMode(false));
             back.setContentDescription("Quitter le mode magasin");
@@ -221,29 +259,30 @@ public final class ShoppingActivity extends Activity {
             header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         TextView title = label(stockView ? "Stock" : storeMode ? "En magasin" : "Courses", 22, INK, true);
-        title.setSingleLine(true);
-        title.setHorizontallyScrolling(false);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setMaxLines(2);
         title.setAutoSizeTextTypeUniformWithConfiguration(13, 24, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setPadding(storeMode ? dp(9) : 0, 0, 0, 0);
         title.setAccessibilityHeading(true);
         header.addView(title, weight());
-        if (snapshot != null && !(stockView && stock.auditVisible())) {
+        if (!homeScreen && !(stockView && stock.auditVisible())) {
             companion=Nao.add(header,stockView?Nao.LOOK:Nao.SHOP,51);
             companion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            companion.setContentDescription(stockView?"Nao · Choisir une pièce":"Nao · Ajouter aux courses");
-            companion.setOnClickListener(v->{if(!busy){if(stockView)stock.launchAudit();else stock.pickCourses();}});
+            companion.setContentDescription("Nao · Un conseil"); 
+            companion.setOnClickListener(v->{companion.react(Nao.POINT);showNotice(stockView?"Un doute ? Vérifie la réserve avant de racheter.":"Confirme le panier après le passage en caisse.");});
             if(entering)OutingMotion.arrive(companion);
         }
-        if (access.configured() && stockProblem == null) FoyerBar.refresh(this, header, false, () -> { if (!busy) refresh(); });
+        if(!homeScreen&&access.configured()){
+            title.setOnLongClickListener(v->{if(!busy)refresh();return true;});
+            title.setTooltipText("Maintiens pour actualiser");
+        }
         if (storeMode) {
             TextView addItem = action("+", PURPLE, CARD, stock::pickCourses);
             addItem.setContentDescription("Ajouter des articles");
             addItem.setTextSize(22);
             header.addView(addItem, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        } else FoyerBar.settings(this, header);
+        }
         boolean focusedAudit = stockView && snapshot != null && stock.auditVisible();
-        if (!focusedAudit) {
+        if (!focusedAudit&&!homeScreen) {
             shell.addView(header);
         }
         feedback = row();
@@ -254,6 +293,11 @@ public final class ShoppingActivity extends Activity {
         feedback.addView(undoButton);
         if (snapshot == null) shell.addView(feedback);
         feedback.setVisibility(View.GONE);
+        if(homeScreen){
+            previousPage="home";
+            if(snapshot!=null)shell.addView(feedback);
+            new Household(this).render(shell);return;
+        }
 
         if (!access.configured()) {
             LinearLayout story = panel();
@@ -275,7 +319,6 @@ public final class ShoppingActivity extends Activity {
             welcome.setPadding(0, dp(18), 0, dp(12));
             welcome.addView(story);
             shell.addView(welcome, new LinearLayout.LayoutParams(-1, 0, 1));
-            addNavigation();
             if (entering) ClayMotion.pop(story, 0);
             return;
         }
@@ -311,7 +354,6 @@ public final class ShoppingActivity extends Activity {
             else OutingMotion.progress(waiting, this, PURPLE);
             add(shell, waiting, 16);
             shell.addView(new android.widget.Space(this), new LinearLayout.LayoutParams(-1, 0, 1));
-            addNavigation();
             return;
         }
 
@@ -324,9 +366,8 @@ public final class ShoppingActivity extends Activity {
         scroll.addView(content);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         if (stockProblem != null) {
-            add(content, action((stockProblem.equals("Liste enregistrée sur ce téléphone") ? "Copie locale · " :
-                stockProblem.equals("Envois en attente") ? "Envois en attente · " : "Actualisation échouée · ") +
-                lastStockRead() + " · Réessayer", PALE_ROSE, ROSE, this::retryStock), 4);
+            TextView retry=action((stockProblem.equals("Envois en attente")?"Envois en attente":"Copie du "+lastStockRead())+" · Réessayer",Color.TRANSPARENT,MUTED,this::retryStock);
+            retry.setTextSize(13);add(content,retry,1);
         }
         if (!storeMode) addStockOutbox();
         if (stockView) {
@@ -337,18 +378,11 @@ public final class ShoppingActivity extends Activity {
             shell.addView(feedback);
             drawCourses();
         }
-        if (!storeMode) addNavigation();
         ScrollView rendered = scroll;
         rendered.post(() -> rendered.scrollTo(0, previousScroll));
         if (entering) ClayMotion.cascade(content);
     }
 
-    private void addNavigation() {
-        FoyerBar.attach(this, shell, 1, () -> startActivity(BudgetActivity.intent(this, false)), () -> {
-            if (!stockView) switchTab(true);
-            else if (scroll != null) scroll.smoothScrollTo(0, 0);
-        }, () -> startActivity(BudgetActivity.travelIntent(this)));
-    }
 
     void switchTab(boolean next) {
         if (stockView != next) {
@@ -361,13 +395,14 @@ public final class ShoppingActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(homeScreen){super.onBackPressed();return;}
         if (stock.auditVisible()) {
             announceStockVisit(null);
             stock.closeAudit();
             draw();
         } else if (storeMode) setStoreMode(false);
         else if (!stockView) switchTab(true);
-        else super.onBackPressed();
+        else {homeScreen=true;scroll=null;getIntent().setAction(Intent.ACTION_MAIN);getIntent().removeExtra("view");getIntent().removeExtra("product");draw();}
     }
 
     private void setStoreMode(boolean active) {
@@ -815,14 +850,19 @@ public final class ShoppingActivity extends Activity {
         });
     }
 
-    void recordPurchase(Product product) {
+    void recordPurchase(Product product) { recordPurchase(product,1,()->{}); }
+    void recordPurchase(Product product,int quantity,Runnable next) {
+        recordPurchase(product,quantity,next,this::showNotice);
+    }
+    void recordPurchase(Product product,int quantity,Runnable next,Consumer<String> failure){
         Rect previous = stock.homePosition(product.key());
         String id = restockIds.computeIfAbsent(product.key(), key -> UUID.randomUUID().toString());
-        mutate(object("type", "restock", "product", product.key(), "quantity", 1, "id", id,
+        mutate(object("type", "restock", "product", product.key(), "quantity", quantity, "id", id,
                 "store", product.store()), "Achat enregistré.", () -> {
                     restockIds.remove(product.key());
                     stock.homeChanged(product.key(), previous, GREEN);
-                });
+            next.run();
+        },failure,true);
     }
 
     static String normalized(String text) {
@@ -931,7 +971,7 @@ public final class ShoppingActivity extends Activity {
         String[] actions = canDisconnect
             ? new String[]{access.linked() ? "Actualiser mon compte" : "Utiliser mon compte Budget", "Importer un fichier Stock", "Télécharger un fichier Stock", "Déconnecter Stock"}
             : new String[]{"Importer un fichier Stock", "Télécharger un fichier Stock"};
-        new AlertDialog.Builder(this).setTitle("Connexion Stock")
+        new FoyerStyle.Menu(this).setTitle("Connexion Stock")
                 .setItems(actions, (dialog, which) -> {
                     int action = canDisconnect ? which : which + 1;
                     if (action == 0) connectAccount();
@@ -1091,6 +1131,7 @@ public final class ShoppingActivity extends Activity {
         stockProblem = null;
         access.preferences.edit().putString("stock_snapshot_cache", result.toString())
             .putLong("stock_snapshot_read_at", System.currentTimeMillis()).apply();
+        stock.rememberRoute();
         ShoppingWidget.save(this, result);
     }
 
@@ -1108,8 +1149,8 @@ public final class ShoppingActivity extends Activity {
             if (quick && stock.isQuick(p.key())) stock.quick(p);
             else stock.signal(p);
         } else if ("signal".equals(view)) stock.search();
-        else if ("favourites".equals(view)) stock.chooseFavouriteOptions();
-        else if ("rooms".equals(view)) stockInputs.chooseRoomAccess();
+        else if("voice".equals(view))stockInputs.dictate();
+        else if("express".equals(view))stock.beginAudit(HouseMap.ALL);
         else if ("audit".equals(view)) stock.launchAudit();
         else if ("resume".equals(view)) stock.resumeAudit();
         else return false;
@@ -1208,7 +1249,7 @@ public final class ShoppingActivity extends Activity {
     void announceStockVisit(String room) {
         if(snapshot==null||!snapshot.optBoolean("supportsStockNeeds")||!access.configured())return;
         boolean shared=snapshot.has("stockPlaces");
-        String label=shared?room:"Buanderie".equals(room)?"Entretien":
+        String label=shared&&("Salon".equals(room)||"Sacs".equals(room))&&!snapshot.optBoolean("supportsRoomDetails")?"Autres":shared?room:"Buanderie".equals(room)?"Entretien":
             room==null||List.of("Cuisine","Salle de bain","Placard").contains(room)?room:"Toute la maison";
         String scope=access.preferences.getString("stock_scope","");
         worker.execute(()->{
@@ -1395,7 +1436,7 @@ public final class ShoppingActivity extends Activity {
                 String conflict = checkout && !lastConfirmed.isEmpty()
                     ? "Certains achats sont confirmés. Vérifie les articles restés dans la liste."
                     : "La liste a changé. Vérifie les articles avant de réessayer.";
-                if ("add".equals(type)) failure.accept(conflict);
+                if ("add".equals(type)||"restock".equals(type)) failure.accept(conflict);
                 else showNotice(conflict);
             }
             else {
@@ -1612,7 +1653,7 @@ public final class ShoppingActivity extends Activity {
     TextView label(String value, int size, int color, boolean bold) {
         TextView text = new TextView(this);
         text.setText(value);
-        text.setTextSize(Math.max(13, size));
+        text.setTextSize(Math.max(13, color==MUTED&&!bold?Math.min(size,14):size));
         text.setLineSpacing(0, 1.06f);
         text.setTextColor(color);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1625,7 +1666,7 @@ public final class ShoppingActivity extends Activity {
         button.setMinimumHeight(dp(48));
         button.setPadding(dp(8), dp(5), dp(8), dp(5));
         button.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(0x2065398b), round(background, 13), round(Color.WHITE, 13)));
+                ColorStateList.valueOf(0x20006861), round(background, 16), round(Color.WHITE, 16)));
         button.setOnClickListener(view -> onClick.run());
         OutingMotion.press(button);
         button.setFocusable(true);

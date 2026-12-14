@@ -6,17 +6,20 @@ import java.util.function.IntConsumer;
 
 /** Commit on release only. The three buttons remain usable without gestures. */
 final class TourGesture {
-    static final String[] MARKS = {"←  Assez", "↑  Un peu", "Épuisé  →"};
-    static void attach(View card, TextView stamp, TextView[] buttons, IntConsumer commit) {
+    static final String[] MARKS = {"←  Assez", "↑  Presque fini", "Vide  →"};
+    static void attach(View card, TextView stamp, TextView[] buttons, IntConsumer commit, View... backgrounds) {
         card.setClickable(true);
         card.setOnTouchListener(new View.OnTouchListener() {
             int pointer = -1, ready = -1;
             float x, y;
             boolean intercepted;
+            final android.graphics.drawable.ColorDrawable wash=new android.graphics.drawable.ColorDrawable();
             private void reset() {
                 if (pointer < 0) return;
                 pointer = -1;
                 stamp.setVisibility(View.INVISIBLE);
+                card.setBackgroundTintList(null);
+                for(View bg:backgrounds)bg.getOverlay().remove(wash);
                 for (TextView b : buttons) b.setAlpha(1);
                 card.setTranslationX(0);
                 card.setTranslationY(0);
@@ -51,10 +54,23 @@ final class TourGesture {
                         int pick = ax > ay * 1.35f && ax >= threshold ? (dx < 0 ? 0 : 2)
                             : -dy > ax * 1.35f && ay >= threshold ? 1 : -1;
                         if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                            boolean tap = !intercepted;
                             reset();
                             if (pick >= 0) commit.accept(pick);
+                            else if (tap) view.performClick();
                             return true;
                         }
+                if(intercepted){
+                    float amount=Math.min(1f,Math.max(ax,ay)/threshold);
+                    int shade=ay>ax?0xffffca54:dx<0?0xff61dca6:0xffff818c;
+                    wash.setColor((shade&0xffffff)|((int)(64*amount)<<24));
+                    for(View bg:backgrounds){
+                        wash.setBounds(0,0,bg.getWidth(),bg.getHeight());
+                        bg.getOverlay().add(wash);
+                    }
+                    int tone=(int)new android.animation.ArgbEvaluator().evaluate(amount*.38f,0xffffffff,shade);
+                    card.setBackgroundTintList(android.content.res.ColorStateList.valueOf(tone));
+                }
                         if (intercepted && OutingMotion.enabled()) {
                             float move = Math.max(-threshold, Math.min(threshold, dx));
                             card.setTranslationX(move * .65f);

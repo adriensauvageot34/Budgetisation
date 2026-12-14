@@ -13,8 +13,8 @@ import java.util.ArrayList;
 final class StockInputs {
     private static final int VOICE = 7321;
     private static final String ROOM_ACTION = "fr.budgetisation.mobile.OPEN_STOCK_ROOM";
-    static final String[] ROOMS = {"Cuisine", "Salle de bain", "Buanderie", "Placard", "Toilettes", "Voiture", "Autres"};
-    private static final String[] ROOM_KEYS = {"cuisine", "salle-de-bain", "entretien", "placard", "toilettes", "voiture", "autres"};
+    static final String[] ROOMS = {"Cuisine", "Salle de bain", "Buanderie", "Placard", "Toilettes", "Voiture", "Autres", "Salon", "Sacs"};
+    private static final String[] ROOM_KEYS = {"cuisine", "salle-de-bain", "entretien", "placard", "toilettes", "voiture", "autres", "salon", "sacs"};
     private final ShoppingActivity host;
     private final StockExperience stock;
 
@@ -28,7 +28,7 @@ final class StockInputs {
     }
 
     void chooseRoomAccess() {
-        new AlertDialog.Builder(host).setTitle("Épingler une pièce").setItems(ROOMS,(d,index)->pin(index)).show();
+        new FoyerStyle.Menu(host).setTitle("Épingler une pièce").setItems(ROOMS,(d,index)->pin(index)).show();
     }
 
     private void pin(int index) {
@@ -44,7 +44,7 @@ final class StockInputs {
         Intent prompt = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Dernier gel douche, il reste un pack");
+            .putExtra(RecognizerIntent.EXTRA_PROMPT,"Presque plus de café et plus de dentifrice");
         try { host.startActivityForResult(prompt, VOICE); }
         catch (ActivityNotFoundException error) { stock.search(); host.showNotice("Tu peux utiliser le micro de ton clavier."); }
     }

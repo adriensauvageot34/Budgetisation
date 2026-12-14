@@ -33,7 +33,7 @@ final class StockWidgetSettings {
             edit(activity, widgets[0], widgets, labels, ShoppingWidget.configuration(activity, widgets[0]));
             return;
         }
-        new AlertDialog.Builder(activity).setTitle("Choisir le widget").setItems(labels,
+        new FoyerStyle.Menu(activity).setTitle("Choisir le widget").setItems(labels,
             (d, i) -> edit(activity, widgets[i], widgets, labels, ShoppingWidget.configuration(activity, widgets[i]))).show();
     }
 
@@ -82,10 +82,10 @@ final class StockWidgetSettings {
         }
         android.widget.ScrollView viewport = new android.widget.ScrollView(activity);
         viewport.addView(form);
-        AlertDialog.Builder editor = new AlertDialog.Builder(activity).setTitle(unified ? "Produits favoris" : "Favoris du widget Stock").setView(viewport)
+        AlertDialog.Builder editor = new FoyerStyle.Menu(activity).setTitle(unified ? "Produits favoris" : "Favoris du widget Stock").setView(viewport)
             .setNegativeButton("Retour", null).setPositiveButton("Enregistrer", null);
         if (widgets.length > 1) editor.setNeutralButton("Dupliquer depuis…", (d, index) ->
-            new AlertDialog.Builder(activity).setTitle("Copier les favoris du widget").setItems(labels, (picker, choice) ->
+            new FoyerStyle.Menu(activity).setTitle("Copier les favoris du widget").setItems(labels, (picker, choice) ->
                 edit(activity, id, widgets, labels, ShoppingWidget.configuration(activity, widgets[choice]))).show());
         if(unified&&configured!=null)editor.setNeutralButton("Suivre Stock",(d,i)->{
             ShoppingWidget.configure(activity,id,new JSONObject());

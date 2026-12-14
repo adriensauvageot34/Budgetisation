@@ -19,9 +19,9 @@ import static fr.budgetisation.mobile.BudgetWidget.euros;
 
 /** A read-only second month must never replace the household’s live month or widget snapshot. */
 final class MonthReader {
-    private static final int PAPER = 0xFFFFFDFB, INK = 0xFF2C2138, PURPLE = 0xFF5D3B83;
-    private static final int SOFT = 0xFFF0E7F7, MUTED = 0xFF665770, ROSE = 0xFF85324D;
-    private static final int GREEN = 0xFF24634F, BORDER = 0xFFE7DCEF;
+    private static final int PAPER=FoyerStyle.PAPER,INK=Nao.INK,PURPLE=Nao.SEA;
+    private static final int SOFT=Nao.MIST,MUTED=FoyerStyle.MUTED,ROSE=FoyerStyle.RISK;
+    private static final int GREEN=FoyerStyle.GREEN,BORDER=FoyerStyle.BORDER;
     private static final String[] FILTERS = {"Tout", "Prévu", "À déclarer", "Déclaré", "En banque"};
     private final BudgetActivity ui;
     private final JSONObject current;
@@ -97,17 +97,21 @@ final class MonthReader {
         String bank = freshness == null || freshness.isNull("bankThrough") ? "Date bancaire inconnue"
             : "Banque au " + BudgetWidget.shortDate(freshness.optString("bankThrough"));
         boolean partial = source.optBoolean("partial") || new PaymentOutbox(ui).count(source.optString("paymentScope")) > 0;
-        ui.add(body, ui.text(bank + (partial ? " · Données partielles" : ""), 13, partial ? ROSE : MUTED, true), 4);
+        JSONArray reasons=source.optJSONArray("partialReasons");
+        String cause=new PaymentOutbox(ui).count(source.optString("paymentScope"))>0?"Paiements à vérifier":
+            reasons!=null&&reasons.length()>0?reasons.optString(0):"Relevés ou opérations à compléter";
+        ui.add(body,ui.text(bank+(partial?" · "+cause:""),13,partial?ROSE:MUTED,true),4);
         if (calendar) timeline(home, source);
         else {
-            LinearLayout summary = ui.card(PAPER, 0xFFF5EFFB, BORDER, 18);
-            ui.line(summary, "Après enveloppes", euros(source, "margin"),
-                !source.isNull("margin") && source.optLong("margin") < source.optLong("minimum") ? ROSE : PURPLE);
-            JSONObject plan = source.optJSONObject("monthPlan");
-            if (plan != null && !plan.isNull("forecast"))
-                ui.line(summary, "Avec les dépenses estimées", euros(plan, "forecast"), plan.optLong("forecast") < 0 ? ROSE : INK);
-            if (future) {
-                ui.line(summary, "Après enveloppes ce mois-ci", euros(current, "margin"), MUTED);
+            LinearLayout summary=ui.column();
+            Long value=Daily.end(source);
+            ui.heading(summary,Daily.forecast(source)?"Fin de mois estimée":"Après enveloppes",INK);
+            ui.add(summary,ui.money(value==null?"À confirmer":euros(value),30,16,value!=null&&value<0?ROSE:INK,true),3);
+            if(value!=null&&!source.isNull("margin")&&value!=source.optLong("margin"))
+                ui.line(summary,"Après enveloppes",euros(source,"margin"),MUTED);
+            if(future){
+                Long earlier=Daily.end(current);
+                ui.line(summary,Daily.forecast(current)?"Fin de mois estimée ce mois-ci":"Après enveloppes ce mois-ci",earlier==null?"À confirmer":euros(earlier),MUTED);
                 ui.add(summary, ui.text("Comparaison avec " + BudgetActivity.month(current.optString("month")) + ".",
                     12, MUTED, false), 2);
             }

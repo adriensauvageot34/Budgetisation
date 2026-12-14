@@ -95,7 +95,7 @@ public final class WidgetsActivity extends Activity {
         back.setContentDescription("Retour");
         back.setTextSize(25);
         header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = label("Réglages", 22, true);
+        TextView title = label("Notre foyer", 22, true);
         title.setAccessibilityHeading(true);
         title.setPadding(dp(10), 0, 0, 0);
         header.addView(title, weight());
@@ -119,24 +119,13 @@ public final class WidgetsActivity extends Activity {
         scroll.addView(board);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         board.setPadding(0, 0, 0, dp(18));
-        LinearLayout widgets = section(board, "Widget Foyer");
-        int[] installed = AppWidgetManager.getInstance(this).getAppWidgetIds(new ComponentName(this, FoyerWidget.class));
-        boolean ready = installed.length > 0;
-        if(ready) option(widgets,"✓ Installé · "+(expandedWidget?"Replier":"Voir l’aperçu"),()->{
-            expandedWidget=!expandedWidget;draw();
-        });
-        else {
-            add(widgets,label("Budget, courses et voyage sur une seule page.",14,false),4);
-            add(widgets,button("Ajouter à l’écran d’accueil",true,()->pin(this,FoyerWidget.class)),8);
+        int[] installed=AppWidgetManager.getInstance(this).getAppWidgetIds(new ComponentName(this,FoyerWidget.class));
+        if(installed.length==0){
+            LinearLayout widgets=section(board,"Notre foyer en un regard");
+            add(widgets,label("Sur une page libre, étire le widget jusqu’en bas de l’écran.",14,false),4);
+            add(widgets,button("Ajouter le widget",true,()->pin(this,FoyerWidget.class)),8);
         }
-        if(!ready||expandedWidget){
-            add(widgets,label(ready?"Appui long sur le widget, puis étire les bords jusqu’aux limites de ta grille.":
-                "Prévois une page libre de 4 colonnes sur 5 lignes.",13,false),6);
-            widgetPreview(widgets,ready?installed[0]:-140);
-        }
-        option(widgets, "Confidentialité", DiscreetMode.enabled(this) ? "Mode discret actif"
-            : BudgetWidget.settings(this).getBoolean("visible", false) ? "Montant du budget visible" : "Montant du budget masqué", this::privacy);
-        LinearLayout household = section(board, "Notre foyer");
+        LinearLayout household = section(board, "État du partage");
         boolean budgetReady = BudgetApi.sessionKnown(this);
         boolean stockReady = new DeviceAccess(this).configured();
         var stockPrefs=new DeviceAccess(this).preferences;
@@ -146,24 +135,6 @@ public final class WidgetsActivity extends Activity {
             readStatus("Stock",stockPrefs.getLong("widget_synced_at",0),stockPrefs.getBoolean("widget_stale",false))
             : budgetReady ? "Stock à connecter" : stockReady ? "Budget à connecter" : "Budget et Stock à connecter";
         option(household, "Connexions", connection, this::connections);
-        option(household, "Rappels et heures calmes", this::notifications);
-        JSONObject summary = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;
-        if (TravelExperience.rows(TravelExperience.journey(summary), "bank").length() > 0)
-            option(household, "Livrets du voyage", () -> TravelExperience.selectAccounts(this, summary));
-        LinearLayout shortcuts = section(board, "Accès rapides");
-        int entry = getSharedPreferences("mobile_home", MODE_PRIVATE).getInt("entry", BudgetApi.sessionKnown(this)?1:0);
-        option(shortcuts, "Page au démarrage", entry == 1 ? "Budget" : entry == 2 ? "Voyage" : "Stock", this::chooseEntry);
-        option(shortcuts, "Simulations favorites", () -> BudgetActivity.pinShortcuts(this));
-        option(shortcuts, "Ajouter le raccourci « Noter »", () -> pinExpense(this));
-        if (new DeviceAccess(this).configured()) {
-            option(shortcuts,"Produits favoris",ready?"Stock et widget Foyer":"Stock",()->{
-                if(!ready){stockAction("favourites");return;}
-                new AlertDialog.Builder(this).setTitle("Produits favoris").setItems(
-                    new String[]{"Modifier les favoris de Stock","Choisir d’autres produits sur le widget"},
-                    (d,i)->{if(i==0)stockAction("favourites");else StockWidgetSettings.choose(this);}).show();
-            });
-            option(shortcuts, "Épingler une pièce", () -> stockAction("rooms"));
-        }
         ScrollView viewport = scroll;
         if (offset > 0) viewport.post(() -> viewport.scrollTo(0, offset));
         else if (!refreshing) ClayMotion.cascade(board);
@@ -335,50 +306,6 @@ public final class WidgetsActivity extends Activity {
     }
 
     private static String dateSuffix(String day) { return day.isEmpty() ? "" : " · lu le " + BudgetWidget.shortDate(day); }
-
-    private void notifications() {
-        var preferences = OutingReminder.quietSettings(this);
-        LinearLayout form = column();
-        form.setPadding(dp(20), 0, dp(20), 0);
-        android.widget.CheckBox outings = new android.widget.CheckBox(this);
-        outings.setText("Rappeler de noter une sortie");
-        outings.setChecked(OutingReminder.settings(this).getBoolean("enabled", false));
-        form.addView(outings);
-        android.widget.CheckBox milestones = new android.widget.CheckBox(this);
-        milestones.setText("Signaler un cap Voyage confirmé");
-        milestones.setChecked(preferences.getBoolean("travel", false));
-        form.addView(milestones);
-        android.widget.CheckBox weekly=new android.widget.CheckBox(this);
-        weekly.setText("Nao · Préparer le week-end et faire le bilan du dimanche");
-        weekly.setChecked(preferences.getBoolean("nao",false));
-        form.addView(weekly);
-        android.widget.NumberPicker start = new android.widget.NumberPicker(this), end = new android.widget.NumberPicker(this);
-        start.setMinValue(0); start.setMaxValue(23); start.setValue(preferences.getInt("quietStart", 22));
-        end.setMinValue(0); end.setMaxValue(23); end.setValue(preferences.getInt("quietEnd", 8));
-        LinearLayout times = row();
-        LinearLayout from = column(), to = column();
-        from.addView(label("Silence à partir de", 13, true));
-        from.addView(start);
-        to.addView(label("Jusqu’à", 13, true));
-        to.addView(end);
-        times.addView(from, weight());
-        times.addView(to, weight());
-        form.addView(times);
-        ScrollView notificationScroll = new ScrollView(this);
-        notificationScroll.addView(form);
-        new AlertDialog.Builder(this).setTitle("Rappels et heures calmes").setView(notificationScroll).setNegativeButton("Retour", null)
-            .setPositiveButton("Enregistrer", (dialog, i) -> {
-                preferences.edit().putBoolean("nao",weekly.isChecked()).putBoolean("travel", milestones.isChecked())
-                    .putInt("quietStart", start.getValue()).putInt("quietEnd", end.getValue()).apply();
-                if(!weekly.isChecked())NaoReminder.cancel(this);
-                if (!milestones.isChecked()) getSystemService(android.app.NotificationManager.class).cancel("travel-milestone", 0);
-                OutingReminder.clear(this, !outings.isChecked());
-                OutingReminder.settings(this).edit().putBoolean("enabled", outings.isChecked()).apply();
-                if (android.os.Build.VERSION.SDK_INT >= 33 && (outings.isChecked() || milestones.isChecked() || weekly.isChecked()) && !OutingReminder.allowed(this))
-                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 8195);
-                else syncReminders();
-            }).show();
-    }
 
     private void syncReminders() {
         JSONObject summary = BudgetApi.sessionKnown(this) ? new PaymentOutbox(this).cachedHome() : null;

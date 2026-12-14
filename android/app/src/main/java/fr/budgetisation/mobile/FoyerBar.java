@@ -50,7 +50,7 @@ final class FoyerBar {
     }
 
     static void settings(Activity a, LinearLayout header) {
-        ImageButton button = icon(a, "Réglages et widgets", R.drawable.foyer_settings, false,
+        ImageButton button = icon(a, "Connexions du foyer", R.drawable.foyer_settings, false,
             () -> a.startActivityForResult(WidgetsActivity.intent(a), WidgetsActivity.REQUEST));
         int inset = dp(a, 11);
         button.setPadding(inset, inset, inset, inset);

@@ -9,7 +9,7 @@ final class DiscreetMode {
     private DiscreetMode() {}
 
     static boolean enabled(Context context) {
-        return context.getSharedPreferences("widget_privacy", Context.MODE_PRIVATE).getBoolean("discreet", false);
+        return false;
     }
 
     static void set(Activity activity, boolean enabled) {

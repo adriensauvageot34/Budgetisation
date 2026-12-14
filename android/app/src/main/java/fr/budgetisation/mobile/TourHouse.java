@@ -26,7 +26,8 @@ final class TourHouse extends View {
         clay.line(c,48,54,141,12,16,0xff9d79c7);
         clay.line(c,141,12,233,54,16,0xff9d79c7);
         for (int i=0;i<lit.length;i++) {
-            float x=82+40*(i%4), y=68+31*(i/4);
+            int cols=lit.length>7?5:4;
+            float x=cols==5?78+32*(i%cols):82+40*(i%cols), y=68+31*(i/cols);
             clay.slab(c,x,y,29,25,6,active==i ? 0xff744b93 : 0xffca976a);
             clay.slab(c,x,y,23,19,4,lit[i]?0xffffc648:0xffe8e1fb);
             if(lit[i]) clay.glint(c,x,y,7,0xffffffff);
@@ -40,7 +41,7 @@ final class TourHouse extends View {
         }
         int wins=0;
         for(boolean light:lit)if(light)wins++;
-        if(wins>0){
+        if(wins>0&&lit.length<8){
             clay.slab(c,202,101,22,32,8,0xff805a9f);
             clay.oval(c,208,103,2,2,ClayPaint.GOLD);
         }
